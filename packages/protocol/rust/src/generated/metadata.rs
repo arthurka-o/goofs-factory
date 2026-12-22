@@ -290,7 +290,7 @@ pub const PANEL_NODE_SPECS: &[PanelNodeSpec] = &[
     PanelNodeSpec {
         kind: "ui.button",
         allowed: &[
-            "id", "label", "action", "variant", "tone", "value", "disabled", "visible",
+            "id", "label", "action", "variant", "tone", "value", "disabled", "image", "visible",
         ],
         required: &["label", "action"],
         leaf: true,

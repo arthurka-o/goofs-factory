@@ -264,7 +264,7 @@ export function validateGoof(dir: string): ValidateGoofResult {
 
   let panel: ValidateGoofResult["panel"] = null;
   if (files.panel && fileExists(files.panel)) {
-    const compiled = compilePanelFile(files.panel);
+    const compiled = compilePanelFile(files.panel, dir);
     diagnostics.push(...compiled.diagnostics);
     if (compiled.tree) {
       panel = { tree: compiled.tree, capabilities: compiled.capabilities };

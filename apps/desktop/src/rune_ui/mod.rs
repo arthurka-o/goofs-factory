@@ -237,6 +237,7 @@ pub struct Ui {
     pub workbench_selected: Option<String>,
     /// Decodes candidate preview screenshots off the window thread.
     pub image_cache: Option<ImageCache>,
+    pub panel_images: HashMap<std::path::PathBuf, Image>,
     /// Decoded thumbnails of candidate preview screenshots, keyed by file path.
     pub preview_images: HashMap<String, Image>,
 }
@@ -297,6 +298,7 @@ impl Ui {
             renaming_goof: None,
             workbench_selected: None,
             image_cache: None,
+            panel_images: HashMap::new(),
             preview_images: HashMap::new(),
         }
     }
@@ -1031,6 +1033,30 @@ fn seed_fields(state: &mut Ui) {
 
 /// Schedules the candidate preview files for off-thread decode and drops stale ones.
 fn sync_preview_images(state: &mut Ui) {
+    // Rune's image cache holds weak references. Keep visible panel thumbnails alive across frames.
+    let mut images = HashMap::new();
+    if let Some(cache) = &state.image_cache
+        && let Some(panel) = state
+            .snapshot
+            .panels
+            .iter()
+            .find(|p| Some(&p.panel_id) == state.focus.goof_id.as_ref())
+        && let Some(active) = &panel.active
+    {
+        for node in &active.tree.nodes {
+            if let Some(alias) = panel_host::literal_str(node, "image")
+                && let Some(path) = panel.images.get(&alias)
+            {
+                images.entry(path.clone()).or_insert_with(|| {
+                    state
+                        .panel_images
+                        .remove(path)
+                        .unwrap_or_else(|| cache.file_scaled(path, 72., 2.))
+                });
+            }
+        }
+    }
+    state.panel_images = images;
     let mut wanted: Vec<String> = Vec::new();
     for candidate in &state.snapshot.candidates {
         for preview in &candidate.preview_states {

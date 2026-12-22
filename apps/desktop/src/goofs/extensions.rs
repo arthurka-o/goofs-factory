@@ -473,6 +473,7 @@ pub fn inspect(
                 .with_path(entry.path.clone()));
             };
             let derived = validate_panel_tree(&tree)?;
+            panel::validate_panel_images(&tree, dir)?;
             panel_manifest = Some(panel::panel_manifest(&authoring.id, tree, &derived)?);
             let script = by_path.get(PANEL_SCRIPT_FILE);
             if let Some(source) = script {

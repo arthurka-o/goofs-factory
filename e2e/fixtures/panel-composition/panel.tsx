@@ -4,8 +4,8 @@ function BingoCell({ id, label, bind, action }: { id: string; label: string; bin
   return <ui.toggle id={id} label={label} bind={bind} action={action} />;
 }
 
-function SoundboardButton({ id, label, action }: { id: string; label: string; action: string }) {
-  return <ui.button id={id} label={label} action={action} tone="accent" />;
+function SoundboardButton({ id, label, action, image }: { id: string; label: string; action: string; image: string }) {
+  return <ui.button id={id} label={label} action={action} tone="accent" variant="tile" image={image} />;
 }
 
 function PlayerRow({ action }: { action: string }) {
@@ -44,8 +44,8 @@ export default function Panel() {
         </ui.row>
         <ui.text value="Soundboard" />
         <ui.row gap="sm">
-          <SoundboardButton id="soundboard-pad-1" label="Pad 1" action="action.pad_1" />
-          <SoundboardButton id="soundboard-pad-2" label="Pad 2" action="action.pad_2" />
+          <SoundboardButton id="soundboard-pad-1" label="Pad 1" action="action.pad_1" image="sun" />
+          <SoundboardButton id="soundboard-pad-2" label="Pad 2" action="action.pad_2" image="moon" />
         </ui.row>
         <ui.text bind="state.clip" />
         <SpotlightPanel action="action.pick" />

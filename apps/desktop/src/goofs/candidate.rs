@@ -659,6 +659,7 @@ impl Pipeline {
                     });
                     match tree.and_then(panel::parse_panel_tree).and_then(|tree| {
                         let derived = panel::validate_panel_tree(&tree)?;
+                        panel::validate_panel_images(&tree, &dir)?;
                         panel::panel_manifest(&candidate.goof_id, tree, &derived)
                     }) {
                         Ok(manifest) => report.checks.panel = Some(manifest),

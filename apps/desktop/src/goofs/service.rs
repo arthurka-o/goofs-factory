@@ -335,6 +335,7 @@ impl GoofService {
         let value: Value = serde_json::from_slice(&bytes).ok()?;
         let tree = panel::parse_panel_tree(&value).ok()?;
         let derived = panel::validate_panel_tree(&tree).ok()?;
+        panel::validate_panel_images(&tree, &record.path).ok()?;
         let manifest = panel::panel_manifest(&record.id, tree, &derived).ok()?;
         if let Some(expected) = record
             .generated
@@ -2364,6 +2365,7 @@ impl GoofService {
             .ok_or_else(|| GoofError::new("invalid_panel", "the compiled panel has no tree"))?;
         let tree = panel::parse_panel_tree(tree)?;
         let derived = panel::validate_panel_tree(&tree)?;
+        panel::validate_panel_images(&tree, &record.path)?;
         panel::panel_manifest(&record.id, tree, &derived)
     }
 

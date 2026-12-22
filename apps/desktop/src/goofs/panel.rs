@@ -1,7 +1,7 @@
 //! Streamer panels: declarative `ui.*` trees, their capabilities and active contributions.
 
-use std::collections::{BTreeSet, HashMap};
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 
 use goofs_protocol::{
     Effect, GoofConsentChange, PANEL_NODE_SPECS, PanelAction, PanelManifest, PanelNodeKind,
@@ -30,6 +30,11 @@ pub const MAX_PANEL_DEPTH: usize = 16;
 pub const MAX_PANEL_CHILDREN: usize = 64;
 /// Settings key prefix of the active panel manifest.
 pub const PANEL_ACTIVE_PREFIX: &str = "panel.active.";
+/// Longest bundled image alias a panel may name.
+pub const MAX_PANEL_IMAGE_ALIAS: usize = 64;
+/// Largest bundled image a panel alias may resolve to.
+pub const MAX_PANEL_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
+const PANEL_IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "svg"];
 
 /// The wire name of a node kind.
 pub fn kind_name(kind: PanelNodeKind) -> &'static str {
@@ -61,6 +66,119 @@ fn props_for(kind: PanelNodeKind) -> GoofResult<&'static PanelNodeSpec> {
         .iter()
         .find(|entry| entry.kind == name)
         .ok_or_else(|| GoofError::new("panel_kind", "unsupported panel node kind").with_path(name))
+}
+
+/// Whether a literal panel image prop names a safe bundled alias.
+pub fn valid_panel_image_alias(value: &str) -> bool {
+    let mut chars = value.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_ascii_alphanumeric()
+        && value.len() <= MAX_PANEL_IMAGE_ALIAS
+        && !value.contains("..")
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+fn image_alias_of(node: &goofs_protocol::PanelUiNode) -> Option<&str> {
+    match node.props.get("image") {
+        Some(PanelPropValue::PanelPropValueMember0(value)) => Some(value.as_str()),
+        _ => None,
+    }
+}
+
+/// Bundled image aliases under a goof's fixed assets directory; no URLs or paths.
+pub fn bundled_panel_images(dir: &Path) -> GoofResult<BTreeMap<String, PathBuf>> {
+    let assets = dir.join("assets");
+    if !assets.exists() {
+        return Ok(BTreeMap::new());
+    }
+    let assets = super::fsutil::resolve_confined(dir, "assets")?;
+    let mut files: Vec<(String, PathBuf, String)> = Vec::new();
+    let mut stack = vec![(assets, String::new(), 0usize)];
+    while let Some((current, prefix, depth)) = stack.pop() {
+        let entries = std::fs::read_dir(&current).map_err(|error| {
+            GoofError::new("io_error", format!("{}: {error}", current.display()))
+        })?;
+        for entry in entries {
+            let entry = entry.map_err(|error| GoofError::new("io_error", error.to_string()))?;
+            let name = entry.file_name().to_string_lossy().to_string();
+            let path = entry.path();
+            let meta = std::fs::symlink_metadata(&path)
+                .map_err(|error| GoofError::new("io_error", error.to_string()))?;
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            let relative = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}/{name}")
+            };
+            if meta.is_dir() {
+                if depth < 8 {
+                    stack.push((path, relative, depth + 1));
+                }
+                continue;
+            }
+            if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_PANEL_IMAGE_BYTES {
+                continue;
+            }
+            let Some((stem, extension)) = name.rsplit_once('.') else {
+                continue;
+            };
+            if stem.is_empty()
+                || !PANEL_IMAGE_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
+            {
+                continue;
+            }
+            files.push((relative, path, stem.to_string()));
+        }
+    }
+    files.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut images = BTreeMap::new();
+    for (_, path, stem) in files {
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_string();
+        for alias in [name, stem] {
+            if valid_panel_image_alias(&alias) {
+                images.entry(alias).or_insert_with(|| path.clone());
+            }
+        }
+    }
+    Ok(images)
+}
+
+/// Checks every image prop resolves to a bundled image alias in the catalog.
+pub fn validate_panel_image_aliases(
+    tree: &PanelTree,
+    images: &BTreeMap<String, PathBuf>,
+) -> GoofResult<()> {
+    for node in &tree.nodes {
+        if let Some(alias) = image_alias_of(node)
+            && !images.contains_key(alias)
+        {
+            return Err(GoofError::new(
+                "panel_image_alias",
+                "image alias is not a bundled image in assets/",
+            )
+            .with_path(format!("{}.image", node.id))
+            .with_expected("bundled image under assets/"));
+        }
+    }
+    Ok(())
+}
+
+/// Reads the bundled image aliases of a goof and checks every panel image prop.
+pub fn validate_panel_images(
+    tree: &PanelTree,
+    dir: &Path,
+) -> GoofResult<BTreeMap<String, PathBuf>> {
+    let images = bundled_panel_images(dir)?;
+    validate_panel_image_aliases(tree, &images)?;
+    Ok(images)
 }
 
 fn check_path(value: &str, prefix: &str) -> GoofResult<()> {
@@ -267,6 +385,27 @@ pub fn validate_panel_tree(tree: &PanelTree) -> GoofResult<PanelDerived> {
                     "panel_action_path",
                     "use a fixed action ID on the action prop",
                 ));
+            }
+            if name == "image" {
+                let Some(alias) = (match value {
+                    PanelPropValue::PanelPropValueMember0(value) => Some(value.as_str()),
+                    _ => None,
+                }) else {
+                    return Err(GoofError::new(
+                        "panel_image_alias",
+                        "image must be a literal bundled image alias",
+                    )
+                    .with_path(format!("{}.image", node.id))
+                    .with_expected("bundled image alias under assets/"));
+                };
+                if !valid_panel_image_alias(alias) {
+                    return Err(GoofError::new(
+                        "panel_image_alias",
+                        "image must be a bundled alias, not a URL or path",
+                    )
+                    .with_path(format!("{}.image", node.id))
+                    .with_expected("bundled image alias under assets/"));
+                }
             }
             if matches!(name.as_str(), "visible" | "disabled")
                 && !matches!(

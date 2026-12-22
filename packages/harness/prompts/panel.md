@@ -6,7 +6,7 @@ statically into validated ui.* nodes. Compose them with local PascalCase functio
     import { ui } from "@goofs/goof-sdk";
 
     function Pad({label, action}: {label: string; action: string}) {
-      return <ui.button label={label} action={action} />;
+      return <ui.button label={label} action={action} variant="tile" />;
     }
 
     export default function Panel() {
@@ -40,6 +40,9 @@ Rules:
 - Expose operating controls from controls.ts. Leave ready.* groups in Ready.
 - Choose button variant primary, secondary or destructive. Add compact or tile for layout,
   e.g. primary-tile. The host assigns shortcuts to unique, non-destructive buttons outside lists.
+- Back a tile button with a bundled image by passing a literal alias, for example
+  image="sun" for assets/sun.png. Use PNG, JPEG or SVG files under assets/. Pass only
+  asset names or stems: no URLs, paths or bindings, and unknown aliases fail compilation.
 - Match input IDs to controls. Use explicit action IDs
   when several buttons send values to one control. Use distinct panel node IDs.
 - Bound controls read a state field. Handle the matching `control` event in logic and publish

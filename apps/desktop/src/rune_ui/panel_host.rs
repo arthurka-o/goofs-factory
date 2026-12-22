@@ -5,11 +5,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use goofs_protocol::{PanelManifest, PanelNodeKind, PanelPropValue, PanelTree, PanelUiNode};
-use rune::{El, ScrollSpec, col, el, row, spacer, text, text_input};
+use rune::{El, Image, ScrollSpec, col, el, row, spacer, text, text_input};
 use serde_json::{Value, json};
 
 pub use crate::goofs::panel::PANEL_FILE;
-use crate::goofs::panel::{PanelStore, panel_manifest, parse_panel_tree, validate_panel_tree};
+use crate::goofs::panel::{
+    PanelStore, bundled_panel_images, panel_manifest, parse_panel_tree,
+    validate_panel_image_aliases, validate_panel_tree,
+};
 
 use super::Ui;
 use super::model::CoreCtx;
@@ -73,6 +76,7 @@ pub struct PanelEntry {
     pub actions: Vec<String>,
     pub binds: Vec<String>,
     pub node_count: usize,
+    pub images: BTreeMap<String, PathBuf>,
 }
 
 impl PanelEntry {
@@ -168,8 +172,11 @@ fn candidate_paths(ctx: &CoreCtx) -> Vec<(String, String, PathBuf)> {
     out
 }
 
-/// Reads, validates and fingerprints one candidate tree; nothing is executed.
-pub fn load_candidate(panel_id: &str, path: &Path) -> Result<PanelManifest, String> {
+fn load_candidate_with_images(
+    panel_id: &str,
+    path: &Path,
+    images: &BTreeMap<String, PathBuf>,
+) -> Result<PanelManifest, String> {
     let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
     if bytes.len() > MAX_PANEL_BYTES {
         return Err(format!("{} exceeds the panel budget", path.display()));
@@ -178,6 +185,7 @@ pub fn load_candidate(panel_id: &str, path: &Path) -> Result<PanelManifest, Stri
         .map_err(|error| format!("{} is not a panel tree: {error}", path.display()))?;
     let tree = parse_panel_tree(&value).map_err(|error| error.to_string())?;
     let derived = validate_panel_tree(&tree).map_err(|error| error.to_string())?;
+    validate_panel_image_aliases(&tree, images).map_err(|error| error.to_string())?;
     panel_manifest(panel_id, tree, &derived).map_err(|error| error.to_string())
 }
 
@@ -198,15 +206,25 @@ pub fn discover(ctx: &CoreCtx) -> Vec<PanelEntry> {
         let entry = entries
             .entry(panel_id.clone())
             .or_insert_with(|| PanelEntry::empty(&panel_id, &source));
-        match load_candidate(&panel_id, &path) {
-            Ok(manifest) => {
-                if let Some(title) = tree_title(&manifest.tree) {
-                    entry.title = title;
+        let root = path.parent().unwrap_or_else(|| Path::new("."));
+        match bundled_panel_images(root) {
+            Ok(images) => {
+                entry.images = images;
+                match load_candidate_with_images(&panel_id, &path, &entry.images) {
+                    Ok(manifest) => {
+                        if let Some(title) = tree_title(&manifest.tree) {
+                            entry.title = title;
+                        }
+                        entry.candidate = Some(manifest);
+                        entry.error = None;
+                    }
+                    Err(error) => entry.error = Some(error),
                 }
-                entry.candidate = Some(manifest);
-                entry.error = None;
             }
-            Err(error) => entry.error = Some(error),
+            Err(error) => {
+                entry.images.clear();
+                entry.error = Some(error.to_string());
+            }
         }
     }
     let mut out: Vec<PanelEntry> = entries.into_values().collect();
@@ -215,7 +233,10 @@ pub fn discover(ctx: &CoreCtx) -> Vec<PanelEntry> {
             .active(&entry.panel_id)
             .ok()
             .flatten()
-            .filter(|manifest| validate_panel_tree(&manifest.tree).is_ok());
+            .filter(|manifest| {
+                validate_panel_tree(&manifest.tree).is_ok()
+                    && validate_panel_image_aliases(&manifest.tree, &entry.images).is_ok()
+            });
         let Some(candidate) = entry.candidate.clone() else {
             entry.status = if entry.active.is_some() {
                 PanelHostStatus::Active
@@ -363,6 +384,7 @@ struct RenderCtx<'a> {
     panel_id: &'a str,
     target: &'a PanelTarget,
     shortcuts: &'a HashMap<String, PanelShortcut>,
+    images: &'a BTreeMap<String, PathBuf>,
 }
 
 impl<'a> std::ops::Deref for RenderCtx<'a> {
@@ -482,6 +504,12 @@ impl<'a> RenderCtx<'a> {
             return self.resolve(&path).and_then(|value| value.as_f64());
         }
         literal_num(node, name)
+    }
+
+    fn image(&self, node: &PanelUiNode) -> Option<&Image> {
+        let alias = literal_str(node, "image")?;
+        let path = self.images.get(&alias)?;
+        self.ui.panel_images.get(path)
     }
 
     fn paint(&self, node: &PanelUiNode, name: &str, fallback: rune::Color) -> rune::Color {
@@ -803,6 +831,7 @@ impl<'a> RenderCtx<'a> {
                         let padding = if compact { 8.0 } else { 11.0 };
                         let gap = if compact { 4.0 } else { 6.0 };
                         let font = if compact { UI_SMALL } else { UI_MED };
+                        let side = if compact { 16.0 } else { 20.0 };
                         let mut body = row()
                             .h(height)
                             .px(padding)
@@ -812,8 +841,16 @@ impl<'a> RenderCtx<'a> {
                             .fill(fill)
                             .border(1.0, pal.border_base)
                             .hover(pal.hover)
-                            .press(pal.pressed)
-                            .child(text(label.clone()).font(font).color(foreground));
+                            .press(pal.pressed);
+                        if let Some(image) = self.image(node) {
+                            body = body.child(
+                                el().size(side, side)
+                                    .radius(4.0)
+                                    .a11y_hidden()
+                                    .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
+                            );
+                        }
+                        body = body.child(text(label.clone()).font(font).color(foreground));
                         if pending {
                             body = body.child(text("…").font(font).color(pal.text_faint));
                         }
@@ -823,9 +860,10 @@ impl<'a> RenderCtx<'a> {
                         body
                     }
                     ActionLayout::Tile => {
+                        let image = self.image(node);
                         let mut body = col()
                             .w(84.0)
-                            .h(64.0)
+                            .min_h(if image.is_some() { 84.0 } else { 64.0 })
                             .px(6.0)
                             .py(6.0)
                             .gap(4.0)
@@ -835,15 +873,24 @@ impl<'a> RenderCtx<'a> {
                             .fill(fill)
                             .border(1.0, pal.border_base)
                             .hover(pal.hover)
-                            .press(pal.pressed)
-                            .child(
-                                text(label.clone())
-                                    .font(UI_SMALL)
-                                    .color(foreground)
-                                    .w_full()
-                                    .align(rune::Align::Center)
-                                    .truncate(),
+                            .press(pal.pressed);
+                        if let Some(image) = image {
+                            body = body.child(
+                                el().w_full()
+                                    .h(38.0)
+                                    .radius(ROW_RADIUS)
+                                    .a11y_hidden()
+                                    .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
                             );
+                        }
+                        body = body.child(
+                            text(label.clone())
+                                .font(UI_SMALL)
+                                .color(foreground)
+                                .w_full()
+                                .align(rune::Align::Center)
+                                .truncate(),
+                        );
                         if shortcut.is_some() || pending {
                             let mut footer = row().gap(4.0).items_center();
                             if let Some(shortcut) = shortcut {
@@ -1219,6 +1266,14 @@ pub fn render(
             .into_iter()
             .map(|shortcut| (shortcut.node_id.clone(), shortcut))
             .collect();
+    let empty_images = BTreeMap::new();
+    let images = ui
+        .snapshot
+        .panels
+        .iter()
+        .find(|entry| entry.panel_id == manifest.panel_id)
+        .map(|entry| &entry.images)
+        .unwrap_or(&empty_images);
     let ctx = RenderCtx {
         ui,
         pal,
@@ -1227,6 +1282,7 @@ pub fn render(
         panel_id: manifest.panel_id.as_str(),
         target,
         shortcuts: &shortcuts,
+        images,
     };
     ctx.node(&manifest.tree.root_id, 0)
 }

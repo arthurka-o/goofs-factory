@@ -55,6 +55,8 @@ libc = { workspace = true }
 zip = { workspace = true }
 flate2 = { workspace = true }
 png = { workspace = true }
+jpeg-decoder = { version = "0.3", default-features = false }
+symphonia = { version = "0.6", default-features = false, features = ["mp3"] }
 tar = { workspace = true }
 ed25519-dalek = { workspace = true }
 
@@ -65,7 +67,7 @@ tracing-subscriber = { workspace = true }
 url = { workspace = true }
 
 # The window draws with the bundled Inter and IBM Plex Mono; without them the app has no glyphs.
-rune = { workspace = true, optional = true, features = ["embedded-fonts", "native-file-dialog"] }
+rune = { workspace = true, optional = true, features = ["embedded-fonts", "native-file-dialog", "png", "jpeg"] }
 
 [lints]
 workspace = true
