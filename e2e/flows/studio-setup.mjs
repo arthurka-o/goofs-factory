@@ -42,6 +42,12 @@ export default function Panel() {
     const validation = await d.rpc("goofs.validate", { goofId });
     assert(validation.ok, "setting definitions validate: " + JSON.stringify(validation.report?.diagnostics ?? []).slice(0, 900));
     await d.rpc("panel.compile", { goofId });
+    const second = join(d.profile, "workspace", "goofs", "other-board");
+    cpSync(dir, second, { recursive: true });
+    writeFileSync(join(second, "goof.json"), JSON.stringify({
+      ...JSON.parse(readFileSync(metadata, "utf8")), id: "other-board", name: "Other Board",
+    }));
+    assert((await d.rpc("goofs.validate", { goofId: "other-board" })).ok, "second board validates");
     await d.rpc("ui.start");
     await d.rpc("ui.resize", { width: 900, height: 700 });
     await click("Library");
@@ -55,10 +61,47 @@ export default function Panel() {
     }
     assert(!button(ready, "missing"), "absent assets cannot be assigned");
     for (const name of ["long", "moon", "River", "On"]) await click(name);
+    const config = async (id, key) => {
+      const html = await (await fetch(`${d.ready.url}/obs/${id}?key=${key}`)).text();
+      return JSON.parse(html.match(/id="goofs-overlay-config">([^<]+)<\/script>/)[1]);
+    };
+    const custom = join(d.profile, "celebration.wav");
+    const portrait = join(d.profile, "portrait.png");
+    const wave = readFileSync(join(dir, "assets", "chime.wav"));
+    wave[50] ^= 12;
+    writeFileSync(custom, wave);
+    writeFileSync(portrait, pixel);
+    const importPath = async path => {
+      await d.rpc("ui.setInput", { key: "media.path", value: path });
+      await click("Import path");
+    };
+    await click("Choose audio");
+    await importPath(portrait);
+    await screen("reject image as audio", s => s.toasts.some(t => t.title === "Media not assigned"));
+    await importPath(custom);
+    const imported = await screen("audio assigned", s => s.texts.includes("Using celebration"));
+    assertNoOverflow(imported, "local media");
+    await click("Close library");
+    await click("Choose image");
+    await importPath(portrait);
+    await screen("portrait assigned", s => s.texts.includes("Using portrait"));
+    writeFileSync(custom, "changed after import");
+    writeFileSync(portrait, "changed after import");
+    const key = JSON.parse(readFileSync(join(d.profile, "service.json"))).install_capability;
+    const bytes = async asset => {
+      const response = await fetch(d.ready.url + asset.url);
+      assertEqual(response.status, 200, "authorized media request");
+      assertEqual(response.headers.get("cache-control"), "no-store", "private media stays out of browser caches");
+      return Buffer.from(await response.arrayBuffer());
+    };
     await click("Rehearse");
     await click("Begin rehearsal");
     const chosen = c => c?.cue === "long" && c.portrait === "moon" && c.host === "River" && c.looping;
     const rehearsal = await screen("private copy uses assignments", s => chosen(s.rehearsal?.controls));
+    const privateBoot = await config(rehearsal.rehearsal.id, key);
+    assert((await bytes(privateBoot.assets.long)).equals(wave), "rehearsal uses copied sound");
+    assert((await bytes(privateBoot.assets.moon)).subarray(1,4).toString() === "PNG", "rehearsal uses copied image");
+    assert(!JSON.stringify(privateBoot).includes("celebration"), "file names stay private");
     assert(!button(rehearsal, "Face: sun"), "assignment stays in Ready");
     await click("Play clip");
     await screen("rehearsal triggers the assigned cue", s => s.texts.includes("assigned-long"));
@@ -66,8 +109,15 @@ export default function Panel() {
     await screen("reset preserves setup", s => chosen(s.rehearsal?.controls) && s.texts.includes("idle"));
     await click("End rehearsal");
     const created = await d.rpc("instances.create", { goofId, id: "setup-run", name: "Configured pads" });
+    assertEqual((await fetch(d.ready.url + privateBoot.assets.long.url)).status, 404, "ending rehearsal revokes media");
+    const sibling = await d.rpc("instances.create", { goofId, id: "unassigned" });
     const live = await d.rpc("instances.start", { instanceId: "setup-run" });
     assert(chosen(live.controls), "live starts with the same configuration");
+    const pinned = (await config("setup-run",created.capability)).assets.long;
+    assert((await bytes(pinned)).equals(wave), "live uses assigned audio");
+    const file = pinned.url.split("?")[0].split("/").at(-1);
+    const unauthorized = await fetch(d.ready.url + "/obs/unassigned/assets/" + file + "?key=" + sibling.capability);
+    assertEqual(unauthorized.status, 404, "another instance's capability cannot read imported media");
     browser = await launchBrowser();
     const page = await browser.newPage();
     await page.goto(d.ready.url + "/obs/setup-run?key=" + created.capability);
@@ -79,12 +129,16 @@ export default function Panel() {
     ), null, { timeout: 8000 });
     await page.close();
     await click("Ready");
+    await click("long");
+    await screen("restore package sound", s => !s.texts.includes("Using celebration"));
+    assert((await bytes(pinned)).equals(wave), "running copy stays pinned");
     await click("Moss");
     const current = async () => (await d.rpc("instances.get", { instanceId: "setup-run" })).controls;
     assert(chosen(await current()), "editing setup leaves the running copy unchanged");
     await d.rpc("instances.stop", { instanceId: "setup-run" });
     await d.rpc("instances.start", { instanceId: "setup-run" });
     assert(chosen(await current()), "resume keeps controls");
+    assert((await bytes((await config("setup-run",created.capability)).assets.long)).equals(wave), "resume keeps the imported clip");
     await click("Live");
     await click("Stop live goof");
     await click("Start fresh");
@@ -94,11 +148,29 @@ export default function Panel() {
     await d.rpc("ui.click", { target: "path:" + accept.path });
     await screen("fresh copy starts", s => button(s, "Stop live goof"));
     assertEqual((await current()).host, "Moss", "confirmed fresh start applies the revised assignment");
+    const fresh = await config("setup-run",created.capability);
+    assert(!fresh.assets.long.url.includes("media-"), "fresh start restores bundled clip");
+    assertEqual((await fetch(d.ready.url + pinned.url)).status, 404, "old assignment is no longer served");
     await click("Ready");
     await d.rpc("settings.set", { key: "integration.tts.mode", value: "local" });
     await click("Refresh choices");
     const local = await screen("local model availability", s => s.texts.some(t => t.includes("No matching voice installed")));
     assert(!button(local, "Moss") && !button(local, "River"), "uninstalled models are excluded from local voice assignments");
+    await d.rpc("settings.set", { key: "integration.tts.mode", value: "managed" });
+    await click("Library");
+    await click("Open Other Board");
+    await click("Ready");
+    await click("Check settings");
+    await click("Choose audio");
+    const shared = await screen("shared audio library", s => s.elements.some(e => e.name?.startsWith("celebration · ")));
+    assert(!shared.texts.includes("Using celebration"), "different goof starts without imported media");
+    await click(shared.elements.find(e => e.role === "button" && e.name.startsWith("celebration · ")).name);
+    await screen("assign from library", s => s.texts.includes("Using celebration"));
+    await click("Rehearse");
+    await click("Begin rehearsal");
+    const other = await screen("second rehearsal", s => s.rehearsal?.controls?.cue === "chime");
+    const otherBoot = await config(other.rehearsal.id, key);
+    assert((await bytes(otherBoot.assets.chime)).equals(wave), "another goof reuses the copy under its own alias");
   } finally {
     await browser?.close();
     await d.close();

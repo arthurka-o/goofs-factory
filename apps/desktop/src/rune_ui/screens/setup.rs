@@ -67,7 +67,7 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
             let label = value
                 .as_str()
                 .unwrap_or(if value == true { "On" } else { "Off" });
-            let option = if setup.selected(field) == value {
+            let option = if setup.selected(field) == value && setup.replacement(field).is_none() {
                 button(pal, label)
             } else {
                 neutral_button(pal, label)
@@ -86,6 +86,9 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
             }));
         }
         body = body.child(choices);
+        if matches!(field.group.as_str(), "audio" | "image") && !setup.selected(field).is_null() {
+            body = body.child(media_picker(state, pal, setup, field));
+        }
     }
     body.child(row().child(
         neutral_button_state(pal, "Refresh choices", state.is_pending("load-setup")).on_press(
@@ -94,4 +97,132 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
             },
         ),
     ))
+}
+
+fn media_picker(
+    state: &Ui,
+    pal: &Pal,
+    setup: &crate::instances::setup::Setup,
+    field: &crate::instances::setup::Field,
+) -> El {
+    let key = format!("{}:{}:{}", setup.goof, setup.tree, field.id);
+    let open = state.input_text("media.open") == key;
+    let group = field.group.as_str();
+    let (label, ext) = if group == "audio" {
+        ("Choose audio", "wav")
+    } else {
+        ("Choose image", "png")
+    };
+    let selected = setup.replacement(field);
+    let current = setup
+        .library
+        .iter()
+        .find(|i| Some(i.asset.hash.as_str()) == selected);
+    let mut head = row()
+        .w_full()
+        .min_w(0.)
+        .gap(8.)
+        .flex_wrap()
+        .items_center()
+        .child(
+            neutral_button(pal, if open { "Close library" } else { label }).on_press(
+                move |s: &mut Ui| {
+                    s.input_mut("media.open").text = if open { String::new() } else { key.clone() };
+                    *s.input_mut("media.path") = Default::default();
+                },
+            ),
+        );
+    if let Some(item) = current {
+        head = head.child(
+            text(format!("Using {}", item.name))
+                .color(pal.text)
+                .font(UI_MED)
+                .wrap()
+                .min_w(0.)
+                .shrink(),
+        );
+    }
+    let mut body = rune::col().w_full().min_w(0.).gap(6.).child(head);
+    if !open {
+        return body;
+    }
+    let goof = setup.goof.clone();
+    let tree = setup.tree.clone();
+    let id = field.id.clone();
+    let import = move |s: &mut Ui, path: std::path::PathBuf| {
+        s.dispatch(
+            "import-media",
+            Command::ImportMedia(goof.clone(), tree.clone(), id.clone(), path),
+        );
+    };
+    let choose = import.clone();
+    let busy = state.is_pending("import-media");
+    let options = rune::FileDialogOptions::new()
+        .filter(label, &[ext])
+        .add_to_recent(false);
+    let browse = neutral_button_state(pal, "Browse files…", busy).on_press(
+        move |_: &mut Ui, tx: &mut rune::Tx| {
+            let choose = choose.clone();
+            tx.open_file(options.clone(), move |s: &mut Ui, result, _| match result {
+                Ok(Some(path)) => choose(s, path),
+                Ok(None) => {}
+                Err(_) => s.push_toast(
+                    crate::rune_ui::Level::Error,
+                    "File picker unavailable".into(),
+                    "Paste the full file path instead.".into(),
+                    None,
+                ),
+            });
+        },
+    );
+    let picker =
+        crate::rune_ui::widgets::field(pal, state.input("media.path"), "Or paste a file path")
+            .key("media.path")
+            .min_w(100.)
+            .grow(1.)
+            .shrink()
+            .on_edit(|s: &mut Ui| s.input_mut("media.path"));
+    let add = neutral_button_state(
+        pal,
+        "Import path",
+        busy || state.input_text("media.path").trim().is_empty(),
+    )
+    .on_press(move |s: &mut Ui| {
+        let path = s.input_text("media.path").trim().into();
+        *s.input_mut("media.path") = Default::default();
+        import(s, path);
+    });
+    let format = if group == "audio" {
+        "16-bit PCM WAV"
+    } else {
+        "Static PNG"
+    };
+    body=body.child(prose(pal,&format!("{format} · up to 8 MiB. Import copies the file into your local library and assigns it to this slot. Select a bundled option to restore it.")))
+        .child(row().w_full().min_w(0.).gap(6.).items_center().flex_wrap().child(browse).child(picker).child(add));
+    for item in setup
+        .library
+        .iter()
+        .filter(|i| i.asset.mime.starts_with(group))
+    {
+        let hash = &item.asset.hash;
+        let name = format!("{} · {}", item.name, &hash[..6]);
+        let choose = if selected == Some(hash) {
+            button(pal, &name)
+        } else {
+            neutral_button(pal, &name)
+        };
+        let goof = setup.goof.clone();
+        let tree = setup.tree.clone();
+        let id = field.id.clone();
+        let value = serde_json::json!({"slot":setup.selected(field),"media":hash});
+        body = body.child(row().child(choose.on_press(move |s: &mut Ui| {
+            s.send(Command::Assign(
+                goof.clone(),
+                tree.clone(),
+                id.clone(),
+                value.clone(),
+            ));
+        })));
+    }
+    body
 }

@@ -47,6 +47,7 @@ const TICK: Duration = Duration::from_millis(1500);
 pub enum Command {
     Rehearse(String, Action),
     LoadSetup(String),
+    ImportMedia(String, String, String, std::path::PathBuf),
     Assign(String, String, String, Value),
     Refresh,
     Focus {
@@ -645,6 +646,24 @@ impl Worker {
                     e.message.to_string(),
                 )],
             },
+            Command::ImportMedia(goof, tree, id, path) => {
+                let Some(setup) = self
+                    .setup
+                    .as_mut()
+                    .filter(|s| s.goof == goof && s.tree == tree)
+                else {
+                    return Vec::new();
+                };
+                match self
+                    .state
+                    .services()
+                    .instances
+                    .import_media(setup, &id, &path)
+                {
+                    Ok(()) => Vec::new(),
+                    Err(e) => vec![Notice::error("Media not assigned", e.message.to_string())],
+                }
+            }
             Command::Assign(goof, tree, id, value) => {
                 let Some(setup) = self
                     .setup
