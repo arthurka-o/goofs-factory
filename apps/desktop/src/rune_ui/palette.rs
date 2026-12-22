@@ -135,8 +135,8 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
     }
     for (label, workspace, detail) in [
         (
-            "Go to Ready",
-            Workspace::Ready,
+            "Configure goof",
+            Workspace::Configure,
             "Studio · configure and check the focused goof",
         ),
         (
@@ -167,13 +167,13 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
             Entry::new(
                 "Commands",
                 if visible {
-                    "Hide live chat"
+                    "Show events only"
                 } else {
-                    "Show live chat"
+                    "Show all live chat"
                 },
                 Action::SetChatVisible(!visible),
             )
-            .detail("Live · optional Twitch chat panel")
+            .detail("Live · Chat & activity")
             .keywords("chat twitch live optional hide show"),
         );
     }
@@ -559,7 +559,7 @@ fn run(state: &mut Ui, entry: &Entry, tx: &mut Tx) {
         }
         Action::CopyText(text) => tx.copy(text.clone()),
         Action::Workspace(workspace) => {
-            state.workspace = *workspace;
+            state.select_workspace(*workspace);
             state.goto(Screen::Studio);
         }
         Action::ArmStreamStop(instance_id) => {
@@ -596,7 +596,7 @@ fn run(state: &mut Ui, entry: &Entry, tx: &mut Tx) {
             {
                 let goof = row.goof_id.clone();
                 state.open_instance(instance_id, &goof);
-                state.workspace = Workspace::Ready;
+                state.details_open = true;
             } else {
                 return;
             }

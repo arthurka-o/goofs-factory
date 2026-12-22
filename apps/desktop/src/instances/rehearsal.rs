@@ -1,5 +1,6 @@
 //! A disposable runner. Only its private view shares transport with live instances.
 use super::*;
+use crate::integrations::twitch::TwitchEvent;
 use crate::overlay::PrivatePreview;
 use crate::runner::{Scenario, sim};
 
@@ -96,7 +97,8 @@ impl Persona {
 pub struct Line {
     pub user: String,
     pub body: String,
-    pub persona: Persona,
+    pub persona: Option<Persona>,
+    pub outcome: String,
 }
 
 pub(crate) const CROWD: [(&str, Role, Subscription); 6] = [
@@ -174,6 +176,241 @@ fn remember<T>(feed: &mut std::collections::VecDeque<T>, entry: T) {
     }
     feed.push_back(entry);
 }
+
+/// Simulated Twitch events available to rehearsal: wire kind, friendly name, default detail.
+pub const EVENTS: &[(&str, &str, &str)] = &[
+    ("subscription", "Subscription", "Tier 1"),
+    ("raid", "Raid", "128"),
+    ("cheer", "Cheer", "500"),
+    ("redemption", "Channel Points", "Reward title"),
+    ("stream.online", "Stream online", ""),
+    ("stream.offline", "Stream offline", ""),
+    ("follow", "Follow", ""),
+    ("gift", "Gift subscription", "5"),
+    ("poll", "Poll", "Which goof?"),
+    ("prediction", "Prediction", "Who wins?"),
+];
+
+fn canonical_event_kind(raw: &str) -> GoofResult<&'static str> {
+    let normalized: String = raw
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect();
+    match normalized.as_str() {
+        "subscription" | "subscribe" | "sub" | "resubscription" => Ok("subscription"),
+        "raid" => Ok("raid"),
+        "cheer" | "bits" => Ok("cheer"),
+        "redemption"
+        | "points"
+        | "point"
+        | "channelpoints"
+        | "channelpoint"
+        | "channelpointredemption"
+        | "reward" => Ok("redemption"),
+        "streamonline" | "stream" | "online" => Ok("stream.online"),
+        "streamoffline" | "offline" => Ok("stream.offline"),
+        "follow" => Ok("follow"),
+        "gift" | "giftsub" => Ok("gift"),
+        "poll" => Ok("poll"),
+        "prediction" => Ok("prediction"),
+        "chat" | "chatmessage" | "message" => Err(error("Send chat as a chat message.")),
+        _ => Err(error(&format!("Unknown Twitch event: {raw}."))),
+    }
+}
+
+fn event_meta(wire: &'static str) -> (&'static str, &'static str) {
+    EVENTS
+        .iter()
+        .find(|entry| entry.0 == wire)
+        .map(|&(_, friendly, detail)| (friendly, detail))
+        .unwrap_or((wire, ""))
+}
+
+fn parse_tier(detail: &str) -> GoofResult<&'static str> {
+    match detail.trim().to_ascii_lowercase().as_str() {
+        "1" | "1000" | "tier 1" | "tier1" | "t1" => Ok("1000"),
+        "2" | "2000" | "tier 2" | "tier2" | "t2" => Ok("2000"),
+        "3" | "3000" | "tier 3" | "tier3" | "t3" => Ok("3000"),
+        _ => Err(error(
+            "Enter a subscription tier: 1, 2, 3, 1000, 2000 or 3000.",
+        )),
+    }
+}
+
+fn parse_count(detail: &str, what: &str, max: i64) -> GoofResult<i64> {
+    let value: i64 = detail
+        .trim()
+        .parse()
+        .map_err(|_| error(&format!("Enter {what} as a whole number.")))?;
+    if !(0..=max).contains(&value) {
+        return Err(error(&format!("{what} must be between 0 and {max}.")));
+    }
+    Ok(value)
+}
+
+fn simulate_event(
+    user: &str,
+    kind: &str,
+    detail: &str,
+    at_ms: i64,
+) -> GoofResult<(HostEvent, String, String, String)> {
+    let wire = canonical_event_kind(kind)?;
+    let (friendly, default_detail) = event_meta(wire);
+    let actor = viewer_name(user);
+    let detail = if detail.trim().is_empty() {
+        default_detail.to_string()
+    } else {
+        detail.trim().chars().take(120).collect()
+    };
+    let channel = "rehearsal".to_string();
+    let (event, event_user, amount) = match wire {
+        "subscription" => (
+            TwitchEvent::Subscription {
+                channel,
+                user: actor.clone(),
+                tier: parse_tier(&detail)?.to_string(),
+                months: 1,
+            },
+            actor.clone(),
+            0,
+        ),
+        "raid" => {
+            let viewers = parse_count(&detail, "raid viewers", 1_000_000)?;
+            (
+                TwitchEvent::Raid {
+                    channel,
+                    from: actor.clone(),
+                    viewers,
+                },
+                actor.clone(),
+                viewers,
+            )
+        }
+        "cheer" => {
+            let bits = parse_count(&detail, "cheer bits", 1_000_000)?;
+            (
+                TwitchEvent::Cheer {
+                    channel,
+                    user: actor.clone(),
+                    bits,
+                    message: format!("Cheer {bits}"),
+                },
+                actor.clone(),
+                bits,
+            )
+        }
+        "redemption" => (
+            TwitchEvent::Redemption {
+                channel,
+                user: actor.clone(),
+                reward: detail.clone(),
+            },
+            actor.clone(),
+            0,
+        ),
+        "stream.online" => (TwitchEvent::StreamOnline { channel }, String::new(), 0),
+        "stream.offline" => (TwitchEvent::StreamOffline { channel }, String::new(), 0),
+        "follow" => (
+            TwitchEvent::Follow {
+                channel,
+                user: actor.clone(),
+            },
+            actor.clone(),
+            0,
+        ),
+        "gift" => {
+            let total = parse_count(&detail, "gift count", 1_000_000)?;
+            (
+                TwitchEvent::Gift {
+                    channel,
+                    user: actor.clone(),
+                    total,
+                    tier: "1000".into(),
+                    anonymous: false,
+                },
+                actor.clone(),
+                total,
+            )
+        }
+        "poll" => (
+            TwitchEvent::Poll {
+                channel,
+                title: detail.clone(),
+                status: "begin".into(),
+                choices: vec!["Rock".into(), "Paper".into()],
+            },
+            String::new(),
+            0,
+        ),
+        "prediction" => (
+            TwitchEvent::Prediction {
+                channel,
+                title: detail.clone(),
+                status: "begin".into(),
+                outcomes: vec!["Red".into(), "Blue".into()],
+            },
+            String::new(),
+            0,
+        ),
+        _ => return Err(error("Unsupported Twitch event.")),
+    };
+    let mut payload = serde_json::to_value(&event)
+        .map_err(|_| error("Could not build the simulated Twitch event."))?;
+    if let Some(object) = payload.as_object_mut() {
+        object.insert("userName".into(), json!(event_user));
+        object.insert("amount".into(), json!(amount));
+        object.insert("id".into(), json!(uuid::Uuid::new_v4().to_string()));
+        object.insert("atMs".into(), json!(at_ms));
+    }
+    let actor = if event_user.is_empty() {
+        "Twitch".to_owned()
+    } else {
+        actor
+    };
+    let summary = if detail.is_empty() {
+        friendly.to_string()
+    } else {
+        format!("{friendly}: {detail}")
+    };
+    let label = if detail.is_empty() {
+        format!("{friendly} from {actor}")
+    } else {
+        format!("{friendly} ({detail}) from {actor}")
+    };
+    Ok((
+        HostEvent::Twitch {
+            kind: wire.to_string(),
+            payload,
+        },
+        label,
+        actor,
+        summary,
+    ))
+}
+
+fn combined_outcome(changes: &str, feedback: &str) -> String {
+    let changes = changes.trim();
+    let feedback = feedback.trim();
+    if feedback.is_empty() || changes.contains(feedback) {
+        changes.to_string()
+    } else if changes.is_empty() {
+        feedback.to_string()
+    } else {
+        format!("{changes} · {feedback}")
+    }
+}
+
+fn value_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+    .chars()
+    .take(80)
+    .collect()
+}
+
 #[derive(Clone, Debug)]
 pub enum Action {
     Begin,
@@ -190,6 +427,7 @@ pub enum Action {
     ChatterRate(u8),
     Role(String, Role),
     Subscription(String, Subscription),
+    Simulate(String, String, String),
     Resume,
 }
 
@@ -216,9 +454,7 @@ pub struct View {
     #[serde(skip)]
     people: BTreeMap<String, Persona>,
     #[serde(skip)]
-    pub chat: std::collections::VecDeque<Line>,
-    #[serde(skip)]
-    pub activity: std::collections::VecDeque<String>,
+    pub feed: std::collections::VecDeque<Line>,
 }
 
 pub struct Rehearsal {
@@ -425,8 +661,7 @@ impl Rehearsal {
         self.view.next = false;
         self.view.clock = 0;
         self.view.messages = 0;
-        self.view.chat.clear();
-        self.view.activity.clear();
+        self.view.feed.clear();
         self.view.take = None;
         self.inputs = 0;
         self.view.chatter = false;
@@ -460,6 +695,69 @@ impl Rehearsal {
         Ok(())
     }
 
+    fn record_feed(
+        &mut self,
+        actor: impl Into<String>,
+        summary: impl Into<String>,
+        outcome: impl Into<String>,
+    ) {
+        remember(
+            &mut self.view.feed,
+            Line {
+                user: actor.into(),
+                body: summary.into(),
+                outcome: outcome.into(),
+                persona: None,
+            },
+        );
+    }
+
+    fn control_label(&self, id: &str) -> String {
+        self.view.defs["controls"]
+            .as_array()
+            .and_then(|defs| defs.iter().find(|def| def["id"] == *id))
+            .and_then(|def| def["label"].as_str())
+            .unwrap_or(id)
+            .to_owned()
+    }
+
+    fn action_context(&self, action: &Action) -> Option<(String, String)> {
+        match action {
+            Action::Chat(user, text) => Some((viewer_name(user), text.chars().take(120).collect())),
+            Action::Control(id, value) => Some((
+                "Control".into(),
+                format!("{} = {}", self.control_label(id), value_text(value)),
+            )),
+            Action::Advance => Some(("Clock".into(), "Advance one second".into())),
+            Action::Simulate(user, kind, detail) => {
+                let detail = detail.trim();
+                let summary = if detail.is_empty() {
+                    format!("Simulate {kind}")
+                } else {
+                    format!(
+                        "Simulate {kind}: {}",
+                        detail.chars().take(120).collect::<String>()
+                    )
+                };
+                Some((viewer_name(user), summary))
+            }
+            Action::Take(i, _) => {
+                let summary = self
+                    .scenarios
+                    .get(*i)
+                    .and_then(|case| case.description.as_ref())
+                    .filter(|description| !description.trim().is_empty())
+                    .map(|description| description.chars().take(160).collect())
+                    .unwrap_or_else(|| format!("Take {}", i + 1));
+                Some(("Scenario".into(), summary))
+            }
+            Action::Next => Some(("Scenario".into(), "Next step".into())),
+            Action::Resume => Some(("Scenario".into(), "Resume scenario".into())),
+            Action::Reset => Some(("Rehearsal".into(), "Reset".into())),
+            _ => None,
+        }
+    }
+
     pub fn apply(&mut self, action: Action) -> GoofResult<()> {
         match action {
             Action::ChatterRate(rate) => {
@@ -467,19 +765,47 @@ impl Rehearsal {
                 return Ok(());
             }
             Action::Role(user, role) => {
-                self.view.edit_viewer(&user)?.role = role;
+                let actor = viewer_name(&user);
+                if let Err(err) = self
+                    .view
+                    .edit_viewer(&user)
+                    .map(|persona| persona.role = role)
+                {
+                    self.record_feed(
+                        actor,
+                        format!("Role: {}", role.label()),
+                        format!("Failed: {}", err.message),
+                    );
+                    return Err(err);
+                }
                 return Ok(());
             }
             Action::Subscription(user, subscription) => {
-                self.view.edit_viewer(&user)?.subscription = subscription;
+                let actor = viewer_name(&user);
+                if let Err(err) = self
+                    .view
+                    .edit_viewer(&user)
+                    .map(|persona| persona.subscription = subscription)
+                {
+                    self.record_feed(
+                        actor,
+                        format!("Subscription: {}", subscription.label()),
+                        format!("Failed: {}", err.message),
+                    );
+                    return Err(err);
+                }
                 return Ok(());
             }
             _ => {}
         }
+        let failure = self.action_context(&action);
         let result = self.run(action);
-        if result.is_err() {
+        if let Err(err) = &result {
             self.view.playing = false;
             self.view.chatter = false;
+            if let Some((actor, summary)) = failure {
+                self.record_feed(actor, summary, format!("Failed: {}", err.message));
+            }
         }
         self.view.state = Arc::new(self.runner.state());
         self.bus.update_preview(
@@ -530,7 +856,7 @@ impl Rehearsal {
         self.view.next = false;
         self.view.playing = false;
         self.view.take = None;
-        let (event, delta, label) = match action {
+        let (event, delta, label, actor, summary) = match action {
             Action::Chat(user, text) => {
                 if text.trim().is_empty() || text.chars().count() > 500 {
                     return Err(error("Enter a message of 1–500 characters."));
@@ -545,6 +871,7 @@ impl Rehearsal {
                 if is_subscriber {
                     badges.push("subscriber".into());
                 }
+                let summary = text.chars().take(120).collect();
                 (
                     Some(HostEvent::Chat {
                         user: user.clone(),
@@ -559,15 +886,35 @@ impl Rehearsal {
                     }),
                     1000,
                     format!("Message from {user}"),
+                    user,
+                    summary,
                 )
             }
             Action::Control(id, value) => {
-                (Some(HostEvent::Control { id, value }), 0, "Control".into())
+                let summary = format!("{} = {}", self.control_label(&id), value_text(&value));
+                (
+                    Some(HostEvent::Control { id, value }),
+                    0,
+                    "Control".into(),
+                    "Control".into(),
+                    summary,
+                )
             }
-            Action::Advance => (None, 1000, "Advanced one second".into()),
+            Action::Simulate(user, kind, detail) => {
+                let at_ms = self.view.clock + 1000;
+                let (event, label, actor, summary) = simulate_event(&user, &kind, &detail, at_ms)?;
+                (Some(event), 1000, label, actor, summary)
+            }
+            Action::Advance => (
+                None,
+                1000,
+                "Advanced one second".into(),
+                "Clock".into(),
+                "Advance one second".into(),
+            ),
             _ => return Err(error("Unknown rehearsal action.")),
         };
-        self.drive(event, self.view.clock + delta, &label)
+        self.drive(event, self.view.clock + delta, &label, &actor, &summary)
     }
 
     fn step(&mut self) -> GoofResult<()> {
@@ -591,7 +938,7 @@ impl Rehearsal {
             index + 1,
             event.as_ref().map(HostEvent::kind).unwrap_or("check")
         );
-        self.drive(event, clock, &label)?;
+        self.drive(event, clock, &label, "Scenario", &label)?;
         let state = self.runner.state();
         let failed = step
             .expect
@@ -608,10 +955,21 @@ impl Rehearsal {
                 self.view.feedback.push_str(" · Complete");
             }
         }
+        let outcome = combined_outcome(&self.view.changes, &self.view.feedback);
+        if let Some(last) = self.view.feed.back_mut() {
+            last.outcome = outcome;
+        }
         Ok(())
     }
 
-    fn drive(&mut self, event: Option<HostEvent>, clock: i64, label: &str) -> GoofResult<()> {
+    fn drive(
+        &mut self,
+        event: Option<HostEvent>,
+        clock: i64,
+        label: &str,
+        feed_actor: &str,
+        feed_summary: &str,
+    ) -> GoofResult<()> {
         if self.inputs >= 500 {
             return Err(error("Rehearsal limit reached. Reset to continue."));
         }
@@ -625,6 +983,7 @@ impl Rehearsal {
                 .to_owned(),
             _ => label.to_owned(),
         };
+        let mut chat = None;
         let idle = event.is_none();
         let before = self.runner.state();
         let mut failures = vec![];
@@ -649,20 +1008,21 @@ impl Rehearsal {
                 ..
             } = &event
             {
-                remember(
-                    &mut self.view.chat,
-                    Line {
-                        user: viewer_name(user),
-                        body: text.chars().take(500).collect(),
-                        persona: Persona::from_chat(
-                            badges,
-                            *is_mod,
-                            *is_subscriber,
-                            *subscription_tier,
-                        ),
-                    },
-                );
+                chat = Some(Line {
+                    user: viewer_name(user),
+                    body: text.chars().take(500).collect(),
+                    persona: Some(Persona::from_chat(
+                        badges,
+                        *is_mod,
+                        *is_subscriber,
+                        *subscription_tier,
+                    )),
+                    outcome: String::new(),
+                });
                 self.view.messages += 1;
+            }
+            if let HostEvent::Twitch { kind, payload } = &event {
+                self.host.remember_twitch(kind, payload);
             }
             self.runner.push_event(event).map_err(runner_error)?;
             self.runner.tick(clock).map_err(runner_error)?;
@@ -706,14 +1066,12 @@ impl Rehearsal {
         } else {
             "No change. Check the trigger, pause or cooldown.".into()
         };
-        remember(
-            &mut self.view.activity,
-            format!(
-                "{:.1}s  {activity} · {}",
-                clock as f64 / 1000.,
-                self.view.changes
-            ),
-        );
+        if let Some(mut message) = chat {
+            message.outcome = self.view.changes.clone();
+            remember(&mut self.view.feed, message);
+        } else {
+            self.record_feed(feed_actor, feed_summary, self.view.changes.clone());
+        }
         Ok(())
     }
 }

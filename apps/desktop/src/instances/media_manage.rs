@@ -88,7 +88,7 @@ pub fn update(manager: &InstanceManager, change: Change) -> GoofResult<Library> 
                         .map_err(|_| error("Could not check saved runs."))?;
                     if boot.media.values().any(|asset| asset.hash == hash) {
                         return Err(error(&format!(
-                            "{} still uses this file. Select a different file in Ready, then start fresh.",
+                            "{} still uses this file. Select a different file in Configure, then start fresh.",
                             boot.name
                         )));
                     }

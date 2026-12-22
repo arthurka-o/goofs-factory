@@ -1,4 +1,4 @@
-//! Ready edits defaults for a checked goof version, separate from running controls.
+//! Configure edits defaults for a checked goof version, separate from running controls.
 use super::*;
 use crate::integrations::local_tts;
 
@@ -6,6 +6,9 @@ use crate::integrations::local_tts;
 pub struct Setup {
     pub goof: String,
     pub tree: String,
+    pub configured: bool,
+    pub draft: uuid::Uuid,
+    pub images: BTreeMap<String, std::path::PathBuf>,
     pub fields: Vec<Field>,
     defs: Value,
     values: Value,
@@ -20,9 +23,43 @@ pub struct Field {
     pub label: String,
     pub group: String,
     pub options: Vec<Value>,
+    pub range: Option<(f64, f64, f64)>,
+    pub text: bool,
+}
+
+impl Field {
+    fn accepts(&self, value: &Value) -> bool {
+        if self.text {
+            value.is_string()
+        } else if self.range.is_some() {
+            value.as_f64().is_some_and(f64::is_finite)
+        } else {
+            self.options.contains(value)
+        }
+    }
 }
 
 impl Setup {
+    fn index_images(&mut self, core: &AppCore) {
+        for item in &self.library {
+            if item.asset.mime == "image/png"
+                && let Ok(path) = media::path(core, &item.asset.hash)
+            {
+                self.images
+                    .insert(format!("media:{}", item.asset.hash), path);
+            }
+        }
+    }
+    pub fn preview(&self, f: &Field) -> Option<&std::path::PathBuf> {
+        if f.group != "image" {
+            return None;
+        }
+        if let Some(hash) = self.replacement(f) {
+            self.images.get(&format!("media:{hash}"))
+        } else {
+            self.images.get(self.selected(f).as_str()?)
+        }
+    }
     pub fn selected(&self, field: &Field) -> &Value {
         let v = &self.values[&field.id];
         v.get("slot").unwrap_or(v)
@@ -62,7 +99,10 @@ impl Setup {
                 let model = self.voice(field).ok_or_else(|| {
                     GoofError::new(
                         "setup",
-                        format!("Choose an installed voice for {} in Ready.", field.label),
+                        format!(
+                            "Choose an installed voice for {} in Configure.",
+                            field.label
+                        ),
                     )
                 })?;
                 if aliases
@@ -133,7 +173,8 @@ impl Setup {
 pub(crate) fn assignment(def: &Value) -> Option<&str> {
     let group = def["group"].as_str()?.strip_prefix("ready.")?;
     match (def["kind"].as_str()?, group) {
-        ("select", "audio" | "image" | "voice" | "setting") | ("toggle", "setting") => Some(group),
+        ("select", "audio" | "image" | "voice" | "setting")
+        | ("toggle" | "slider" | "text", "setting") => Some(group),
         _ => None,
     }
 }
@@ -149,7 +190,22 @@ fn fields(defs: &Value, assets: &BTreeMap<String, BootAsset>) -> Vec<Field> {
             _ => return None,
         };
         let id = def["id"].as_str()?;
-        let options = match def["kind"].as_str()? {
+        let kind = def["kind"].as_str()?;
+        let range = if kind == "slider" {
+            let min = def["min"].as_f64()?;
+            let max = def["max"].as_f64()?;
+            if !min.is_finite() || !max.is_finite() || min >= max {
+                return None;
+            }
+            let step = def["step"]
+                .as_f64()
+                .filter(|step| step.is_finite() && *step > 0.0)
+                .unwrap_or(1.0);
+            Some((min, max, step))
+        } else {
+            None
+        };
+        let options = match kind {
             "toggle" => vec![json!(false), json!(true)],
             "select" => def["options"]
                 .as_array()?
@@ -163,6 +219,7 @@ fn fields(defs: &Value, assets: &BTreeMap<String, BootAsset>) -> Vec<Field> {
                 })
                 .cloned()
                 .collect(),
+            "slider" | "text" => vec![],
             _ => return None,
         };
         Some(Field {
@@ -170,9 +227,50 @@ fn fields(defs: &Value, assets: &BTreeMap<String, BootAsset>) -> Vec<Field> {
             label: def["label"].as_str().unwrap_or(id).into(),
             group: group.into(),
             options,
+            range,
+            text: kind == "text",
         })
     })
     .collect()
+}
+
+fn merge_values(setup: &Setup, defaults: &Value, saved: &Value) -> GoofResult<Value> {
+    let mut values = json!({});
+    for field in &setup.fields {
+        let entry = &saved[&field.id];
+        let slot = entry.get("slot").unwrap_or(entry);
+        let fallback = &defaults[&field.id];
+        let chosen = if field.accepts(slot) { slot } else { fallback };
+        if !field.accepts(chosen) {
+            continue;
+        }
+        validate_control_update(&setup.defs, &field.id, chosen)?;
+        values[&field.id] = if slot == chosen
+            && ((entry.get("media").is_some() && matches!(field.group.as_str(), "audio" | "image"))
+                || (entry.get("localVoice").is_some() && field.group == "voice"))
+        {
+            entry.clone()
+        } else {
+            chosen.clone()
+        };
+    }
+    Ok(values)
+}
+
+fn validate_setup(setup: &Setup) -> GoofResult<()> {
+    for field in &setup.fields {
+        let value = setup.selected(field);
+        if value.is_null() || !field.accepts(value) {
+            return Err(GoofError::new(
+                "setup",
+                format!("Choose a valid {} in Configure before saving.", field.label),
+            ));
+        }
+        validate_control_update(&setup.defs, &field.id, value)?;
+    }
+    setup.overrides()?;
+    setup.voice_bindings()?;
+    Ok(())
 }
 
 impl InstanceManager {
@@ -208,6 +306,16 @@ impl InstanceManager {
         let mut setup = Setup {
             goof: record.id.clone(),
             tree: record.tree_sha256.clone(),
+            configured: false,
+            draft: uuid::Uuid::new_v4(),
+            images: if defs["controls"]
+                .as_array()
+                .is_some_and(|ds| ds.iter().any(|d| assignment(d) == Some("image")))
+            {
+                crate::goofs::panel::bundled_panel_images(&record.path)?
+            } else {
+                BTreeMap::new()
+            },
             fields: fields(defs, assets),
             defs: defs.clone(),
             values: json!({}),
@@ -234,38 +342,60 @@ impl InstanceManager {
             .any(|f| matches!(f.group.as_str(), "image" | "audio"))
         {
             setup.library = media::library(&self.core)?;
+            setup.index_images(&self.core);
         }
+        let stored = self
+            .core
+            .storage()
+            .setting(&setup.key())?
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .filter(Value::is_object);
+        setup.configured = stored.is_some();
         if !setup.fields.is_empty() {
-            let saved = self
-                .core
-                .storage()
-                .setting(&setup.key())?
-                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-                .unwrap_or_default();
             let defaults = controls_map(defs);
-            for field in &setup.fields {
-                let entry = &saved[&field.id];
-                let slot = entry.get("slot").unwrap_or(entry);
-                let value = if field.options.contains(slot) {
-                    slot
-                } else {
-                    &defaults[&field.id]
-                };
-                if field.options.contains(value) {
-                    validate_control_update(defs, &field.id, value)?;
-                    setup.values[&field.id] = if slot == value
-                        && ((entry.get("media").is_some()
-                            && matches!(field.group.as_str(), "audio" | "image"))
-                            || (entry.get("localVoice").is_some() && field.group == "voice"))
-                    {
-                        entry.clone()
-                    } else {
-                        value.clone()
-                    };
-                }
-            }
+            let saved = stored.unwrap_or_else(|| json!({}));
+            let values = merge_values(&setup, &defaults, &saved)?;
+            setup.values = values;
         }
         Ok(setup)
+    }
+
+    fn ensure_setup_version(&self, setup: &Setup) -> GoofResult<()> {
+        if self.goofs.record(&setup.goof)?.tree_sha256 != setup.tree {
+            return Err(GoofError::new(
+                "setup",
+                "Reopen setup for the current version.",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn save_setup(&self, setup: &Setup) -> GoofResult<()> {
+        self.ensure_setup_version(setup)?;
+        validate_setup(setup)?;
+        let key = setup.key();
+        let encoded = serde_json::to_string(&setup.values)?;
+        self.core.storage().with_transaction(|conn| {
+            crate::storage::upsert_setting(conn, &key, &encoded)?;
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    pub fn reset_setup(&self, setup: &mut Setup) -> GoofResult<()> {
+        self.ensure_setup_version(setup)?;
+        let defaults = controls_map(&setup.defs);
+        let values = merge_values(setup, &defaults, &json!({}))?;
+        let configured = self
+            .core
+            .storage()
+            .setting(&setup.key())?
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .is_some_and(|value| value.is_object());
+        setup.values = values;
+        setup.draft = uuid::Uuid::new_v4();
+        setup.configured = configured;
+        Ok(())
     }
 
     pub fn import_media(
@@ -282,22 +412,17 @@ impl InstanceManager {
         if self.goofs.record(&setup.goof)?.tree_sha256 != setup.tree {
             return Err(GoofError::new("setup", "Reopen setup for this version."));
         }
+        let slot = setup.selected(field).clone();
         let item = media::import(&self.core, path, &field.group)?;
         setup.library = media::library(&self.core)?;
-        self.assign(
-            setup,
-            id,
-            json!({"slot":setup.selected(field),"media":item.asset.hash}),
-        )
+        setup.index_images(&self.core);
+        self.assign(setup, id, json!({"slot":slot,"media":item.asset.hash}))
     }
 
     pub fn assign(&self, setup: &mut Setup, id: &str, value: Value) -> GoofResult<()> {
         let slot = value.get("slot").unwrap_or(&value);
         if self.goofs.record(&setup.goof)?.tree_sha256 != setup.tree
-            || !setup
-                .fields
-                .iter()
-                .any(|f| f.id == id && f.options.contains(slot))
+            || !setup.fields.iter().any(|f| f.id == id && f.accepts(slot))
         {
             return Err(GoofError::new(
                 "setup",
@@ -316,9 +441,6 @@ impl InstanceManager {
             return Err(GoofError::new("setup", "Refresh the installed voices."));
         }
         next.overrides()?;
-        self.core
-            .storage()
-            .set_setting(&setup.key(), &next.values.to_string())?;
         *setup = next;
         Ok(())
     }
@@ -334,7 +456,10 @@ impl InstanceManager {
             if setup.selected(field).is_null() {
                 return Err(GoofError::new(
                     "setup",
-                    format!("Choose a valid {} in Ready before starting.", field.label),
+                    format!(
+                        "Choose a valid {} in Configure before starting.",
+                        field.label
+                    ),
                 ));
             }
         }

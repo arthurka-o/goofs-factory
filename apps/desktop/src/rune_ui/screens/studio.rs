@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::desktop::placement::PlacementAction;
 use crate::instances::rehearsal::Action;
-use crate::rune_ui::app::page_header;
+
 use crate::rune_ui::model::{CreationRow, GoofRow, InstanceRow};
 use crate::rune_ui::theme::{BUBBLE, MD, Pal, ROW_RADIUS, Tone, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
@@ -34,183 +34,278 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         let id = live.id.clone();
         let key = format!("stop:{id}");
         actions.push(
-            neutral_button_state(pal, "Stop live goof", state.is_pending(&key)).on_press(
-                move |s: &mut Ui| {
+            neutral_button_state(pal, "Stop live goof", state.is_pending(&key))
+                .fill(pal.danger_bg)
+                .border(1., pal.danger_border)
+                .on_press(move |s: &mut Ui| {
                     s.dispatch(
                         key.clone(),
                         Command::InstanceStop {
                             instance_id: id.clone(),
                         },
                     );
-                },
-            ),
+                }),
         );
     }
-    let mut nav = row().w_full().min_w(0.).gap(6.).items_center().flex_wrap();
-    for (tab, label) in [
-        (Workspace::Ready, "Ready"),
-        (Workspace::Rehearse, "Rehearse"),
-        (Workspace::Live, "Live"),
-    ] {
-        let item = if state.workspace == tab {
-            button(pal, label)
-        } else {
-            neutral_button(pal, label)
-        };
-        nav = nav.child(item.on_press(move |s: &mut Ui| s.workspace = tab));
+    let visual = goof.visual != Some(false);
+    let configuring = state.workspace == Workspace::Configure;
+    let title = if configuring {
+        format!(
+            "{} {}",
+            if state.onboarding {
+                "Set up"
+            } else {
+                "Configure"
+            },
+            goof.name
+        )
+    } else {
+        goof.name.clone()
+    };
+    let mut nav = row()
+        .w_full()
+        .min_w(0.)
+        .gap(10.)
+        .items_center()
+        .flex_wrap()
+        .py(10.)
+        .child(
+            text(title)
+                .font(rune::TextStyle::new(22., 610.).lh(30.))
+                .color(pal.text)
+                .truncate()
+                .shrink()
+                .min_w(0.)
+                .role("heading")
+                .level(1),
+        );
+    if let Some(i) = instance.filter(|i| i.name != goof.name) {
+        nav = nav.child(
+            text(&i.name)
+                .font(UI_SMALL)
+                .color(pal.text_muted)
+                .truncate()
+                .shrink()
+                .min_w(0.),
+        );
     }
-    let integrations = &state.snapshot.integrations;
-    nav = nav
-        .child(el().grow(1.))
-        .child(status_dot(
-            pal,
-            if running.is_some() {
-                "Running"
+    nav = nav.child(el().grow(1.));
+    if !configuring {
+        let mut modes = row()
+            .key("studio-modes")
+            .gap(3.)
+            .padding(3.)
+            .radius(8.)
+            .fill(pal.layer2);
+        for (tab, label) in [(Workspace::Rehearse, "Rehearse"), (Workspace::Live, "Live")] {
+            let item = if tab == state.workspace {
+                button(pal, label)
             } else {
-                "Stopped"
-            },
-            if running.is_some() {
-                Tone::Success
-            } else {
-                Tone::Muted
-            },
-        ))
-        .child(connection(pal, "Twitch", integrations.twitch.connected))
-        .child(connection(pal, "OBS", integrations.obs.online));
+                row()
+                    .items_center()
+                    .justify_center()
+                    .radius(6.)
+                    .hover(pal.hover)
+                    .clickable(pal, label)
+                    .child(text(label).font(UI_MED).color(pal.text_muted))
+            };
+            modes = modes.child(
+                item.key(label)
+                    .checked(tab == state.workspace)
+                    .w(if layout.narrow() { 82. } else { 100. })
+                    .h(32.)
+                    .on_press(move |s: &mut Ui| s.select_workspace(tab)),
+            );
+        }
+        nav = nav.child(modes).child(el().grow(1.)).child(
+            neutral_button(pal, "Configure")
+                .key("configure")
+                .h(32.)
+                .on_press(|s: &mut Ui| s.select_workspace(Workspace::Configure)),
+        );
+    } else {
+        nav = nav.child(
+            neutral_button(
+                pal,
+                if state.onboarding {
+                    "Skip for now"
+                } else {
+                    "Cancel"
+                },
+            )
+            .key("cancel-setup")
+            .on_press(|s: &mut Ui| s.select_workspace(s.return_mode)),
+        );
+    }
     if running.is_some_and(|i| i.stream_stop_armed) {
         nav = nav.child(badge(pal, "Stream stop armed", Tone::Warning));
     }
-    let visual = goof.visual != Some(false);
-    let mut body = col().w_full().min_w(0.).gap(8.);
+    for action in actions {
+        nav = nav.child(action);
+    }
+    let mut body = col().w_full().min_w(0.).gap(14.);
     match state.workspace {
-        Workspace::Ready => {
+        Workspace::Configure => {
+            let mut tools = row().w_full().gap(8.).items_center().flex_wrap();
             if !goof.read_only {
                 let id = goof.id.clone();
-                actions.push(
+                tools = tools.child(
                     neutral_button(pal, "Rename")
                         .on_press(move |s: &mut Ui| s.begin_goof_rename(&id)),
                 );
             }
             let id = goof.id.clone();
-            actions.push(
-                neutral_button(pal, "Ask for a change").on_press(move |s: &mut Ui| {
+            tools = tools.child(neutral_button(pal, "Ask for a change").on_press(
+                move |s: &mut Ui| {
                     s.workbench_selected = Some(format!("changes:{id}"));
                     s.goto(Screen::Workbench);
-                }),
-            );
+                },
+            ));
             if state.renaming_goof.as_deref() == Some(&goof.id) {
                 body = body.child(rename_card(state, pal, goof));
             }
-            body = body.child(super::rehearsal::participation(state, pal, goof));
-            body = body.child(super::setup::card(state, pal, goof));
-            body = body.child(evidence::readiness(state, pal, goof, visual));
-            if let Some(live) = running.filter(|i| visual || i.placement.following) {
-                body = body.child(placement_card(state, pal, live));
-            } else if visual {
-                body = body.child(titled_card(
-                    pal,
-                    "Overlay placement",
-                    Some("Start the goof in Live, then return here to choose an OBS source."),
-                ));
+            if running.is_some() || instance.is_some() || rehearsal.is_some() {
+                body=body.child(prose(pal,"Changes apply to new rehearsals and fresh starts. Resume keeps saved settings."));
             }
-            if rehearsal.is_some() {
-                body = body.child(prose(pal, "Your private copy is open in Rehearse."));
-            }
+            body = body
+                .child(super::setup::card(state, pal, goof))
+                .child(tools)
+                .child(super::rehearsal::participation(state, pal, goof));
         }
         Workspace::Rehearse => {
             if let Some(r) = rehearsal {
-                body = super::rehearsal::view(state, pal, goof, r, running.is_some(), layout);
+                body = super::rehearsal::view(state, pal, goof, r, layout);
             } else {
                 let id = goof.id.clone();
                 let pending = state.is_pending("rehearse");
-                let label = if pending {
-                    "Preparing…"
-                } else {
-                    "Begin rehearsal"
-                };
-                let begin = button_state(pal, label, pending).on_press(move |s: &mut Ui| {
-                    s.dispatch("rehearse", Command::Rehearse(id.clone(), Action::Begin));
-                });
-                let hint = "Try simulated chat and controls in a private copy. Your live goof stays separate.";
-                body = body.child(
-                    titled_card(pal, "Private rehearsal", Some(hint)).child(row().child(begin)),
-                );
+                body = body
+                    .child(super::rehearsal::participation(state, pal, goof))
+                    .child(
+                        row().child(
+                            button_state(
+                                pal,
+                                if pending {
+                                    "Preparing…"
+                                } else {
+                                    "Begin rehearsal"
+                                },
+                                pending,
+                            )
+                            .h(36.)
+                            .on_press(move |s: &mut Ui| {
+                                s.dispatch(
+                                    "rehearse",
+                                    Command::Rehearse(id.clone(), Action::Begin),
+                                );
+                            }),
+                        ),
+                    )
+                    .child(prose(pal, "Private practice. Nothing goes to your stream."));
             }
         }
         Workspace::Live => {
+            let mut left = col().w_full().min_w(0.).gap(12.);
             if let Some(live) = running {
-                if visual {
+                left = left.child(status_dot(pal, "Goof running", Tone::Success));
+                if live.can_arm_stream_stop || live.stream_stop_armed {
+                    left = left.child(stream_stop_card(state, pal, live));
+                }
+                let target = PanelTarget::Live(live.id.clone());
+                if let Some(card) = panel_card(state, pal, goof, target.clone(), &live.state) {
+                    left = left.child(card);
+                } else if let Some(card) = super::rehearsal::controls(
+                    state,
+                    pal,
+                    target,
+                    &live.defs,
+                    &live.controls,
+                    420.,
+                    true,
+                ) {
+                    left = left.child(card);
+                }
+                if visual || live.placement.following {
                     let id = live.id.clone();
                     let key = format!("overlay:{id}");
                     let url = live.overlay_url.clone();
-                    actions.push(
-                        neutral_button_state(pal, "Open overlay", state.is_pending(&key)).on_press(
-                            move |s: &mut Ui| {
-                                s.dispatch(
-                                    key.clone(),
-                                    Command::OpenOverlay {
-                                        instance_id: id.clone(),
-                                    },
-                                );
+                    let mut group = row().w_full().gap(8.).flex_wrap().child(
+                        neutral_button(
+                            pal,
+                            if state.details_open {
+                                "Hide OBS setup"
+                            } else {
+                                "OBS setup"
                             },
-                        ),
+                        )
+                        .on_press(|s: &mut Ui| s.details_open = !s.details_open),
                     );
-                    actions.push(
-                        neutral_button(pal, "Copy URL")
-                            .on_press(move |_: &mut Ui, tx: &mut rune::Tx| tx.copy(url.clone())),
-                    );
-                }
-                if live.can_arm_stream_stop || live.stream_stop_armed {
-                    body = body.child(stream_stop_card(state, pal, live));
-                }
-                let card = panel_card(
-                    state,
-                    pal,
-                    goof,
-                    PanelTarget::Live(live.id.clone()),
-                    &live.state,
-                )
-                .unwrap_or_else(|| {
-                    titled_card(pal, "Control panel", Some("This goof has no panel yet"))
-                });
-                body = body.child(card);
-                if let Some(feed) = evidence::live_activity(pal, live) {
-                    body = body.child(feed);
-                }
-                if state.show_live_chat {
-                    body = body.child(evidence::live_chat(state, pal));
-                } else {
-                    body = body.child(
-                        row()
-                            .w_full()
-                            .min_w(0.0)
-                            .gap(8.0)
-                            .items_center()
-                            .flex_wrap()
-                            .child(el().grow(1.0))
+                    if visual {
+                        group = group
                             .child(
-                                neutral_button(pal, "Show chat")
-                                    .test_id("live-chat-show")
-                                    .on_press(|s: &mut Ui| s.show_live_chat = true),
-                            ),
-                    );
+                                neutral_button_state(pal, "Open overlay", state.is_pending(&key))
+                                    .on_press(move |s: &mut Ui| {
+                                        s.dispatch(
+                                            key.clone(),
+                                            Command::OpenOverlay {
+                                                instance_id: id.clone(),
+                                            },
+                                        );
+                                    }),
+                            )
+                            .child(neutral_button(pal, "Copy URL").on_press(
+                                move |_: &mut Ui, tx: &mut rune::Tx| tx.copy(url.clone()),
+                            ));
+                    }
+                    left = left.child(group);
+                    if state.details_open {
+                        left = left.child(placement_card(state, pal, live));
+                    }
                 }
             } else {
-                body = body.child(start_card(state, pal, goof, instance, rehearsal.is_some()));
+                left = left.child(start_card(state, pal, goof, instance, rehearsal.is_some()));
             }
+            left = left.child(evidence::readiness(state, pal, goof, visual));
+            if goof.example.is_some() {
+                left = left.child(super::rehearsal::participation(state, pal, goof));
+            }
+            let width = layout.width
+                - if layout.shows_sidebar() {
+                    layout.sidebar_width()
+                } else {
+                    0.
+                };
+            let feed = evidence::feed(
+                state,
+                pal,
+                running,
+                if width < 790. {
+                    270.
+                } else {
+                    (layout.height - 236.).max(230.)
+                },
+            );
+            body = if width < 790. {
+                body.child(left).child(feed)
+            } else {
+                body.child(
+                    row()
+                        .w_full()
+                        .min_w(0.)
+                        .gap(22.)
+                        .child(left.w((width * 0.49).min(610.)))
+                        .child(feed.grow(1.).shrink()),
+                )
+            };
         }
     }
-    let note = instance
-        .filter(|i| i.name != goof.name)
-        .map(|i| format!("{} · {}", goof.version, i.name))
-        .unwrap_or_else(|| goof.version.clone());
     col()
         .w_full()
         .h_full()
         .min_w(0.)
-        .gap(10.)
-        .child(page_header(pal, &goof.name, &note, actions))
+        .px(if layout.compact() { 8. } else { 20. })
+        .gap(14.)
         .child(nav)
+        .child(divider(pal))
         .child(
             body.key(format!("studio:{:?}:{}", state.workspace, goof.id))
                 .scroll(rune::ScrollSpec::default())
@@ -283,7 +378,7 @@ fn start_card(
         pal,
         "Live controls",
         Some(if instance.is_some() {
-            "Resume saved progress or start fresh with the same settings."
+            "Resume saved progress, or start fresh with your latest settings."
         } else {
             "Start the goof to operate it here. Starting does not start an OBS broadcast."
         }),
@@ -296,18 +391,6 @@ fn start_card(
     }
 
     card.child(buttons)
-}
-
-fn connection(pal: &Pal, name: &str, connected: bool) -> El {
-    status_dot(
-        pal,
-        &format!("{name} {}", if connected { "connected" } else { "offline" }),
-        if connected {
-            Tone::Success
-        } else {
-            Tone::Muted
-        },
-    )
 }
 
 pub(super) fn changes(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {

@@ -11,6 +11,7 @@ use super::theme::{
 /// The minimal line icons of the app chrome, drawn on OpenCode's 16 px grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IconName {
+    Sidebar,
     Dashboard,
     Workbench,
     Library,
@@ -45,6 +46,10 @@ const fn icon16(name: &'static str, body: &'static str) -> Icon {
     }
 }
 
+static ICON_SIDEBAR: Icon = icon16(
+    "sidebar",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25"><rect x="1.5" y="2" width="13" height="12" rx="2"/><path d="M6 2v12"/></g>"##,
+);
 static ICON_DASHBOARD: Icon = icon16(
     "dashboard",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></g>"##,
@@ -142,6 +147,7 @@ impl IconName {
     /// The static glyph of one icon.
     pub fn glyph(self) -> &'static Icon {
         match self {
+            IconName::Sidebar => &ICON_SIDEBAR,
             IconName::Dashboard => &ICON_DASHBOARD,
             IconName::Workbench => &ICON_WORKBENCH,
             IconName::Library => &ICON_LIBRARY,

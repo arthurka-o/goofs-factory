@@ -31,12 +31,7 @@ pub const MAX_MESSAGES: usize = 200;
 pub const MAX_APPROVALS: usize = 64;
 /// Most workspace snapshots of one session.
 pub const MAX_SNAPSHOTS: usize = 32;
-/// Most recent Twitch chat messages loaded into one snapshot.
-pub const MAX_LIVE_CHAT: usize = 40;
-const MAX_LIVE_CHAT_AUTHOR: usize = 48;
-const MAX_LIVE_CHAT_BODY: usize = 200;
-
-/// Settings key of the appearance: "dark", "light" or "system".
+pub const KEY_SIDEBAR: &str = "ui.sidebarCollapsed";
 pub const KEY_THEME: &str = "ui.theme";
 pub const KEY_TWITCH_IDENTITY: &str = "integration.twitch.identity";
 pub const KEY_OBS_URL: &str = "integration.obs.url";
@@ -164,6 +159,7 @@ pub struct ProfileRow {
     pub live: bool,
     pub version: String,
     pub theme: String,
+    pub sidebar_collapsed: bool,
     pub shortcuts: Vec<ShortcutRow>,
 }
 
@@ -206,15 +202,10 @@ pub struct InstanceRow {
     pub stream_stop_armed: bool,
     pub can_arm_stream_stop: bool,
     pub feedback: crate::instances::LiveFeedback,
+    pub defs: Value,
+    pub controls: Value,
     /// The OBS placement of this instance's overlay.
     pub placement: PlacementView,
-}
-
-/// One recent Twitch chat message shown beside a live goof.
-#[derive(Debug, Clone, Default)]
-pub struct LiveChatRow {
-    pub author: String,
-    pub body: String,
 }
 
 /// One behaviour sentence of a creation contract.
@@ -633,8 +624,6 @@ pub struct Snapshot {
     /// Built-in and curated goofs recommended on the dashboard, including the ones copied into the workspace.
     pub recommended: Vec<GoofRow>,
     pub instances: Vec<InstanceRow>,
-    /// Recent Twitch chat, bounded and clipped for the live studio.
-    pub live_chat: Vec<LiveChatRow>,
     pub sessions: Vec<SessionRow>,
     pub messages: Vec<MessageRow>,
     pub approvals: Vec<ApprovalRow>,
@@ -833,39 +822,9 @@ fn profile_row(ctx: &CoreCtx) -> ProfileRow {
         live: ctx.live,
         version: crate::build_info::VERSION.to_string(),
         theme: setting_or(ctx, KEY_THEME, "system"),
+        sidebar_collapsed: setting_or(ctx, KEY_SIDEBAR, "false") == "true",
         shortcuts: crate::rune_ui::shortcuts::rows(ctx),
     }
-}
-
-/// Bounds and clips the recent chat messages returned by the Twitch cache.
-pub(super) fn live_chat_rows(raw: &Value) -> Vec<LiveChatRow> {
-    let Some(messages) = raw.get("messages").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    let start = messages.len().saturating_sub(MAX_LIVE_CHAT);
-    messages[start..]
-        .iter()
-        .filter_map(|message| {
-            let author = message.get("author").and_then(Value::as_str)?;
-            let body = message.get("body").and_then(Value::as_str)?;
-            if author.trim().is_empty() && body.trim().is_empty() {
-                return None;
-            }
-            Some(LiveChatRow {
-                author: clip_chat(author, MAX_LIVE_CHAT_AUTHOR),
-                body: clip_chat(body, MAX_LIVE_CHAT_BODY),
-            })
-        })
-        .collect()
-}
-
-fn clip_chat(value: &str, max: usize) -> String {
-    let flat = value.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut out: String = flat.chars().take(max).collect();
-    if flat.chars().count() > max {
-        out.push('…');
-    }
-    out
 }
 
 fn instance_rows(ctx: &CoreCtx) -> Vec<InstanceRow> {
@@ -887,6 +846,8 @@ fn instance_rows(ctx: &CoreCtx) -> Vec<InstanceRow> {
             stream_stop_armed: false,
             can_arm_stream_stop: false,
             feedback: Default::default(),
+            defs: Value::Null,
+            controls: Value::Null,
             placement: PlacementView::default(),
         })
         .collect()
@@ -1455,7 +1416,7 @@ pub fn build(
         focus: focus.clone(),
         profile: profile_row(ctx),
         instances: instance_rows(ctx),
-        live_chat: Vec::new(),
+
         sessions: session_rows(ctx),
         messages: message_rows(ctx, focus.session_id.as_deref()),
         approvals: approval_rows(ctx, focus.session_id.as_deref()),
