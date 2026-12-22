@@ -2,11 +2,13 @@
 
 use rune::{El, Key, KeyEvent, Tx, col, el, row, text, text_input};
 
+use crate::desktop::placement::PlacementAction;
+
 use super::screens::{Screen, SettingsPage};
 use super::shortcuts::{KEY_SHORTCUT_NEW_GOOF, KEY_SHORTCUT_QUIT, KEY_SHORTCUT_SETTINGS};
 use super::theme::{GROUP, PALETTE_H, PALETTE_W, Pal, ROW_RADIUS, UI, UI_SMALL};
 use super::widgets::{Clickable, IconName, divider, empty, icon_color, keycap};
-use super::{Command, Ui};
+use super::{Command, Ui, Workspace};
 
 /// The group order of the palette when a query is empty.
 const GROUPS: [&str; 5] = ["Commands", "Goofs", "Instances", "Settings", "Integrations"];
@@ -24,9 +26,18 @@ enum Action {
         instance_id: String,
         goof_id: String,
     },
-    StartInstance(String),
+    StartInstance(String, String),
     StopInstance(String),
     OpenOverlay(String),
+    CopyText(String),
+    Workspace(Workspace),
+    ArmStreamStop(String),
+    DisarmStreamStop(String),
+    Placement {
+        instance_id: String,
+        action: PlacementAction,
+    },
+    SetChatVisible(bool),
     OpenAlerts,
     Command(Command),
 }
@@ -122,6 +133,50 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
         }
         entries.push(entry);
     }
+    for (label, workspace, detail) in [
+        (
+            "Go to Ready",
+            Workspace::Ready,
+            "Studio · configure and check the focused goof",
+        ),
+        (
+            "Go to Rehearse",
+            Workspace::Rehearse,
+            "Studio · try a private simulated copy",
+        ),
+        (
+            "Go to Live",
+            Workspace::Live,
+            "Studio · operate the focused goof",
+        ),
+    ] {
+        entries.push(
+            Entry::new("Commands", label, Action::Workspace(workspace))
+                .detail(detail)
+                .keywords("studio workspace tab ready rehearse live"),
+        );
+    }
+    let any_running = state
+        .snapshot
+        .instances
+        .iter()
+        .any(|instance| instance.status == "running");
+    if any_running {
+        let visible = state.show_live_chat;
+        entries.push(
+            Entry::new(
+                "Commands",
+                if visible {
+                    "Hide live chat"
+                } else {
+                    "Show live chat"
+                },
+                Action::SetChatVisible(!visible),
+            )
+            .detail("Live · optional Twitch chat panel")
+            .keywords("chat twitch live optional hide show"),
+        );
+    }
 
     for goof in &state.snapshot.goofs {
         let detail = format!(
@@ -177,21 +232,84 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
                 Entry::new(
                     "Instances",
                     format!("Start {name}"),
-                    Action::StartInstance(instance.goof_id.clone()),
+                    Action::StartInstance(instance.goof_id.clone(), instance.id.clone()),
                 )
                 .detail(format!("Instance · {}", instance.status))
                 .keywords("instance start live"),
             );
         }
-        entries.push(
-            Entry::new(
-                "Instances",
-                format!("Open overlay {name}"),
-                Action::OpenOverlay(instance.id.clone()),
-            )
-            .detail("Instance · open the overlay URL")
-            .keywords("instance overlay browser open"),
-        );
+        let visual = state
+            .snapshot
+            .goofs
+            .iter()
+            .find(|goof| goof.id == instance.goof_id)
+            .is_none_or(|goof| goof.visual != Some(false));
+        if instance.status == "running" {
+            if visual {
+                entries.push(
+                    Entry::new(
+                        "Instances",
+                        format!("Open overlay {name}"),
+                        Action::OpenOverlay(instance.id.clone()),
+                    )
+                    .detail("Instance · open the overlay URL")
+                    .keywords("instance overlay browser open"),
+                );
+                entries.push(
+                    Entry::new(
+                        "Instances",
+                        format!("Copy overlay URL {name}"),
+                        Action::CopyText(instance.overlay_url.clone()),
+                    )
+                    .detail("Instance · copy the browser source URL")
+                    .keywords("instance overlay url copy browser source"),
+                );
+            }
+            if instance.stream_stop_armed {
+                entries.push(
+                    Entry::new(
+                        "Instances",
+                        format!("Disarm stream stop {name}"),
+                        Action::DisarmStreamStop(instance.id.clone()),
+                    )
+                    .detail("Instance · cancel the armed stream stop")
+                    .keywords("instance stream stop disarm obs"),
+                );
+            } else if instance.can_arm_stream_stop {
+                entries.push(
+                    Entry::new(
+                        "Instances",
+                        format!("Arm stream stop {name}"),
+                        Action::ArmStreamStop(instance.id.clone()),
+                    )
+                    .detail("Instance · allow one OBS stream stop")
+                    .keywords("instance stream stop arm obs"),
+                );
+            }
+            if visual {
+                let action = if instance.placement.following {
+                    PlacementAction::Stop
+                } else {
+                    PlacementAction::Scenes
+                };
+                entries.push(
+                    Entry::new(
+                        "Instances",
+                        if instance.placement.following {
+                            format!("Stop OBS placement {name}")
+                        } else {
+                            format!("Choose OBS source {name}")
+                        },
+                        Action::Placement {
+                            instance_id: instance.id.clone(),
+                            action,
+                        },
+                    )
+                    .detail("Instance · overlay placement in OBS")
+                    .keywords("instance placement obs source browser follow"),
+                );
+            }
+        }
     }
 
     for page in settings_pages() {
@@ -410,11 +528,13 @@ fn run(state: &mut Ui, entry: &Entry, tx: &mut Tx) {
             instance_id,
             goof_id,
         } => state.open_instance(instance_id, goof_id),
-        Action::StartInstance(goof_id) => {
+        Action::StartInstance(goof_id, instance_id) => {
             let key = format!("start:{goof_id}");
             state.dispatch(
                 key,
-                Command::InstanceStart {
+                Command::StartSaved {
+                    instance_id: instance_id.clone(),
+                    fresh: false,
                     goof_id: goof_id.clone(),
                 },
             );
@@ -436,6 +556,61 @@ fn run(state: &mut Ui, entry: &Entry, tx: &mut Tx) {
                     instance_id: instance_id.clone(),
                 },
             );
+        }
+        Action::CopyText(text) => tx.copy(text.clone()),
+        Action::Workspace(workspace) => {
+            state.workspace = *workspace;
+            state.goto(Screen::Studio);
+        }
+        Action::ArmStreamStop(instance_id) => {
+            state.open_confirm(
+                "Arm stream stop for this goof?",
+                "This goof can end your live OBS broadcast once. This can’t be undone.",
+                "Arm stream stop",
+                format!("stream-stop:{instance_id}"),
+                Command::InstanceStreamStop {
+                    instance_id: instance_id.clone(),
+                    armed: true,
+                },
+            );
+        }
+        Action::DisarmStreamStop(instance_id) => {
+            let key = format!("stream-stop:{instance_id}");
+            state.dispatch(
+                key,
+                Command::InstanceStreamStop {
+                    instance_id: instance_id.clone(),
+                    armed: false,
+                },
+            );
+        }
+        Action::Placement {
+            instance_id,
+            action,
+        } => {
+            if let Some(row) = state
+                .snapshot
+                .instances
+                .iter()
+                .find(|row| &row.id == instance_id && row.status == "running")
+            {
+                let goof = row.goof_id.clone();
+                state.open_instance(instance_id, &goof);
+                state.workspace = Workspace::Ready;
+            } else {
+                return;
+            }
+            let key = format!("placement:{instance_id}:{action:?}");
+            state.dispatch(
+                key,
+                Command::Placement {
+                    instance_id: instance_id.clone(),
+                    action: action.clone(),
+                },
+            );
+        }
+        Action::SetChatVisible(visible) => {
+            state.show_live_chat = *visible;
         }
         Action::OpenAlerts => {
             state.alerts_open = true;

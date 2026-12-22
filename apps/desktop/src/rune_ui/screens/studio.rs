@@ -14,6 +14,9 @@ use crate::rune_ui::widgets::{
 };
 use crate::rune_ui::{Command, Layout, PanelTarget, Screen, Ui, Workspace, panel_host};
 
+#[path = "studio_evidence.rs"]
+mod evidence;
+
 /// The studio of the focused goof.
 pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
     let Some(goof) = focused_goof(state) else {
@@ -100,6 +103,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
             }
             body = body.child(super::rehearsal::participation(state, pal, goof));
             body = body.child(super::setup::card(state, pal, goof));
+            body = body.child(evidence::readiness(state, pal, goof, visual));
             if let Some(live) = running.filter(|i| visual || i.placement.following) {
                 body = body.child(placement_card(state, pal, live));
             } else if visual {
@@ -170,6 +174,27 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                     titled_card(pal, "Control panel", Some("This goof has no panel yet"))
                 });
                 body = body.child(card);
+                if let Some(feed) = evidence::live_activity(pal, live) {
+                    body = body.child(feed);
+                }
+                if state.show_live_chat {
+                    body = body.child(evidence::live_chat(state, pal));
+                } else {
+                    body = body.child(
+                        row()
+                            .w_full()
+                            .min_w(0.0)
+                            .gap(8.0)
+                            .items_center()
+                            .flex_wrap()
+                            .child(el().grow(1.0))
+                            .child(
+                                neutral_button(pal, "Show chat")
+                                    .test_id("live-chat-show")
+                                    .on_press(|s: &mut Ui| s.show_live_chat = true),
+                            ),
+                    );
+                }
             } else {
                 body = body.child(start_card(state, pal, goof, instance, rehearsal.is_some()));
             }
