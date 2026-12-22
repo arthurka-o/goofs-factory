@@ -355,14 +355,19 @@ fn node_state_path(node: &PanelUiNode) -> Option<String> {
     })
 }
 
-/// What the renderer needs to draw one tree.
+#[derive(Clone, Debug)]
+pub enum PanelTarget {
+    Live(String),
+    Rehearsal(String),
+}
+
 struct RenderCtx<'a> {
     ui: &'a Ui,
     pal: &'a Pal,
     by_id: HashMap<&'a str, &'a PanelUiNode>,
     state: &'a Value,
     panel_id: &'a str,
-    instance_id: &'a str,
+    target: &'a PanelTarget,
 }
 
 impl<'a> RenderCtx<'a> {
@@ -467,11 +472,11 @@ impl<'a> RenderCtx<'a> {
             .or_else(|| self.text_value(node, "value"))
             .unwrap_or_else(|| action.clone());
         let panel_id = self.panel_id.to_string();
-        let instance_id = self.instance_id.to_string();
+        let target = self.target.clone();
         element
             .clickable(self.pal, label)
             .on_press(move |s: &mut Ui| {
-                s.dispatch_panel_action(&instance_id, &panel_id, &action, payload.clone());
+                s.dispatch_panel_action(&target, &panel_id, &action, payload.clone());
             })
     }
 
@@ -802,7 +807,10 @@ impl<'a> RenderCtx<'a> {
                     .text_value(node, "placeholder")
                     .or_else(|| self.prop_text(node, "value"))
                     .unwrap_or_else(|| "Value".to_string());
-                let key = format!("{}:{}:{}", self.panel_id, self.instance_id, node.id);
+                let key = match self.target {
+                    PanelTarget::Live(id) => format!("live.{}:{id}:{}", self.panel_id, node.id),
+                    PanelTarget::Rehearsal(id) => format!("practice.{id}:{}", node.id),
+                };
                 let edit = self.ui.panel_input(&key).unwrap_or(&self.ui.panel_blank);
                 let edit_key = key.clone();
                 let mut field = text_input(edit, UI)
@@ -836,7 +844,7 @@ impl<'a> RenderCtx<'a> {
                     && !disable
                 {
                     let panel_id = self.panel_id.to_string();
-                    let instance_id = self.instance_id.to_string();
+                    let target = self.target.clone();
                     let read_key = key.clone();
                     let apply = row()
                         .h(24.0)
@@ -852,7 +860,7 @@ impl<'a> RenderCtx<'a> {
                         .on_press(move |s: &mut Ui| {
                             let value = s.panel_input_text(&read_key);
                             s.dispatch_panel_action(
-                                &instance_id,
+                                &target,
                                 &panel_id,
                                 &action,
                                 Some(json!({ "value": value })),
@@ -1007,7 +1015,7 @@ pub fn render(
     ui: &Ui,
     pal: &Pal,
     manifest: &PanelManifest,
-    instance_id: &str,
+    target: &PanelTarget,
     state: &Value,
 ) -> El {
     let by_id: HashMap<&str, &PanelUiNode> = manifest
@@ -1022,7 +1030,7 @@ pub fn render(
         by_id,
         state,
         panel_id: manifest.panel_id.as_str(),
-        instance_id,
+        target,
     };
     ctx.node(&manifest.tree.root_id, 0)
 }

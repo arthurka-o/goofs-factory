@@ -33,7 +33,7 @@ use super::model::{
     CuratedRow, ExtensionRow, Focus, GoofRow, ImportRow, KEY_LLM_BUDGET, KEY_OBS_MODE, KEY_OBS_URL,
     KEY_THEME, KEY_TTS_BUDGET, KEY_TWITCH_IDENTITY, ObsPendingRow, Probe, Snapshot, UpdateRow,
 };
-use super::panel_host::PanelEntry;
+use super::panel_host::{PanelEntry, PanelTarget};
 
 /// How long a library listing stays cached.
 const LIBRARY_TTL_MS: i64 = 20_000;
@@ -157,7 +157,7 @@ pub enum Command {
     UpdatesCheck,
     PanelReload,
     PanelAction {
-        instance_id: String,
+        target: PanelTarget,
         panel_id: String,
         action_id: String,
         payload: Option<Value>,
@@ -779,7 +779,36 @@ impl Worker {
             Command::TtsUse { model_id } => self.tts_use(&model_id),
             Command::TtsOpenLink { model_id } => self.tts_open_link(&model_id),
             Command::PanelAction {
-                instance_id,
+                target: PanelTarget::Rehearsal(id),
+                panel_id,
+                action_id,
+                payload,
+            } => {
+                if self.focus.goof_id.as_ref() != Some(&panel_id)
+                    || !self.rehearsal.as_ref().is_some_and(|session| {
+                        session.view.id == id && session.view.goof_id == panel_id
+                    })
+                {
+                    return vec![Notice::warning(
+                        "The action was refused",
+                        "The rehearsal changed.",
+                    )];
+                }
+                match crate::goofs::panel::checked_action(
+                    &self.ctx.storage,
+                    &panel_id,
+                    &action_id,
+                    payload,
+                ) {
+                    Ok(action) => {
+                        let (key, value) = crate::goofs::panel::control(action);
+                        self.rehearse(&id, Action::Control(key, value))
+                    }
+                    Err(error) => vec![Notice::error("The action was refused", error.to_string())],
+                }
+            }
+            Command::PanelAction {
+                target: PanelTarget::Live(instance_id),
                 panel_id,
                 action_id,
                 payload,
