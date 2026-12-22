@@ -130,6 +130,9 @@ Check [fallback controls](../apps/desktop/src/rune_ui/screens/rehearsal.rs) sepa
   Pile-Up and its [visual revision](Goof%20Catalog.md), Chat Chaos Meter, RPS, Spotlight,
   Soundboard, Bingo, Curtain and simulated stream stop. Check keyboard use, burst load,
   background cleanup and unchanged live state against the [QA roadmap](Testing%20and%20Debugging%20Plan.md).
+- [ ] **9. Preview before installing.** Open uninstalled [Library](../apps/desktop/src/rune_ui/screens/library.rs)
+  items on a store-style page with a preview, description, viewer instructions, required permissions
+  and an **Install** button. Add installed items to **Your goofs**, where opening one goes to Studio.
 
 #### Panel design decisions for steps 3, 6 and 7
 
