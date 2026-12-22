@@ -2788,6 +2788,35 @@ impl InstanceManager {
         let mut asset_mimes = BTreeMap::new();
         let mut cues: std::collections::BTreeSet<String> =
             artifact.audio_cues.iter().cloned().collect();
+        let mut register =
+            |name: &str, digest: String, mime: String, contents: Vec<u8>| -> GoofResult<()> {
+                let aliases = asset_aliases(name);
+                if mime.starts_with("audio/") {
+                    cues.extend(aliases.iter().cloned());
+                }
+                if asset_mimes
+                    .entry(digest.clone())
+                    .or_insert_with(|| mime.clone())
+                    != &mime
+                {
+                    return Err(GoofError::new(
+                        "invalid_asset",
+                        "the view asset MIME type conflicts",
+                    )
+                    .with_path(name));
+                }
+                let entry = BootAsset {
+                    mime,
+                    bytes: contents.len() as u64,
+                    sha256: digest.clone(),
+                    hash: digest.clone(),
+                };
+                asset_bytes.entry(digest).or_insert(contents);
+                for alias in aliases {
+                    boot_assets.entry(alias).or_insert_with(|| entry.clone());
+                }
+                Ok(())
+            };
         if let Some(list) = artifact.assets.as_ref().and_then(Value::as_array) {
             for item in list {
                 let Some(relative) = item.get("path").and_then(Value::as_str) else {
@@ -2822,35 +2851,19 @@ impl InstanceManager {
                     .and_then(Value::as_str)
                     .map(str::to_string)
                     .unwrap_or_else(|| crate::overlay::content_type_for(relative));
-                match asset_mimes.get(&digest) {
-                    Some(existing) if existing != &mime => {
-                        return Err(GoofError::new(
-                            "invalid_asset",
-                            "the view asset MIME type conflicts",
-                        )
-                        .with_path(relative));
-                    }
-                    Some(_) => {}
-                    None => {
-                        asset_mimes.insert(digest.clone(), mime.clone());
-                    }
-                }
-                let size = contents.len() as u64;
-                asset_bytes.entry(digest.clone()).or_insert(contents);
-                let entry = BootAsset {
-                    mime: mime.clone(),
-                    bytes: size,
-                    sha256: digest.clone(),
-                    hash: digest,
-                };
-                let aliases = asset_aliases(relative);
-                if mime.starts_with("audio/") {
-                    cues.extend(aliases.iter().cloned());
-                }
-                for alias in aliases {
-                    boot_assets.entry(alias).or_insert_with(|| entry.clone());
-                }
+                register(relative, digest, mime, contents)?;
             }
+        }
+        let sounds = crate::goofs::sounds::load(dir, artifact)?;
+        for sound in &sounds {
+            let wav = sound.render();
+            register(&sound.id, fingerprint_bytes(&wav), "audio/wav".into(), wav)?;
+        }
+        if !sounds.is_empty() && cues.len() > 256 {
+            return Err(GoofError::new(
+                "invalid_sound",
+                "Too many audio cues for this overlay.",
+            ));
         }
         let audio_cues: Vec<String> = cues
             .into_iter()

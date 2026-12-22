@@ -1,4 +1,5 @@
-import { cpSync, mkdirSync } from "node:fs";
+import { zipMap } from "../lib/zip.mjs";
+import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { launchBrowser } from "../lib/browser.mjs";
 import { repoRoot, startDesktop } from "../lib/desktop.mjs";
@@ -48,6 +49,39 @@ export default async function run() {
     const dest = join(desktop.profile, "workspace", "goofs", "audio-matrix");
     mkdirSync(dest, { recursive: true });
     cpSync(join(repoRoot, "e2e", "fixtures", "audio-matrix"), dest, { recursive: true });
+    const recipePath = join(dest, "sounds.json");
+    const layer = { kind: "chime", durationMs: 200 };
+    const cue = { id: "win", layers: [layer] };
+    for (const [invalid, label] of [
+      [[{ ...cue, id: "chime" }], "recorded asset collision"],
+      [[cue, cue], "duplicate names"],
+      [[{ ...cue, layers: [{ ...layer, atMs: 2801 }] }], "end time"],
+      [[{ ...cue, layers: [{ ...layer, gain: 1.1 }] }], "excess gain"],
+      [[{ ...cue, layers: [{ ...layer, path: "other.wav" }] }], "unknown fields"],
+      [[{ ...cue, layers: Array(9).fill({ ...layer, durationMs: 3000 }) }], "render budget"],
+    ]) {
+      writeFileSync(recipePath, JSON.stringify(invalid));
+      const result = await desktop.rpc("goofs.validate", { goofId: "audio-matrix" });
+      assert(!result.ok && result.report.checks.errors.some(e => e.includes("invalid_sound")),
+        "reject " + label + ": " + JSON.stringify(result.report.checks.errors));
+    }
+    const sounds = [
+      { id: "win", layers: [
+        { kind: "whoosh", durationMs: 160 },
+        { kind: "impact", atMs: 145, durationMs: 180 },
+        { ...layer, hz: 523, atMs: 155 }, { ...layer, hz: 784, atMs: 245 },
+      ] },
+      ...[11, 12, 11].map((seed, index) => ({
+        id: "error" + index, seed, layers: [{ kind: "glitch", durationMs: 156 }],
+      })),
+    ];
+    writeFileSync(recipePath, JSON.stringify(sounds));
+    const exported = await desktop.rpc("goofs.export", { goofId: "audio-matrix" });
+    const files = zipMap(Buffer.from(exported.bytesBase64, "base64"));
+    assertEqual(JSON.parse(files.get("sounds.json")), sounds, "sharing preserves recipes");
+    assert(!files.has("assets/win.wav"), "synthesized bytes stay out of packages");
+    const staged = await desktop.rpc("goofs.import", { bytesBase64: exported.bytesBase64 });
+    assert(staged.ok, "the exported recipes pass import checks");
     const validation = await desktop.rpc("goofs.validate", { goofId: "audio-matrix" });
     assert(validation.ok === true, "the audio-matrix fixture validates: " + JSON.stringify(validation.report?.diagnostics ?? []));
     const created = await desktop.rpc("instances.create", { goofId: "audio-matrix", id: "matrix" });
@@ -61,12 +95,20 @@ export default async function run() {
         audioEnabled: raw.audioEnabled,
         audioCues: raw.audioCues,
         assets: Object.keys(raw.assets || {}),
+        variants: ["error0", "error1", "error2"].map(id => raw.assets[id].sha256),
+        win: raw.assets.win.url,
       };
     });
     assert(config.audioEnabled === true, "the audio-matrix overlay enables the audio bridge");
     assert(config.audioCues.includes("chime") && config.audioCues.includes("long") && config.audioCues.includes("nofile"), "the overlay allowlist includes literal cues");
     assert(config.assets.includes("chime") && config.assets.includes("long") && !config.assets.includes("nofile"), "only played assets are staged");
 
+    const [a, b, c] = config.variants;
+    assert(a && a === c && a !== b, "a seed can reproduce a sound or vary it");
+    const wav = Buffer.from(await (await fetch(desktop.ready.url + config.win)).arrayBuffer());
+    let peak = 0;
+    for (let i = 44; i < wav.length; i += 2) peak = Math.max(peak, Math.abs(wav.readInt16LE(i)));
+    assert(peak > 1000 && peak <= 16384, "audible mix has headroom");
     await setPhase(desktop, "matrix", "allow");
     const allowEvent = await waitFor(async () => {
       const events = await eventsOf(page);
@@ -146,7 +188,16 @@ export default async function run() {
     assertEqual(disposed.state.voiceCount, 0, "dispose stops every active voice");
     assertEqual(disposed.state.voices.length, 0, "dispose leaves no leaked voices");
     assert(errors.length === 0, "the audio-matrix overlay produced no page or console errors: " + errors.join("; "));
+    const url = page.url();
     await page.close();
+
+    // The lifecycle sequence above uses the full per-second start budget.
+    await setPhase(desktop, "matrix", "assigned-win");
+    const synth = await openOverlay(browser, url);
+    await waitFor(async () => countPlay(await eventsOf(synth.page), "win", true, "played") === 1,
+      { timeout: 8000, label: "synthesized cue plays through the overlay" });
+    assert(!synth.errors.length, "the rendered cue decodes without overlay errors");
+    await synth.page.close();
   } finally {
     if (browser) await browser.close();
     await desktop.close();

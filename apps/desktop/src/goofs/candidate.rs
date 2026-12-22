@@ -642,7 +642,12 @@ impl Pipeline {
                 .bundle_view(&view_dir, &files.view, &view_out, &mut *progress)
                 .await
             {
-                Ok(artifact) => report.checks.view_bundle = Some(artifact),
+                Ok(artifact) => {
+                    if let Err(error) = super::sounds::load(&dir, &artifact) {
+                        report.checks.errors.push(error.to_string());
+                    }
+                    report.checks.view_bundle = Some(artifact);
+                }
                 Err(error) => report.checks.errors.push(error.to_string()),
             }
         }

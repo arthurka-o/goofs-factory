@@ -1,0 +1,29 @@
+[
+  {
+    "id": "squish",
+    "seed": 51,
+    "layers": [
+      { "kind": "splat", "durationMs": 285 },
+      { "kind": "noise", "durationMs": 52, "hz": 5200, "gain": 0.3 }
+    ]
+  },
+  {
+    "id": "drippy",
+    "seed": 80,
+    "layers": [
+      { "kind": "splat", "durationMs": 360, "hz": 54 },
+      { "kind": "tone", "atMs": 305, "durationMs": 94, "hz": 365, "endHz": 903, "gain": 0.27 },
+      { "kind": "tone", "atMs": 505, "durationMs": 77, "hz": 511, "endHz": 1190, "gain": 0.18 }
+    ]
+  },
+  {
+    "id": "cartoon",
+    "seed": 39,
+    "layers": [
+      { "kind": "splat", "durationMs": 255, "hz": 94 },
+      { "kind": "tone", "atMs": 86, "durationMs": 175, "hz": 420, "endHz": 1080, "gain": 0.4 },
+      { "kind": "tone", "atMs": 232, "durationMs": 220, "hz": 835, "endHz": 367, "gain": 0.3 },
+      { "kind": "tone", "atMs": 415, "durationMs": 105, "hz": 379, "endHz": 710, "gain": 0.16 }
+    ]
+  }
+]

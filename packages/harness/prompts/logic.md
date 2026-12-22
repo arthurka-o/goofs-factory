@@ -40,3 +40,27 @@ binding the streamer consented to. Store lists and per-user records as arrays of
 in the state contract.
 
 Import only `@goofs/goof-sdk` and files inside the goof directory.
+
+## Original sound effects
+
+For approved sound effects write a root sounds.json array. The desktop renders these cues
+locally. Example: a swish, a hit at 160 ms, then a short rising interval.
+
+    [{"id":"win","seed":17,"layers":[
+      {"kind":"whoosh","durationMs":180,"gain":0.55},
+      {"kind":"impact","atMs":160,"durationMs":190},
+      {"kind":"chime","atMs":160,"durationMs":310,"hz":523,"gain":0.5},
+      {"kind":"chime","atMs":270,"durationMs":420,"hz":784,"gain":0.4}
+    ]}]
+
+Use 1..16 unique ids (1..48 ASCII letters, digits, hyphens or underscores), distinct from
+file stems, and 1..12 layers per cue. Set integer durationMs >= 10, optional integer atMs
+from zero, finish by 3000 ms. Keep total layer duration <= 24000 ms and file <= 32 KiB.
+Optional gain 0..1. Start with default pitch or tune hz: whoosh, impact, splat 40..500;
+chime, glitch 40..2000; noise, tone 40..8000. Only tone takes endHz (same range).
+For variations use distinct ids and integer seeds (0..4294967295) on noisy cues, then
+cycle them in logic. For selectable sounds use the ids as ready.audio options.
+
+Declare integration audio and permission audio.play for each audio/<cue> in goof.json.
+At the approved event in logic.ts call await ctx.audio.play({ cue: "win", volume: 0.7 })
+once. Align layers to visual beats using atMs. Let the overlay handle playback.
