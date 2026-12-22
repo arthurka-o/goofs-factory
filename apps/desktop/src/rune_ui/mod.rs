@@ -187,7 +187,7 @@ pub struct Ui {
     pub show_live_chat: bool,
     pub return_mode: Workspace,
     pub onboarding: bool,
-    pub details_open: bool,
+    picker: Option<placement::Picker>,
     simulation: placement::Simulation,
     practice_stopped: bool,
     template: Option<[Image; 2]>,
@@ -284,7 +284,7 @@ impl Ui {
             show_live_chat: false,
             return_mode: Workspace::Rehearse,
             onboarding: false,
-            details_open: false,
+            picker: None,
             simulation: Default::default(),
             practice_stopped: false,
             template: None,
@@ -397,6 +397,7 @@ impl Ui {
         }
         self.media_open = false;
         self.editing_media = None;
+        self.picker = None;
         self.screen = screen;
         self.integrations_open = false;
         self.alerts_open = false;
@@ -587,7 +588,7 @@ impl Ui {
         };
         self.onboarding = false;
         self.practice_stopped = false;
-        self.details_open = false;
+        self.picker = None;
         self.cancel_goof_rename();
         self.focus.instance_id = None;
         let creation_id = self.creation_for_goof(goof_id);
@@ -638,7 +639,7 @@ impl Ui {
             }
         }
         self.workspace = mode;
-        self.details_open = false;
+        self.picker = None;
     }
 
     /// Focuses one instance through its goof and opens its studio.
@@ -1004,6 +1005,10 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                     }
                 }
             }
+            Event::Placement(request, view, error) => {
+                placement::reply(state, request, *view, error);
+                changed = true;
+            }
             Event::Settled => {
                 for entry in state.pending.values_mut() {
                     entry.settled = true;
@@ -1243,6 +1248,9 @@ fn setup(state: &mut Ui, waker: Waker) {
 
 /// The shortcuts and modal keys of the window.
 fn on_key(state: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if state.picker.is_some() {
+        return false;
+    }
     if state.confirm.is_some() {
         if event.key == Key::Escape {
             state.cancel_confirm();

@@ -596,18 +596,14 @@ fn run(state: &mut Ui, entry: &Entry, tx: &mut Tx) {
             {
                 let goof = row.goof_id.clone();
                 state.open_instance(instance_id, &goof);
-                state.details_open = true;
             } else {
                 return;
             }
-            let key = format!("placement:{instance_id}:{action:?}");
-            state.dispatch(
-                key,
-                Command::Placement {
-                    instance_id: instance_id.clone(),
-                    action: action.clone(),
-                },
-            );
+            if matches!(action, PlacementAction::Stop) {
+                super::placement::stop(state, instance_id.clone());
+            } else {
+                super::placement::open(state, Some(instance_id.clone()));
+            }
         }
         Action::SetChatVisible(visible) => {
             state.show_live_chat = *visible;

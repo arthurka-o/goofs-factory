@@ -211,17 +211,12 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                     let id = live.id.clone();
                     let key = format!("overlay:{id}");
                     let url = live.overlay_url.clone();
-                    let mut group = row().w_full().gap(8.).flex_wrap().child(
-                        neutral_button(
-                            pal,
-                            if state.details_open {
-                                "Hide OBS setup"
-                            } else {
-                                "OBS setup"
-                            },
-                        )
-                        .on_press(|s: &mut Ui| s.details_open = !s.details_open),
-                    );
+                    left = left.child(crate::rune_ui::placement::summary(
+                        pal,
+                        Some(&live.id),
+                        &live.placement,
+                    ));
+                    let mut group = row().w_full().gap(8.).flex_wrap();
                     if visual {
                         group = group
                             .child(
@@ -240,14 +235,6 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                             ));
                     }
                     left = left.child(group);
-                    if state.details_open {
-                        left = left.child(crate::rune_ui::placement::card(
-                            state,
-                            pal,
-                            Some(&live.id),
-                            &live.placement,
-                        ));
-                    }
                 }
             } else {
                 left = left.child(start_card(state, pal, goof, instance, rehearsal.is_some()));

@@ -58,10 +58,15 @@ export default async function run() {
     const { chat_count, points_count } = practice.rehearsal.controls;
     assert(chat_count === 2 && points_count === 3, "independent arguments for one action");
     assert(practice.texts.includes("Main Scene · Whole scene"), "rehearsal covers the canvas without any setup");
-    await click("OBS setup");
-    await click("Choose scene");
-    await click("Main Scene");
+    await click("Change");
     await screen("default scene placement", s => button(s, "Apply to preview"));
+    await click("Match a source");
+    await click("Webcam");
+    await screen("draft target", s => button(s,"Apply to preview") && s.texts.includes("640 × 360 px"));
+    await click("Cancel");
+    await screen("cancel preserves placement", s => !button(s,"Apply to preview") && s.texts.includes("Main Scene · Whole scene"));
+    await click("Change");
+    await click("Match a source");
     await click("Webcam");
     const placement = await screen("simulated placement", s => button(s, "Apply to preview"));
     assert(!button(placement, "Add to OBS"), "no live write in rehearsal");

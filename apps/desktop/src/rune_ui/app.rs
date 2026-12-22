@@ -74,7 +74,18 @@ pub fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
             titlebar_height() + 4.0,
         ));
     }
-    if !state.toasts.is_empty() {
+    if state.picker.is_some() {
+        root = root
+            .child(
+                el().key("placement-scrim")
+                    .absolute(0., 0.)
+                    .w_full()
+                    .h_full()
+                    .fill(pal.scrim),
+            )
+            .child(super::placement::dialog(state, &pal, win_w, win_h));
+    }
+    if !state.toasts.is_empty() && state.picker.is_none() {
         root = root.child(toast_stack(state, &pal, win_w));
     }
     if let Some(confirm) = state.confirm.as_ref() {

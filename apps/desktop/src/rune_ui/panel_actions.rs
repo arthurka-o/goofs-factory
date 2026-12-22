@@ -268,6 +268,7 @@ fn suspended(state: &Ui, tx: &Tx) -> bool {
     state.screen != Screen::Studio
         || state.workspace == Workspace::Configure
         || state.palette
+        || state.picker.is_some()
         || state.confirm.is_some()
         || state.alerts_open
         || state.integrations_open
