@@ -360,8 +360,7 @@ fn diagram(p: &Pal, d: &PlacementView, width: f32, height: f32) -> El {
             })),
     )
 }
-pub(super) fn dialog(state: &Ui, p: &Pal, ww: f32, wh: f32) -> El {
-    let picker = state.picker.as_ref().unwrap();
+pub(super) fn dialog(state: &Ui, picker: &Picker, p: &Pal, ww: f32, wh: f32) -> El {
     let d = &picker.draft;
     let live = picker.live.is_some();
     let menu = picker.menu;
