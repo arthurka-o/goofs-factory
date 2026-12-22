@@ -25,14 +25,62 @@ fn send(pal: &Pal, id: &str, label: &str, action: Action) -> El {
         .on_press(move |s: &mut Ui| s.send(Command::Rehearse(id.clone(), action.clone())))
 }
 
-pub(super) fn participation(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
-    let Some((description, example)) = &goof.example else {
-        return titled_card(
-            pal,
-            "How to play",
-            Some("Use Rehearse to test privately, or Live to operate the goof."),
-        );
-    };
+fn configured_command(defs: &Value, values: &Value) -> Option<(String, String)> {
+    let mut found = false;
+    let mut lines = Vec::new();
+    let mut sample = String::new();
+    for def in defs["controls"].as_array()? {
+        if def["group"] == "ready.argument" {
+            let action = def["actionLabel"].as_str()?;
+            let binding = def["bindingId"].as_str()?;
+            let line = if let Some(reward) = def["reward"].as_str() {
+                format!("Redeem {reward} → {action}")
+            } else if let Some(command) = def["command"].as_str()
+                && values[format!("{binding}_enabled")].is_null()
+            {
+                if sample.is_empty() {
+                    sample = command.into();
+                }
+                format!("Type {command} in chat → {action}")
+            } else {
+                continue;
+            };
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+            continue;
+        }
+        if def["group"] != "ready.trigger" {
+            continue;
+        }
+        found = true;
+        let binding = def["bindingId"].as_str()?;
+        if values[format!("{binding}_enabled")] != true {
+            continue;
+        }
+        let action = def["actionLabel"].as_str()?;
+        if def["kind"] == "text" {
+            let command = values[def["id"].as_str()?].as_str()?;
+            let audience = values[format!("{binding}_audience")]
+                .as_str()
+                .unwrap_or("Everyone");
+            lines.push(format!("{audience} · Type {command} in chat → {action}"));
+            if sample.is_empty() {
+                sample = command.into();
+            }
+        } else if def["cheer"].is_number() && def["kind"] == "slider" {
+            let bits = values[def["id"].as_str()?].as_u64()?;
+            lines.push(format!("Cheer {bits}+ bits → {action}"));
+        }
+    }
+    if lines.is_empty() {
+        lines.push("Editable triggers are off.".into());
+    }
+    found.then(|| (lines.join("\n"), sample))
+}
+
+fn original_instructions(state: &Ui, goof: &GoofRow) -> Option<String> {
+    let (description, example) = goof.example.as_ref()?;
     let rule = state
         .snapshot
         .creation
@@ -48,10 +96,61 @@ pub(super) fn participation(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
         })
         .map(|item| item.text.as_str())
         .unwrap_or(description);
-    let line = if rule.contains(example.as_str()) {
+    Some(if rule.contains(example.as_str()) {
         rule.to_owned()
     } else {
         format!("{rule}  Try in chat: {example}")
+    })
+}
+
+pub(super) fn participation(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
+    let trigger = match state.workspace {
+        crate::rune_ui::Workspace::Live => state
+            .focused_instance(&goof.id)
+            .filter(|i| i.status == "running")
+            .and_then(|i| configured_command(&i.defs, &i.controls)),
+        crate::rune_ui::Workspace::Rehearse => state
+            .snapshot
+            .rehearsal
+            .as_ref()
+            .filter(|r| r.goof_id == goof.id)
+            .and_then(|r| configured_command(&r.defs, &r.controls)),
+        _ => None,
+    };
+    let trigger = trigger.or_else(|| {
+        let setup = state
+            .snapshot
+            .setup
+            .as_ref()
+            .filter(|s| s.goof == goof.id && s.tree == goof.tree_sha256)?;
+        let (defs, values) = setup.controls();
+        if state.workspace != crate::rune_ui::Workspace::Configure {
+            return configured_command(defs, values);
+        }
+        let mut draft = values.clone();
+        for f in setup
+            .fields
+            .iter()
+            .filter(|f| f.group == "trigger" && f.input())
+        {
+            let text = state.input_text(&format!("setting.{}.{}", setup.draft, f.id));
+            draft[&f.id] = if f.text {
+                Value::String(text.chars().take(33).collect())
+            } else {
+                Value::from(text.parse::<u64>().ok()?)
+            };
+        }
+        configured_command(defs, &draft)
+    });
+    let Some(line) = trigger
+        .map(|t| t.0)
+        .or_else(|| original_instructions(state, goof))
+    else {
+        return titled_card(
+            pal,
+            "How to play",
+            Some("Use Rehearse to test privately, or Live to operate the goof."),
+        );
     };
     titled_card(pal, "How to play", None)
         .child(prose(pal, &line))
@@ -396,10 +495,9 @@ fn chat(state: &Ui, pal: &Pal, goof: &GoofRow, r: &View, height: f32) -> El {
             Action::ChatterRate(next),
         ));
     }
-    let example = goof
-        .example
-        .as_ref()
-        .map(|(_, m)| m.clone())
+    let example = configured_command(&r.defs, &r.controls)
+        .map(|t| t.1)
+        .or_else(|| goof.example.as_ref().map(|(_, m)| m.clone()))
         .unwrap_or_default();
     let submit = id.clone();
     let send_id = id.clone();
@@ -858,6 +956,9 @@ pub(super) fn view(
         .child(divider(pal));
     if !r.takes.is_empty() {
         body = body.child(player(state, pal, r));
+    }
+    if visual && configured_command(&r.defs, &r.controls).is_some() {
+        body = body.child(participation(state, pal, goof));
     }
     body = body.child(footer);
     if !more {

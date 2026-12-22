@@ -44,16 +44,31 @@ as voice. Choose valid defaults. Read assignments from ctx.controls; use separat
 for live triggers. Configure choices apply to new rehearsals and fresh starts.
 
 For a behavior with a variable amount, expose one action with bounded integer parameters.
-Alongside controls, export static actions matching ActionDefinition. For example:
+Alongside controls, export static actions matching ActionDefinition. Use editable: true only for
+approved command triggers; leave other command and reward bindings static. For example:
 
     export const actions = [{
       id: "throw", label: "Throw tomatoes",
       parameters: [{ id: "count", label: "Tomatoes", min: 1, max: 3, default: 1 }],
-      bindings: [{ id: "chat", command: "!tomato" },
-                 { id: "points", reward: "Tomato Barrage", values: { count: 3 } }],
+      bindings: [
+        { id: "chat", command: "!tomato", editable: true, cooldown: 5, globalCooldown: 0, audience: "Everyone" },
+        { id: "cheer", cheer: 100, enabled: false },
+        { id: "points", reward: "Tomato Barrage", values: { count: 3 } },
+      ],
     }];
 
-In logic.ts match each approved event once and pass ctx.controls["<binding>_<parameter>"]
-(e.g. chat_count) to the shared handler. Fall back to the binding override or parameter default
-in scenarios. The harness creates those controls. Use the approved triggers and preserve direct
-event handling for gameplay. Omit actions when the goof needs none.
+Editable command bindings add ready.trigger controls <binding>_enabled (toggle, default true),
+<binding>_command (text), <binding>_audience (select: Everyone, Subscribers, VIPs, Moderators),
+<binding>_cooldown and <binding>_global_cooldown (integer sliders 0..3600, default 0). Cheer
+bindings add <binding>_enabled and <binding>_bits (integer slider 1..1000000). Commands match
+!name with 1-32 letters, digits or underscores. Every binding keeps its ready.argument slider
+controls for each parameter; cheer argument controls carry cheer metadata.
+
+In logic.ts read the pinned trigger controls from ctx.controls and match each approved event once.
+Check <binding>_enabled, match <binding>_command, apply <binding>_audience and the per-viewer and
+global cooldowns, and compare cheer amounts with <binding>_bits before passing
+ctx.controls["<binding>_<parameter>"] (e.g. chat_count) to the shared handler. Fall back to the
+binding override or parameter default in scenarios. The harness creates those controls; handle
+cooldown, roles and cheers explicitly in the shared handler and call it once per activation. Use
+the approved triggers and preserve direct event handling for gameplay. Omit actions when the
+goof needs none.

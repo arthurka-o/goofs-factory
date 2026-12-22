@@ -1,11 +1,11 @@
-import { defineGoof } from "@goofs/goof-sdk";
+import { defineGoof, isJsonObject } from "@goofs/goof-sdk";
 import type { GoofContext, GoofEvent, JsonObject, JsonValue } from "@goofs/goof-sdk";
 
-import { chat, count as parameter, reward } from "./controls";
-import { fromChat, fromCommandEvent, fromRedemption } from "./commands";
+import { chat, cheer, count as parameter, reward } from "./controls";
+import { fromChat, fromCommandEvent, fromCheer, fromRedemption, normalizeCommand } from "./commands";
 import {
   COOLDOWN_VIEWERS,
-  DEFAULT_COOLDOWN,
+  MAX_CHEER_BITS,
   MAX_COOLDOWN,
   MAX_HITS,
   MAX_REWARDS,
@@ -13,6 +13,7 @@ import {
   MAX_TIME,
   MIN_COOLDOWN,
   RECENT_LIMIT,
+  SEEN_LIMIT,
   SOUND_CHOICES,
   TOMATO_CHOICES,
   hydrate,
@@ -20,24 +21,74 @@ import {
 import type { CooldownRecord, State, ThrowRecord, ThrowSource } from "./state";
 
 const REMOTE_REDEMPTION = "twitch.channel_points_custom_reward_redemption.add";
+const CHEER_EVENTS = ["twitch.cheer", "twitch.channel.cheer"];
 const SOUND_VOLUME = 0.8;
+
+type Audience = "Everyone" | "Subscribers" | "VIPs" | "Moderators";
+type Roles = { badges: readonly string[]; isMod: boolean; isSubscriber: boolean };
+
+type ChatConfig = {
+  enabled: boolean;
+  command: string;
+  audience: Audience;
+  cooldown: number;
+  globalCooldown: number;
+};
+
+function audienceOf(value: unknown): Audience {
+  if (value === "Subscribers" || value === "VIPs" || value === "Moderators") return value;
+  return "Everyone";
+}
+
+function numberControl(
+  controls: Readonly<JsonObject>,
+  id: string,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  const value = controls[id];
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+function boolControl(controls: Readonly<JsonObject>, id: string, fallback: boolean): boolean {
+  const value = controls[id];
+  return typeof value === "boolean" ? value : fallback;
+}
+
+function chatConfig(controls: Readonly<JsonObject>): ChatConfig {
+  return {
+    enabled: boolControl(controls, chat.id + "_enabled", true),
+    command: normalizeCommand(controls[chat.id + "_command"]) || chat.command,
+    audience: audienceOf(controls[chat.id + "_audience"]),
+    cooldown: numberControl(controls, chat.id + "_cooldown", chat.cooldown, MIN_COOLDOWN, MAX_COOLDOWN),
+    globalCooldown: numberControl(
+      controls,
+      controls[chat.id + "_global_cooldown"] === undefined
+        ? chat.id + "_globalCooldown"
+        : chat.id + "_global_cooldown",
+      chat.globalCooldown,
+      MIN_COOLDOWN,
+      MAX_COOLDOWN,
+    ),
+  };
+}
 
 function throwCount(controls: Readonly<JsonObject>, source: ThrowSource): number {
   if (source === "manual") return parameter.default;
-  const binding = source === "chat" ? chat : reward;
-  const value = controls[binding.id + "_" + parameter.id];
-  if (typeof value === "number" && Number.isInteger(value) && value >= parameter.min && value <= parameter.max) return value;
-  return "values" in binding ? binding.values.count : parameter.default;
+  const fallback = source === "reward" ? reward.values.count : parameter.default;
+  const bindingId = source === "chat" ? chat.id : source === "cheer" ? cheer.id : reward.id;
+  const value = controls[bindingId + "_" + parameter.id];
+  if (typeof value === "number" && Number.isInteger(value) && value >= parameter.min && value <= parameter.max) {
+    return value;
+  }
+  return fallback;
 }
 
 function cleanTime(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.max(0, Math.min(MAX_TIME, Math.trunc(value)));
-}
-
-function clampCooldown(value: number): number {
-  if (!Number.isFinite(value)) return DEFAULT_COOLDOWN;
-  return Math.max(MIN_COOLDOWN, Math.min(MAX_COOLDOWN, Math.round(value)));
 }
 
 function choiceOf(value: JsonValue | undefined, choices: readonly string[]): string {
@@ -51,6 +102,59 @@ function authorOf(value: string, fallback: string): string {
 
 function viewerKey(author: string): string {
   return author.toLowerCase().slice(0, 64);
+}
+
+function badgesOf(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const badges: string[] = [];
+  for (const item of value) {
+    if (typeof item === "string" && item.length > 0) badges.push(item.slice(0, 32));
+    if (badges.length >= 16) break;
+  }
+  return badges;
+}
+
+function hasBadge(badges: readonly string[], names: readonly string[]): boolean {
+  for (const badge of badges) {
+    const base = badge.includes("/") ? badge.slice(0, badge.indexOf("/")) : badge;
+    if (names.includes(base)) return true;
+  }
+  return false;
+}
+
+function allowed(audience: Audience, roles: Roles): boolean {
+  if (audience === "Everyone") return true;
+  if (audience === "Moderators") {
+    return roles.isMod || hasBadge(roles.badges, ["moderator", "broadcaster"]);
+  }
+  if (audience === "Subscribers") {
+    return roles.isSubscriber || hasBadge(roles.badges, ["subscriber", "founder"]);
+  }
+  return hasBadge(roles.badges, ["vip"]);
+}
+
+function commandRoles(payload: JsonValue | undefined): Roles {
+  if (!isJsonObject(payload)) return { badges: [], isMod: false, isSubscriber: false };
+  return {
+    badges: badgesOf(payload["badges"]),
+    isMod: payload["isMod"] === true || payload["is_mod"] === true,
+    isSubscriber: payload["isSubscriber"] === true || payload["is_subscriber"] === true,
+  };
+}
+
+function consumeSeen(state: State, key: string): boolean {
+  if (key.length === 0) return false;
+  const clipped = key.slice(0, 64);
+  if (state.seen.indexOf(clipped) >= 0) return true;
+  const next = state.seen.slice();
+  next.push(clipped);
+  while (next.length > SEEN_LIMIT) next.shift();
+  state.seen = next;
+  return false;
+}
+
+function pairKey(author: string, atMs: number): string {
+  return "chat:" + String(atMs) + ":" + viewerKey(author);
 }
 
 function pruneCooldowns(state: State, now: number, windowMs: number): void {
@@ -120,22 +224,28 @@ async function landTomatoes(
   }
 }
 
-async function applyViewerThrow(
+async function applyViewerChat(
   ctx: GoofContext<State, JsonObject>,
   state: State,
-  user: string,
+  author: string,
   atMs: number,
+  roles: Roles,
+  config: ChatConfig,
 ): Promise<boolean> {
-  const author = authorOf(user, "viewer");
+  if (!config.enabled) return false;
+  if (!allowed(config.audience, roles)) return false;
   const now = cleanTime(atMs);
-  const windowMs = clampCooldown(state.cooldown) * 1000;
+  const windowMs = config.cooldown * 1000;
+  const globalMs = config.globalCooldown * 1000;
   pruneCooldowns(state, now, windowMs);
   const viewer = viewerKey(author);
-  if (cooldownActive(state, viewer, now, windowMs)) {
+  const globalBlocked = globalMs > 0 && state.lastChatMs >= 0 && now - state.lastChatMs < globalMs;
+  if (cooldownActive(state, viewer, now, windowMs) || globalBlocked) {
     state.blocked = Math.min(MAX_HITS, state.blocked + 1);
     return true;
   }
   markCooldown(state, viewer, now, windowMs);
+  state.lastChatMs = now;
   await landTomatoes(ctx, state, author, "chat", now);
   return true;
 }
@@ -162,12 +272,6 @@ async function applyControl(
     state.seq = Math.min(MAX_SEQ, state.seq + 1);
     return true;
   }
-  if (name === "cooldown") {
-    const next = Number(value);
-    if (!Number.isFinite(next)) return false;
-    state.cooldown = clampCooldown(next);
-    return true;
-  }
   if (name === "tomato") {
     const next = choiceOf(value, TOMATO_CHOICES);
     if (next.length === 0) return false;
@@ -189,22 +293,49 @@ async function handle(
   event: GoofEvent,
 ): Promise<boolean> {
   if (event.type === "chat") {
-    const command = fromChat(event.message.author, event.message.body);
+    const config = chatConfig(ctx.controls);
+    const command = fromChat(event.message.author, event.message.body, config.command);
     if (command.kind === "unknown") return false;
-    return applyViewerThrow(ctx, state, command.user, event.atMs);
+    const author = authorOf(command.user, "viewer");
+    const now = cleanTime(event.atMs);
+    const messageId = event.message.id;
+    if (messageId.length > 0 && consumeSeen(state, "msg:" + messageId)) return false;
+    consumeSeen(state, pairKey(author, now));
+    const tier = event.message.subscriptionTier;
+    const roles: Roles = {
+      badges: badgesOf(event.message.badges),
+      isMod: event.message.isMod === true,
+      isSubscriber: event.message.isSubscriber === true || tier === 1 || tier === 2 || tier === 3,
+    };
+    return applyViewerChat(ctx, state, author, event.atMs, roles, config);
   }
   if (event.type === "custom") {
     if (event.name === "command") {
-      const command = fromCommandEvent(event.payload ?? null);
+      const config = chatConfig(ctx.controls);
+      const command = fromCommandEvent(event.payload ?? null, config.command);
       if (command.kind === "unknown") return false;
-      return applyViewerThrow(ctx, state, command.user, event.atMs);
+      const author = authorOf(command.user, "viewer");
+      if (consumeSeen(state, pairKey(author, cleanTime(event.atMs)))) return false;
+      return applyViewerChat(ctx, state, author, event.atMs, commandRoles(event.payload), config);
     }
     if (event.name === "twitch.redemption" || event.name === REMOTE_REDEMPTION) {
       const redemption = fromRedemption(event.payload ?? null);
       if (!redemption || !isBarrage(redemption.reward)) return false;
+      if (redemption.id.length > 0 && consumeSeen(state, "redemption:" + redemption.id)) return false;
       const author = authorOf(redemption.user, "anonymous");
       state.rewards = Math.min(MAX_REWARDS, state.rewards + 1);
       await landTomatoes(ctx, state, author, "reward", event.atMs);
+      return true;
+    }
+    if (CHEER_EVENTS.includes(event.name)) {
+      if (!boolControl(ctx.controls, cheer.id + "_enabled", cheer.enabled)) return false;
+      const parsed = fromCheer(event.payload ?? null);
+      if (!parsed) return false;
+      if (parsed.id.length > 0 && consumeSeen(state, "cheer:" + parsed.id)) return false;
+      const threshold = numberControl(ctx.controls, cheer.id + "_bits", cheer.cheer, 1, MAX_CHEER_BITS);
+      if (parsed.bits < threshold) return false;
+      const author = authorOf(parsed.user, "anonymous");
+      await landTomatoes(ctx, state, author, "cheer", event.atMs);
       return true;
     }
     return false;
@@ -227,14 +358,6 @@ function applyRuntimeControls(controls: Readonly<JsonObject>, state: State): boo
     state.sound = sound;
     changed = true;
   }
-  const cooldown = controls["cooldown"];
-  if (typeof cooldown === "number" && Number.isFinite(cooldown)) {
-    const next = clampCooldown(cooldown);
-    if (next !== state.cooldown) {
-      state.cooldown = next;
-      changed = true;
-    }
-  }
   return changed;
 }
 
@@ -251,13 +374,14 @@ export default defineGoof<State, JsonObject>({
     seq: 0,
     tomato: "red",
     sound: "splat",
-    cooldown: 5,
+    lastChatMs: -1,
     lastAuthor: "",
     lastSource: "",
     lastCount: 0,
     lastAtMs: 0,
     recent: [],
     cooldowns: [],
+    seen: [],
   },
   async run(ctx) {
     const initial = hydrate(ctx.state);

@@ -31,8 +31,8 @@
       "bytes": 13491
     },
     "generated/json-schema/GoofArtifacts.schema.json": {
-      "sha256": "e36c6a5a0a2bb4c255b4711deb6f173d5047fa97ffecc73b6652840ac69f2052",
-      "bytes": 38820
+      "sha256": "952881ef547bced8bd30338412a4283d63677bddad3de44faa7ab10ac41ff6bd",
+      "bytes": 38932
     },
     "generated/json-schema/HostSurface.schema.json": {
       "sha256": "bbd9da151686d2c78f402e537de5dee0a79a767af05db34f40224130c9e159a4",
@@ -55,16 +55,16 @@
       "bytes": 13405
     },
     "generated/openapi/openapi.json": {
-      "sha256": "ea6efc30d926d0cca800b3ceef30b563a3efce5cd13edf1150f7dae875230681",
-      "bytes": 140263
+      "sha256": "76da6b5173e5f98405dc0f2bb4b3768784ecec259d41a092652bb3dac24dc560",
+      "bytes": 140385
     },
     "generated/ts/index.ts": {
-      "sha256": "45d10f013143a35c142c7bb7c9e84c112687aa9db3995cb07643dfd3e718f477",
-      "bytes": 101696
+      "sha256": "b303fdea4f776013e9752e2238a8f292e88f0eb6da27320b44df910a077f518a",
+      "bytes": 101880
     },
     "rust/src/generated/goof_artifacts.rs": {
-      "sha256": "5af08f808f7d22a30d743a4ad46415e6918eee0b098b49b467639ea9f2a98e4b",
-      "bytes": 35806
+      "sha256": "9c4663e59ea78b44f85ebd93d0777c9d5c24052aee7ae11331ab99cacab2d292",
+      "bytes": 36006
     },
     "rust/src/generated/host_surface.rs": {
       "sha256": "c41b2c7a962a2f47d722021b1053409075d053fd0a0acda3e6a5054f5aa2c071",

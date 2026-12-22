@@ -3107,12 +3107,19 @@ fn validate_controls(control_defs: &Value, controls: &Value) -> GoofResult<()> {
     Ok(())
 }
 
+fn pinned(def: &Value) -> bool {
+    matches!(
+        def["group"].as_str(),
+        Some("ready.argument" | "ready.trigger")
+    )
+}
+
 fn pinned_arguments(defs: &Value) -> Vec<String> {
     defs["controls"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|d| d["group"] == "ready.argument")
+        .filter(|d| pinned(d))
         .filter_map(|d| d["id"].as_str().map(str::to_owned))
         .collect()
 }
@@ -3127,7 +3134,7 @@ fn ensure_unpinned(defs: &Value, id: &str) -> GoofResult<()> {
         .as_array()
         .into_iter()
         .flatten()
-        .any(|d| d["id"] == id && d["group"] == "ready.argument")
+        .any(|d| d["id"] == id && pinned(d))
     {
         return Err(GoofError::new(
             "control_pinned",
@@ -3174,7 +3181,7 @@ pub(crate) fn validate_control_update(
                 .get("max")
                 .and_then(Value::as_f64)
                 .is_none_or(|max| number <= max);
-            min_ok && max_ok && (def["group"] != "ready.argument" || number.fract() == 0.)
+            min_ok && max_ok && (!pinned(def) || number.fract() == 0.)
         }
         "toggle" => value.is_boolean(),
         "select" => {
@@ -3187,6 +3194,25 @@ pub(crate) fn validate_control_update(
             def.get("options")
                 .and_then(Value::as_array)
                 .is_none_or(|options| options.iter().any(|option| option.as_str() == Some(text)))
+        }
+        "text" if def["group"] == "ready.trigger" => {
+            if !value
+                .as_str()
+                .and_then(|v| v.strip_prefix('!'))
+                .is_some_and(|command| {
+                    (1..=32).contains(&command.len())
+                        && command
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                })
+            {
+                return Err(GoofError::new(
+                    "control_invalid",
+                    "Start the command with ! and use 1–32 letters, numbers or underscores.",
+                )
+                .with_path(path));
+            }
+            true
         }
         "text" => value.is_string(),
         "button" => value.is_boolean(),

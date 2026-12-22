@@ -6,6 +6,74 @@ use crate::rune_ui::{
 };
 use rune::{El, row, text};
 
+#[path = "triggers.rs"]
+mod triggers;
+fn counter(
+    setup: &crate::instances::setup::Setup,
+    field: &crate::instances::setup::Field,
+    source: &str,
+    action: &str,
+    pal: &Pal,
+) -> El {
+    let Some((min, max, _)) = field.range else {
+        return rune::el();
+    };
+    let Some(value) = setup.selected(field).as_f64() else {
+        return rune::el();
+    };
+    let adjust = |delta: i64, symbol: &str, verb: &str| {
+        let (goof, tree, id) = (setup.goof.clone(), setup.tree.clone(), field.id.clone());
+        let n = value as i64 + delta;
+        let disabled = (n as f64) < min || (n as f64) > max;
+        row()
+            .size(32., 32.)
+            .items_center()
+            .justify_center()
+            .radius(6.)
+            .border(1., pal.border_base)
+            .hover(pal.hover)
+            .clickable(pal, format!("{verb} {} for {source}", field.label))
+            .child(text(symbol).font(UI_MED).color(if disabled {
+                pal.text_faint
+            } else {
+                pal.text
+            }))
+            .disabled(disabled)
+            .on_press(move |s: &mut Ui| {
+                s.send(Command::Assign(
+                    goof.clone(),
+                    tree.clone(),
+                    id.clone(),
+                    serde_json::json!(n),
+                ))
+            })
+    };
+    let counter = row()
+        .items_center()
+        .gap(10.)
+        .child(text(&field.label).font(UI_MED).color(pal.text_muted))
+        .child(adjust(-1, "−", "Decrease"))
+        .child(text(value.to_string()).font(UI_MED).color(pal.text))
+        .child(adjust(1, "+", "Increase"));
+    row()
+        .key(field.id.clone())
+        .w_full()
+        .max_w(470.)
+        .min_w(0.)
+        .flex_wrap()
+        .gap(10.)
+        .items_center()
+        .child(
+            rune::col()
+                .min_w(0.)
+                .grow(1.)
+                .gap(3.)
+                .child(text(source).font(UI_MED).color(pal.text_accent).wrap())
+                .child(text(action).font(UI_MED).color(pal.text).wrap()),
+        )
+        .child(counter)
+}
+
 pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
     let name = goof.id.clone();
     let Some(setup) = state
@@ -34,64 +102,42 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
         return prose(pal, "This goof has no configurable settings.");
     }
     let mut body = rune::col().w_full().min_w(0.).gap(12.);
-    for field in &setup.fields {
-        if let Some((source, action)) = &field.argument
-            && let Some((min, max, _)) = field.range
-            && let Some(value) = setup.selected(field).as_f64()
-        {
-            let adjust = |delta: i64, symbol: &str, verb: &str| {
-                let (goof, tree, id) = (name.clone(), setup.tree.clone(), field.id.clone());
-                let n = value as i64 + delta;
-                let disabled = (n as f64) < min || (n as f64) > max;
-                row()
-                    .size(32., 32.)
-                    .items_center()
-                    .justify_center()
-                    .radius(6.)
-                    .border(1., pal.border_base)
-                    .hover(pal.hover)
-                    .clickable(pal, format!("{verb} {} for {source}", field.label))
-                    .child(text(symbol).font(UI_MED).color(if disabled {
-                        pal.text_faint
+    let trigger_key = triggers::key(setup);
+    let editing = !state.input_text(&trigger_key).is_empty();
+    if let Some(id) = setup
+        .fields
+        .iter()
+        .find(|f| f.group == "trigger")
+        .and_then(|f| f.binding.clone())
+    {
+        body = body.child(
+            row().child(
+                neutral_button(
+                    pal,
+                    if editing {
+                        "Back to settings"
                     } else {
-                        pal.text
-                    }))
-                    .disabled(disabled)
-                    .on_press(move |s: &mut Ui| {
-                        s.send(Command::Assign(
-                            goof.clone(),
-                            tree.clone(),
-                            id.clone(),
-                            serde_json::json!(n),
-                        ))
-                    })
-            };
-            let counter = row()
-                .items_center()
-                .gap(10.)
-                .child(text(&field.label).font(UI_MED).color(pal.text_muted))
-                .child(adjust(-1, "−", "Decrease"))
-                .child(text(value.to_string()).font(UI_MED).color(pal.text))
-                .child(adjust(1, "+", "Increase"));
-            body = body.child(
-                row()
-                    .key(field.id.clone())
-                    .w_full()
-                    .max_w(470.)
-                    .min_w(0.)
-                    .flex_wrap()
-                    .gap(10.)
-                    .items_center()
-                    .child(
-                        rune::col()
-                            .min_w(0.)
-                            .grow(1.)
-                            .gap(3.)
-                            .child(text(source).font(UI_MED).color(pal.text_accent).wrap())
-                            .child(text(action).font(UI_MED).color(pal.text).wrap()),
-                    )
-                    .child(counter),
-            );
+                        "Edit triggers"
+                    },
+                )
+                .on_press(move |s: &mut Ui| {
+                    s.input_mut(&trigger_key).text =
+                        if editing { String::new() } else { id.clone() };
+                }),
+            ),
+        );
+    }
+    if editing {
+        body = body.child(triggers::editor(state, pal, setup));
+    }
+    for field in setup
+        .fields
+        .iter()
+        .filter(|f| !editing && f.group != "trigger")
+    {
+        if let Some((source, action)) = &field.argument {
+            let source = triggers::source(state, setup, field, source);
+            body = body.child(counter(setup, field, &source, action, pal));
             continue;
         }
         let title = match field.group.as_str() {
@@ -225,7 +271,7 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
     let fields: Vec<_> = setup
         .fields
         .iter()
-        .filter(|f| f.text)
+        .filter(|f| f.input())
         .map(|f| f.id.clone())
         .collect();
     footer = footer.child(rune::el().grow(1.)).child(
@@ -268,6 +314,9 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
         .child(footer)
         .child(crate::rune_ui::widgets::divider(pal))
         .child(body);
+    if editing {
+        return body;
+    }
     let Some(image) = setup
         .fields
         .iter()

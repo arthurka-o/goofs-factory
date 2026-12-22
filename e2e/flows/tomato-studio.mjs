@@ -32,6 +32,8 @@ export default async function run() {
   try {
     const validation = await d.rpc("goofs.validate", { goofId: "tomato-throw" });
     assert(validation.ok, "Tomato Throw validates " + JSON.stringify(validation.report?.checks?.errors ?? []).slice(0, 500));
+    const scenarios = await d.rpc("runner.scenario", {goofId:"tomato-throw"});
+    assert(scenarios.results.length > 0 && scenarios.results.every(s => s.ok), "bundled Tomato Throw scenarios pass");
     await d.rpc("ui.start");
     await d.rpc("ui.resize", { width: 1280, height: 800 });
     await click("Library");
@@ -134,6 +136,9 @@ export default async function run() {
     }
     await expectRpcError(d.rpc("instances.event", {instanceId:id,
       event:{type:"control", id:"chat_count", value:1}}), "control_pinned");
+    for (const [controlId,value] of [["chat_command","!other"], ["chat_enabled",false], ["cheer_bits",1]]) {
+      await expectRpcError(d.rpc("instances.controls.set", {instanceId:id, controlId, value}), "control_pinned");
+    }
     await click("Throw tomato");
     await waitFor(async () => (await current()).hits === 1, { label: "bundled controls without editing" });
     await d.rpc("instances.event", { instanceId:id, event:{type:"chat",user:"Ada",text:"just talking"} });
@@ -144,7 +149,7 @@ export default async function run() {
     const reward = await screen("live reward attribution", s => s.texts.includes("Kai:") &&
       s.texts.includes("Redeemed Tomato Barrage (250 points)"));
     assert(!reward.texts.includes("just talking"), "redemptions do not opt into chat");
-    assert((await current()).hits === 6, "one manual, two command and three reward hits");
+    await waitFor(async () => (await current()).hits === 6, { label:"one manual, two command and three reward hits", timeout:5000 }).catch(async e=>{throw Error(e.message + " " + JSON.stringify(await current()))});
     const events = [
       ["subscription", "Subscribed"], ["raid", "Raided"], ["cheer", "Cheered"],
       ["follow", "Followed"], ["gift", "Gifted"], ["poll", "Poll "],
@@ -163,12 +168,33 @@ export default async function run() {
     await click("Configure");
     await click("Decrease Tomatoes for Tomato Barrage");
     await screen("reward adjusted", s => button(s, "Increase Tomatoes for Tomato Barrage"));
+    await click("Edit triggers");
+    const editor = await screen("command editor", s => button(s,"VIPs"));
+    assertNoOverflow(editor, "Trigger editor");
+    const set = (key,value) => d.rpc("ui.setInput",{key,value});
+    const edit = async (id,value) => {
+      const field = editor.elements.find(e => e.key?.endsWith("." + id));
+      assert(field, "editable " + id);
+      await set(field.key,value);
+    };
+    await edit("chat_command","bad command");
+    await click("Save changes");
+    await screen("invalid command refused", s => s.toasts.some(t => t.title === "Settings not saved" && t.detail.includes("!")));
+    await edit("chat_command","!splat");
+    await edit("chat_cooldown","30");
+    await edit("chat_global_cooldown","10");
+    await click("VIPs");
+    await click("Cheer · 100+ bits · Off");
+    await click("Enable");
+    const cheer = await screen("cheer enabled", s => button(s,"Cheer · 100+ bits"));
+    await set(cheer.elements.find(e => e.key?.endsWith(".cheer_bits")).key,"250");
     await click("Save changes");
     const counts = async () => (await d.rpc("instances.get", { instanceId:id })).controls;
     assert((await counts()).points_count === 3, "running instance keeps original binding");
     await click("Stop live goof");
     await click("Resume");
     await screen("resumed", s => button(s, "Stop live goof"));
+    assert((await counts()).chat_command === "!tomato", "resume preserves command");
     assert((await counts()).points_count === 3, "resume preserves original binding");
     await click("Stop live goof");
     await screen("stopped", s => button(s,"Resume"));
@@ -177,10 +203,37 @@ export default async function run() {
     const next = await screen("new rehearsal", s => s.rehearsal?.controls.tomato);
     const saved = next.rehearsal.controls;
     assert(saved.tomato === "green" && saved.points_count === 2, "saved choice: " + JSON.stringify(saved));
+    assert(saved.chat_command === "!splat" && saved.chat_cooldown === 30 && saved.chat_global_cooldown === 10 && saved.chat_audience === "VIPs", "chat rules saved");
+    assert(saved.cheer_bits === 250 && saved.cheer_enabled, "cheer rules saved");
+    await screen("updated instructions", s => s.texts.some(t => t.includes("VIPs · Type !splat") && t.includes("Cheer 250+ bits")));
+    await click("Send example");
+    await screen("viewer tried new command", s => s.texts.includes("!splat"));
+    await click("Viewer details");
+    await click("VIP");
+    await click("Done");
+    await set("practice.message","!tomato");
+    await click("Send test message");
+    await screen("old command tried", s => s.texts.includes("!tomato"));
+    await click("Send example");
+    await screen("only VIP with new command lands", s => s.rehearsal?.changes.includes("hits: 2"));
+    await click("Send example");
+    await click("Viewer details");
+    await set("practice.user","Blair");
+    await click("VIP");
+    await click("Done");
+    await click("Send example");
+    await screen("global cooldown blocks a different VIP", s => s.rehearsal?.changes.includes("blocked: 2"));
+    for (const bits of ["249","250"]) {
+      await click("+ Event");
+      await click("Cheer");
+      await set("practice.detail",bits);
+      await click("Send event");
+    }
+    await screen("cooldown and threshold applied", s => s.rehearsal?.changes.includes("hits: 3"));
     await click("+ Event");
     await click("Channel Points");
     await click("Send event");
-    await screen("new reward count", s => s.rehearsal?.changes.includes("hits: 2"));
+    await screen("new reward count", s => s.rehearsal?.changes.includes("hits: 5"));
     const copy = join(d.profile,"workspace/goofs/tomato-throw");
     cpSync(join(repoRoot,"goofs/tomato-throw"), copy, { recursive:true });
     const manifest = validation.manifest;

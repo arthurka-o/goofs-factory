@@ -1,7 +1,7 @@
 export const scenarios = [
   {
     id: "cooldown",
-    description: "Type !tomato to throw tomatoes. Try again before and after the cooldown.",
+    description: "Type !tomato to throw tomatoes. Try again before and after the chat cooldown.",
     seed: 1,
     steps: [
       {
@@ -48,12 +48,7 @@ export const scenarios = [
         ],
       },
       {
-        atMs: 5100,
-        event: { type: "control", id: "action.cooldown", value: 2 },
-        expect: [{ path: "cooldown", equals: 2 }],
-      },
-      {
-        atMs: 6999,
+        atMs: 9999,
         event: { type: "chat", message: { id: "m5", author: "Ana", body: "!tomato" } },
         expect: [
           { path: "hits", equals: 2 },
@@ -61,7 +56,7 @@ export const scenarios = [
         ],
       },
       {
-        atMs: 7000,
+        atMs: 10000,
         event: { type: "chat", message: { id: "m6", author: "Ana", body: "!tomato" } },
         expect: [
           { path: "hits", equals: 3 },
@@ -73,7 +68,7 @@ export const scenarios = [
   },
   {
     id: "multiple-viewers",
-    description: "Each viewer keeps an independent cooldown, typed commands work, and manual throw and clear controls drive the overlay.",
+    description: "Each viewer keeps an independent chat cooldown, typed commands work, and manual throw and clear controls drive the overlay.",
     seed: 2,
     steps: [
       {
@@ -230,6 +225,102 @@ export const scenarios = [
           { path: "lastAuthor", equals: "Bo" },
           { path: "lastSource", equals: "reward" },
           { path: "lastCount", equals: 3 },
+        ],
+      },
+    ],
+  },
+  {
+    id: "duplicate-events-once",
+    description: "A chat line and its parsed command count once, and repeated event ids are ignored.",
+    seed: 4,
+    steps: [
+      {
+        atMs: 0,
+        event: { type: "chat", message: { id: "m1", author: "Ana", body: "!tomato" } },
+        expect: [
+          { path: "hits", equals: 1 },
+          { path: "blocked", equals: 0 },
+        ],
+      },
+      {
+        atMs: 1000,
+        event: { type: "chat", message: { id: "m1", author: "Ana", body: "!tomato" } },
+        expect: [
+          { path: "hits", equals: 1 },
+          { path: "blocked", equals: 0 },
+        ],
+      },
+      {
+        atMs: 6000,
+        event: { type: "chat", message: { id: "m2", author: "Ana", body: "!tomato" } },
+        expect: [
+          { path: "hits", equals: 2 },
+          { path: "blocked", equals: 0 },
+        ],
+      },
+      {
+        atMs: 6000,
+        event: {
+          type: "custom",
+          name: "command",
+          payload: { name: "tomato", user: "Ana", args: {}, raw: "!tomato" },
+        },
+        expect: [
+          { path: "hits", equals: 2 },
+          { path: "blocked", equals: 0 },
+        ],
+      },
+      {
+        atMs: 6100,
+        event: {
+          type: "custom",
+          name: "twitch.redemption",
+          payload: { id: "r1", kind: "redemption", userName: "Bo", reward: "Tomato Barrage" },
+        },
+        expect: [
+          { path: "hits", equals: 5 },
+          { path: "rewards", equals: 1 },
+        ],
+      },
+      {
+        atMs: 6200,
+        event: {
+          type: "custom",
+          name: "twitch.redemption",
+          payload: { id: "r1", kind: "redemption", userName: "Bo", reward: "Tomato Barrage" },
+        },
+        expect: [
+          { path: "hits", equals: 5 },
+          { path: "rewards", equals: 1 },
+        ],
+      },
+    ],
+  },
+  {
+    id: "cheer-disabled-by-default",
+    description: "Cheers stay off until enabled, while the chat command still works.",
+    seed: 5,
+    steps: [
+      {
+        atMs: 0,
+        event: {
+          type: "custom",
+          name: "twitch.cheer",
+          payload: { id: "c1", userName: "Bo", amount: 500 },
+        },
+        expect: [
+          { path: "hits", equals: 0 },
+          { path: "throws", equals: 0 },
+          { path: "lastSource", equals: "" },
+        ],
+      },
+      {
+        atMs: 100,
+        event: { type: "chat", message: { id: "m1", author: "Ana", body: "!tomato" } },
+        expect: [
+          { path: "hits", equals: 1 },
+          { path: "throws", equals: 1 },
+          { path: "lastSource", equals: "chat" },
         ],
       },
     ],
