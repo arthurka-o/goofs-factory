@@ -213,6 +213,10 @@ export class SceneRenderer {
         this.#backend = backend;
         this.#backendKind = kind;
         this.#applyViewport();
+        for (const scene of this.#scenes.values()) {
+          if (scene.atlas) backend.setAtlas(scene.id, scene.atlas);
+          this.#updateStatus(scene);
+        }
         this.#emit({ type: "backend", backend: kind });
         return kind;
       } catch (error) {
@@ -355,6 +359,10 @@ export class SceneRenderer {
     this.#setTier(tier);
   }
 
+  get hasScenes(): boolean {
+    return this.#scenes.size > 0;
+  }
+
   render(nowMs: number): void {
     this.#measure(nowMs);
     if (this.#contextLost || !this.#backend) return;
@@ -405,10 +413,6 @@ export class SceneRenderer {
 
   #emit(event: SceneEvent): void {
     this.#options.onEvent?.(event);
-  }
-
-  #currentBackend(): SceneBackend | null {
-    return this.#backend;
   }
 
   #orderedScenes(): SceneRuntime[] {
@@ -962,11 +966,9 @@ export class SceneRenderer {
       this.#emit({ type: "error", message: "the scene context could not be restored" });
       return;
     }
-    const backend = this.#currentBackend();
     for (const scene of this.#scenes.values()) {
       scene.recoveries += 1;
       scene.dirty = true;
-      if (scene.atlas) backend?.setAtlas(scene.id, scene.atlas);
       if (scene.snapshot) {
         const bytes = scene.snapshot.buffer.slice(
           scene.snapshot.byteOffset,

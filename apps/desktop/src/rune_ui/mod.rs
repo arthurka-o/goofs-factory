@@ -10,6 +10,8 @@ pub mod headless;
 mod model;
 mod palette;
 mod panel_host;
+#[cfg(all(feature = "embedded-preview", target_os = "linux"))]
+mod preview;
 mod screens;
 pub(crate) mod shortcuts;
 mod theme;
@@ -160,6 +162,8 @@ const TOAST_LIMIT: usize = 4;
 
 /// The state of the window: the view-model, the route and the text fields.
 pub struct Ui {
+    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
+    preview: preview::Preview,
     pub bridge: Bridge,
     pub snapshot: Snapshot,
     pub screen: Screen,
@@ -229,6 +233,8 @@ impl Ui {
     /// Builds the window state around a started bridge.
     pub fn new(bridge: Bridge) -> Self {
         Self {
+            #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
+            preview: preview::Preview::default(),
             bridge,
             snapshot: Snapshot::default(),
             screen: Screen::Dashboard,
@@ -772,6 +778,8 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
     let pending_before = state.pending.len();
     for event in state.bridge.drain() {
         match event {
+            #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
+            Event::Preview(endpoint) => state.preview.endpoint = endpoint,
             Event::Snapshot(snapshot) => {
                 if state.snapshot.rehearsal.as_ref().map(|r| &r.id)
                     != snapshot.rehearsal.as_ref().map(|r| &r.id)
@@ -815,6 +823,18 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
     });
     if state.pending.len() != pending_before {
         changed = true;
+    }
+    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
+    {
+        let id = state
+            .snapshot
+            .rehearsal
+            .as_ref()
+            .filter(|r| {
+                state.screen == Screen::Studio && state.focus.goof_id.as_ref() == Some(&r.goof_id)
+            })
+            .map(|r| r.id.as_str());
+        changed |= state.preview.sync(id);
     }
     let mut next: Option<f64> = None;
     let mut consider = |at: f64| {
@@ -959,6 +979,10 @@ fn sync_preview_images(state: &mut Ui) {
 
 /// Hands the worker the waker that wakes the window when new data arrives.
 fn setup(state: &mut Ui, waker: Waker) {
+    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
+    {
+        state.preview.waker = Some(waker.clone());
+    }
     state.image_cache = Some(ImageCache::new(waker.clone()));
     state.bridge.set_waker(waker);
     state.send(Command::Refresh);
@@ -1032,6 +1056,8 @@ pub async fn run_native(state: AppState, args: Vec<String>) -> Result<()> {
         .context("the view context did not open")?;
     let bridge = Bridge::start(&tokio::runtime::Handle::current(), state, ctx);
     let state = Ui::new(bridge);
+    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
+    let visible = state.preview.visible.clone();
     let spec = AppSpec {
         setup: Some(setup),
         poll: Some(poll),
@@ -1049,6 +1075,15 @@ pub async fn run_native(state: AppState, args: Vec<String>) -> Result<()> {
             full_size_content: true,
             traffic_lights: Some((20.0, 25.0)),
             drag_regions: true,
+        });
+    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
+    let app = app
+        .on_window(move |_| visible.store(true, std::sync::atomic::Ordering::Release))
+        .on_close(|s, _| {
+            s.preview
+                .visible
+                .store(false, std::sync::atomic::Ordering::Release);
+            s.preview.stop();
         });
     app.try_run()
         .map_err(|error| anyhow::anyhow!("the native window failed: {error}"))

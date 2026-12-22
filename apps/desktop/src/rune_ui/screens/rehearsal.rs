@@ -86,7 +86,14 @@ fn input(state: &Ui, pal: &Pal, key: &str, label: &str) -> El {
         .on_edit(move |s: &mut Ui| s.input_mut(&key))
 }
 
-pub(super) fn view(state: &Ui, pal: &Pal, goof: &GoofRow, r: &View, running: bool) -> El {
+pub(super) fn view(
+    state: &Ui,
+    pal: &Pal,
+    goof: &GoofRow,
+    r: &View,
+    running: bool,
+    _layout: crate::rune_ui::Layout,
+) -> El {
     let id = &r.id;
     let mut buttons = vec![];
     if r.visual {
@@ -158,6 +165,28 @@ pub(super) fn view(state: &Ui, pal: &Pal, goof: &GoofRow, r: &View, running: boo
     if !r.changes.is_empty() {
         chat = chat.child(prose(pal, &r.changes));
     }
+    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
+    let chat = if let Some(surface) = state.preview.surface(id) {
+        let stacked = _layout.width < 1160.;
+        let width = if stacked { 320. } else { 416. };
+        let preview = col()
+            .key("audience")
+            .w(width)
+            .h(width * 9. / 16.)
+            .fill(pal.layer3)
+            .native_surface(surface, rune::SurfaceFit::Fit);
+        if stacked {
+            col().w_full().gap(8.).child(preview).child(chat)
+        } else {
+            row()
+                .w_full()
+                .gap(12.)
+                .child(preview)
+                .child(chat.min_w(0.).grow(1.))
+        }
+    } else {
+        chat
+    };
     let mut body = col().w_full().min_w(0.).gap(8.).child(chat);
     if let Some(defs) = r.defs["controls"].as_array().filter(|d| !d.is_empty()) {
         let mut controls = titled_card(pal, "Practice controls", None);

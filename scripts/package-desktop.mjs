@@ -78,6 +78,15 @@ function packageAppImage() {
     mkdirSync(join(appDir, "usr", "share", "goofs-factory"), { recursive: true });
     cpSync(binary, join(appDir, "usr", "bin", "goofs-factory"));
     chmodSync(join(appDir, "usr", "bin", "goofs-factory"), 0o755);
+    if (args.includes("--embedded-preview")) {
+      const helper = join(dirname(binary), "goofs-preview");
+      cpSync(helper, join(appDir, "usr", "bin", "goofs-preview"));
+    }
+    const overlay = join(appDir, "usr", "share", "goofs-factory", "overlay");
+    mkdirSync(overlay);
+    for (const asset of ["assets.json", "shell.js", "pixi.backend.js"]) {
+      cpSync(join(repoRoot, "packages", "overlay-runtime", "dist", asset), join(overlay, asset));
+    }
     cpSync(resources, join(appDir, "usr", "share", "goofs-factory", "resources"), {
       recursive: true,
       dereference: true,
