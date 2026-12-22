@@ -58,10 +58,14 @@ rules below for lifecycle and safety. Judge the rendered workflow, not just pass
   real Wayland desktop. Verify scaling, focus, resize, resource use and teardown. Keep the
   pop-out available on native Wayland. Make any switch of the whole app to XWayland opt-in.
   Pinned Rune's `crates/rune/src/native_view/linux/mod.rs` explains why WebKitGTK cannot
-  attach to its Wayland slot. Before prototyping WPE WebKit, prove
-  it can present buffers on Rune's existing connection without continuous CPU copies.
-  Check `WPEDisplayWayland.h`, `WPEView.h` and `WPEBufferDMABuf.h` in WPE Platform.
-  Verify the native path with a moving overlay, resize and teardown with XWayland disabled.
+  attach to its Wayland slot. Prefer WPE WebKit 2.0 with a custom `WPEView::render_buffer`:
+  submit DMA-BUF planes to Rune's `NativeView` on its own connection. Match frame callbacks
+  and buffer releases separately. Coordinate synchronized subsurface commits with Rune.
+  **Probe:** isolated native Sway, XWayland disabled: motion, Censor Bar inputs, transparent
+  Clear, outer resize, HTTP 404 on End, WebKit helper exit and zero instances verified.
+  Before shipping, check normal session D-Bus startup (probe required an unset bus address),
+  final buffer release across repeated mounts, viewport resize, scaling, idle work, packaging,
+  unsupported GPUs and the pop-out comparison. Keep this phase open until then.
   Run `node e2e/run.mjs rehearsal` separately for session isolation.
 - [ ] **2. Separate Ready, Rehearse and Live.** Make tabs navigation only. Show running state,
   Twitch connectivity and OBS readiness independently. Keep Stop reachable while browsing;
