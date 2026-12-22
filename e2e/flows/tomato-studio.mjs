@@ -1,11 +1,24 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { launchBrowser } from "../lib/browser.mjs";
-import { startDesktop } from "../lib/desktop.mjs";
+import { ensureResourcesStaged, repoRoot, startDesktop } from "../lib/desktop.mjs";
 import { assert, assertNoOverflow, expectRpcError, waitFor } from "../lib/util.mjs";
 
+function linkedProfile() {
+  if (process.platform !== "linux") return undefined;
+  // Keep the profile and staged resources at different depths under a shared parent.
+  const source = ensureResourcesStaged();
+  const base = join(repoRoot, "target", "e2e");
+  mkdirSync(base, { recursive: true });
+  const profile = mkdtempSync(join(base, "linked-"));
+  const resources = join(profile, "resources");
+  mkdirSync(resources);
+  for (const name of ["goofs", "sidecar.mjs"]) symlinkSync(join(source, name), join(resources, name));
+  return profile;
+}
+
 export default async function run() {
-  const d = await startDesktop();
+  const d = await startDesktop({ profile: linkedProfile() });
   let browser;
   const screen = (label, check) => waitFor(async () => {
     const s = await d.rpc("ui.snapshot", { waitMs: 120 });
@@ -23,7 +36,9 @@ export default async function run() {
     await d.rpc("ui.resize", { width: 1280, height: 800 });
     await click("Library");
     await click("Open Tomato Throw");
-    const first = await screen("first setup", s => button(s, "Save & rehearse"));
+    const setupError = s => s.toasts.find(t => t.title === "Could not check settings");
+    const first = await screen("first setup", s => button(s, "Save & rehearse") || setupError(s));
+    assert(!setupError(first), "Configure failed: " + setupError(first)?.detail);
     assertNoOverflow(first, "Tomato Throw setup");
     assert(!button(first, "Decrease Tomatoes for !tomato"), "one is the minimum");
     assert(!button(first, "Increase Tomatoes for Tomato Barrage"), "three is the maximum");
