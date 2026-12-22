@@ -1262,23 +1262,15 @@ impl InstanceManager {
                 "The selected goof is no longer running.",
             ));
         }
-        self.apply_panel_control(instance_id, &action.action_id, action.payload)
+        self.apply_panel_control(instance_id, action)
     }
 
     fn apply_panel_control(
         &self,
         instance_id: &str,
-        action_id: &str,
-        payload: Option<Value>,
+        action: goofs_protocol::PanelAction,
     ) -> GoofResult<Value> {
-        let control_id = action_id.strip_prefix("action.").unwrap_or(action_id);
-        let value = match payload {
-            Some(Value::Object(mut map)) if map.contains_key("value") => {
-                map.remove("value").unwrap_or(Value::Null)
-            }
-            Some(value) => value,
-            None => Value::Bool(true),
-        };
+        let (control_id, value) = crate::goofs::panel::control(action);
         self.set_controls(&json!({"instanceId":instance_id,"controlId":control_id,"value":value}))
     }
 
@@ -1304,13 +1296,14 @@ impl InstanceManager {
         let mut errors = Vec::new();
         let mut last = json!({});
         for action in actions {
-            match self.apply_panel_control(&instance_id, &action.action_id, action.payload) {
+            let action_id = action.action_id.clone();
+            match self.apply_panel_control(&instance_id, action) {
                 Ok(state) => {
-                    applied.push(action.action_id);
+                    applied.push(action_id);
                     last = state;
                 }
                 Err(error) => errors.push(json!({
-                    "actionId": action.action_id,
+                    "actionId": action_id,
                     "tag": error.tag,
                     "message": error.message.to_string(),
                 })),

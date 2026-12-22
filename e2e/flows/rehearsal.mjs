@@ -49,6 +49,9 @@ export default async function run() {
     await click("End rehearsal");
     await screen(r => !r, "return to Studio");
     assertEqual((await d.rpc("instances.list")).instances.length, 0, "rehearsing before Start leaves no live instance");
+    await d.rpc("goofs.edit", { goofId: "chat-chaos-meter" });
+    const panel = await d.rpc("panel.compile", { goofId: "chat-chaos-meter" });
+    assertEqual(panel.status, "active", "the meter panel is approved");
     for (const [goofId, id, name] of [
       ["chat-chaos-meter", "live-meter", "Live meter"],
       ["obs-stream-stop", "live-stop", "Live stop"],
@@ -58,6 +61,9 @@ export default async function run() {
     }
     await screen((_, s) => s.elements.some(e => e.name === "Live meter"), "live meter appears");
     const { studio, started } = await open("Live meter");
+    const privatePanel = await screen((r,s) => r && s.texts.includes("Threshold up") &&
+      !s.texts.includes("Practice controls"), "rehearsal renders the approved panel");
+    assertNoOverflow(privatePanel, "shared rehearsal panel");
     assert(studio.texts.some(t => t.includes("!chaos +1")), "show an actionable public chat example");
     assertNoOverflow(started, "compact rehearsal");
     assert(started.texts.includes("Stop live goof"), "live stop stays reachable during practice");
@@ -88,15 +94,27 @@ export default async function run() {
     await screen(r => r?.messages === 2, "named viewer");
     await openLive();
     await screen((r,s) => r?.id === id && s.texts.includes("Open overlay"), "operate live without replacing the private copy");
+    await click("Threshold up");
+    const saved = () => d.rpc("instances.get", { instanceId: "live-meter" });
+    await screen((_,s) => s.texts.includes("65"), "live threshold updates the displayed binding");
+    assertEqual((await saved()).state.threshold, 65, "live action reaches the running copy");
+    assertEqual((await preview()).initialState.threshold, 60, "live action leaves rehearsal alone");
+    await d.rpc("instances.event", { instanceId: "live-meter", event: { type: "chat", user: "Pip", text: "!chaos +1" } });
     await click("Ready");
     await screen((r,s) => r?.id === id && s.texts.includes("Stop live goof"), "Stop remains available in Ready");
     await click("Rehearse");
     await screen((r,s) => r?.id === id && r.messages === 2 && s.texts.includes("Send example"), "return to the private copy");
     const state = (await preview()).initialState;
     assert(state.meter === 2 && state.history.some(h => h.author === "Pip"), "named chat reaches only rehearsal");
-    await click("Reset the meter");
-    await screen(r => r?.feedback === "Control", "practice control");
+    await click("Threshold down");
+    const changed = await screen((r,s) => r?.feedback === "Control" && s.texts.includes("55"), "private binding tracks only private state");
+    assertEqual((await preview()).initialState.threshold, 55, "rehearsal action changes private threshold");
+    assertEqual((await saved()).state.threshold, 65, "private action leaves the live threshold alone");
+    const reset = changed.elements.find(e => e.role === "button" && e.name === "Reset");
+    await d.rpc("ui.click", { target: "path:" + reset.path });
+    await screen(r => r?.changes.includes("meter: 0"), "practice control");
     assertEqual((await preview()).initialState.meter, 0, "practice control changes preview");
+    assertEqual((await saved()).state.meter, 1, "private Reset leaves live progress intact");
     await click("Step 1");
     await screen(r => r?.next && r.messages === 1, "scenario stops at first step");
     await click("Next step");
@@ -129,7 +147,7 @@ export default async function run() {
     } finally {
       socket?.close();
     }
-    assertEqual((await d.rpc("instances.get", { instanceId: "live-meter" })).state.meter, 0, "live meter unchanged");
+    assertEqual((await saved()).state.meter, 1, "live meter unchanged");
     await open("Live stop");
     await input("message", "obs-stop-secret");
     await click("Send test message");
@@ -138,8 +156,6 @@ export default async function run() {
     assertEqual((await d.rpc("instances.list")).instances.length, 2, "practice never creates a durable instance");
     await click("End rehearsal");
     await screen(r => !r, "stop automation practice");
-    await d.rpc("instances.event", { instanceId: "live-meter", event: { type: "chat", user: "Pip", text: "!chaos +1" } });
-    const saved = () => d.rpc("instances.get", { instanceId: "live-meter" });
     assertEqual((await saved()).state.meter, 1, "live progress before Stop");
     await open("Live meter");
     await click("Stop live goof");

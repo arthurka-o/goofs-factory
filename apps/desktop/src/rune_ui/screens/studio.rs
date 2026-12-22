@@ -12,14 +12,14 @@ use crate::rune_ui::widgets::{
     Clickable, badge, button, button_state, divider, empty, neutral_button, neutral_button_state,
     prose, section, status_dot, titled_card, waiting_dots,
 };
-use crate::rune_ui::{Command, Layout, Screen, Ui, Workspace, panel_host};
+use crate::rune_ui::{Command, Layout, PanelTarget, Screen, Ui, Workspace, panel_host};
 
 /// The studio of the focused goof.
 pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
     let Some(goof) = focused_goof(state) else {
         return empty(pal, "Open a goof from the Dashboard or Library");
     };
-    let instance = focused_instance(state, &goof.id);
+    let instance = state.focused_instance(&goof.id);
     let running = instance.filter(|i| i.status == "running");
     let rehearsal = state
         .snapshot
@@ -169,9 +169,17 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                 if live.can_arm_stream_stop || live.stream_stop_armed {
                     body = body.child(stream_stop_card(state, pal, live));
                 }
-                if let Some(card) = panel_card(state, pal, goof, live) {
-                    body = body.child(card);
-                }
+                let card = panel_card(
+                    state,
+                    pal,
+                    goof,
+                    PanelTarget::Live(live.id.clone()),
+                    &live.state,
+                )
+                .unwrap_or_else(|| {
+                    titled_card(pal, "Control panel", Some("This goof has no panel yet"))
+                });
+                body = body.child(card);
             } else {
                 body = body.child(start_card(state, pal, goof, instance, rehearsal.is_some()));
             }
@@ -764,59 +772,34 @@ fn focused_goof(state: &Ui) -> Option<&GoofRow> {
     state.snapshot.goofs.iter().find(|goof| goof.id == id)
 }
 
-fn focused_instance<'a>(state: &'a Ui, goof_id: &str) -> Option<&'a InstanceRow> {
-    let mut matching = state
-        .snapshot
-        .instances
-        .iter()
-        .filter(|row| row.goof_id == goof_id);
-    match state.focus.instance_id.as_deref() {
-        Some(id) => matching.find(|row| row.id == id),
-        None => matching
-            .clone()
-            .find(|row| row.status == "running")
-            .or_else(|| matching.next()),
-    }
-}
-
-fn panel_card(state: &Ui, pal: &Pal, goof: &GoofRow, live: &InstanceRow) -> Option<El> {
-    let entries: Vec<_> = state
+pub(super) fn panel_card(
+    state: &Ui,
+    pal: &Pal,
+    goof: &GoofRow,
+    target: PanelTarget,
+    value: &Value,
+) -> Option<El> {
+    let entry = state
         .snapshot
         .panels
         .iter()
-        .filter(|entry| entry.panel_id == goof.id)
-        .collect();
-    if entries.is_empty() {
-        let mut out = titled_card(pal, "Control panel", None);
-        out = out.child(status_dot(pal, "This goof has no panel yet", Tone::Muted));
-        return Some(out);
+        .find(|entry| entry.panel_id == goof.id)?;
+    let mut card = titled_card(pal, "Control panel", None);
+    if let Some(manifest) = &entry.active {
+        card = card.child(panel_host::render(state, pal, manifest, &target, value));
+    } else if matches!(target, PanelTarget::Rehearsal(_)) {
+        return None;
+    } else {
+        card = card.child(status_dot(
+            pal,
+            "The control panel is not applied",
+            Tone::Muted,
+        ));
     }
-    let mut out = col().w_full().min_w(0.0).gap(8.0);
-    for entry in entries {
-        let mut card = titled_card(pal, "Control panel", None);
-        if let Some(manifest) = entry.active.as_ref() {
-            card = card.child(panel_host::render(
-                state,
-                pal,
-                manifest,
-                &live.id,
-                &live.state,
-            ));
-        } else if entry.candidate.is_some() {
-            card = card.child(status_dot(
-                pal,
-                "The control panel is not applied",
-                Tone::Muted,
-            ));
-        } else {
-            card = card.child(status_dot(pal, "This goof has no panel yet", Tone::Muted));
-        }
-        if let Some(error) = entry.error.as_ref() {
-            card = card.child(status_dot(pal, error, Tone::Danger));
-        }
-        out = out.child(card);
+    if let Some(error) = &entry.error {
+        card = card.child(status_dot(pal, error, Tone::Danger));
     }
-    Some(out)
+    Some(card)
 }
 
 fn pending_change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> Option<El> {

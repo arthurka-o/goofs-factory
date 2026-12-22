@@ -2,7 +2,7 @@
 
 use crate::instances::rehearsal::{Action, View};
 use crate::rune_ui::{
-    Command, Ui,
+    Command, PanelTarget, Ui,
     model::GoofRow,
     theme::Pal,
     widgets::{button, field, neutral_button, prose, section, titled_card},
@@ -171,7 +171,15 @@ pub(super) fn view(
         chat
     };
     let mut body = col().w_full().min_w(0.).gap(8.).child(chat);
-    if let Some(defs) = r.defs["controls"].as_array().filter(|d| !d.is_empty()) {
+    if let Some(card) = super::studio::panel_card(
+        state,
+        pal,
+        goof,
+        PanelTarget::Rehearsal(id.clone()),
+        &r.state,
+    ) {
+        body = body.child(card);
+    } else if let Some(defs) = r.defs["controls"].as_array().filter(|d| !d.is_empty()) {
         let mut controls = titled_card(pal, "Practice controls", None);
         let mut items = actions();
         for def in defs {

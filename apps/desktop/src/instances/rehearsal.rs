@@ -26,6 +26,8 @@ pub struct View {
     pub visual: bool,
     pub defs: Value,
     pub controls: Value,
+    #[serde(skip)]
+    pub state: Arc<Value>,
     pub takes: Vec<String>,
     pub feedback: String,
     pub changes: String,
@@ -171,7 +173,7 @@ impl InstanceManager {
             inputs: 0,
         };
         session.reset(1)?;
-        boot.initial_state = session.runner.state();
+        boot.initial_state = session.view.state.as_ref().clone();
         boot.controls = session.view.controls.clone();
         session.bus.set_preview(Some(PrivatePreview {
             key,
@@ -213,6 +215,7 @@ impl Rehearsal {
         runner.start().map_err(runner_error)?;
         self.host = host;
         self.runner = runner;
+        self.view.state = Arc::new(self.runner.state());
         self.view.controls = controls;
         self.cursor = None;
         self.view.next = false;
@@ -246,9 +249,10 @@ impl Rehearsal {
             self.view.playing = false;
             self.view.chatter = false;
         }
+        self.view.state = Arc::new(self.runner.state());
         self.bus.update_preview(
             &self.view.id,
-            self.runner.state(),
+            self.view.state.as_ref().clone(),
             self.view.controls.clone(),
         );
         result

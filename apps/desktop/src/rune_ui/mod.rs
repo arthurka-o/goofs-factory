@@ -30,7 +30,7 @@ use crate::core::AppState;
 
 pub use bridge::{Bridge, Command, Event, Level};
 pub use model::{CoreCtx, CreationRow, Focus, Snapshot};
-pub use panel_host::{PanelEntry, PanelHostStatus};
+pub use panel_host::{PanelEntry, PanelHostStatus, PanelTarget};
 pub use screens::{Screen, SettingsPage};
 pub use theme::Pal;
 
@@ -760,16 +760,53 @@ impl Ui {
             .unwrap_or_else(|| self.panel_blank.text.clone())
     }
 
+    fn focused_instance(&self, goof_id: &str) -> Option<&model::InstanceRow> {
+        let mut matching = self
+            .snapshot
+            .instances
+            .iter()
+            .filter(|row| row.goof_id == goof_id);
+        match self.focus.instance_id.as_deref() {
+            Some(id) => matching.find(|row| row.id == id),
+            None => matching
+                .clone()
+                .find(|row| row.status == "running")
+                .or_else(|| matching.next()),
+        }
+    }
+
     /// Keep the rendered target even if focus changes before the worker handles the action.
     pub fn dispatch_panel_action(
         &mut self,
-        instance_id: &str,
+        target: &PanelTarget,
         panel_id: &str,
         action_id: &str,
         payload: Option<Value>,
     ) {
+        let current = match target {
+            PanelTarget::Live(id) => {
+                self.workspace == Workspace::Live
+                    && self
+                        .focused_instance(panel_id)
+                        .is_some_and(|row| &row.id == id && row.status == "running")
+            }
+            PanelTarget::Rehearsal(id) => {
+                self.workspace == Workspace::Rehearse
+                    && self
+                        .snapshot
+                        .rehearsal
+                        .as_ref()
+                        .is_some_and(|r| &r.id == id)
+            }
+        };
+        if !current
+            || self.screen != Screen::Studio
+            || self.focus.goof_id.as_deref() != Some(panel_id)
+        {
+            return;
+        }
         self.send(Command::PanelAction {
-            instance_id: instance_id.to_string(),
+            target: target.clone(),
             panel_id: panel_id.to_string(),
             action_id: action_id.to_string(),
             payload,
@@ -806,6 +843,9 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                     != snapshot.rehearsal.as_ref().map(|r| &r.id)
                 {
                     state.inputs.retain(|key, _| !key.starts_with("practice."));
+                    state
+                        .panel_inputs
+                        .retain(|key, _| !key.starts_with("practice."));
                 }
                 state.snapshot = *snapshot;
                 state.focus = state.snapshot.focus.clone();
