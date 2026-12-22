@@ -760,14 +760,16 @@ impl Ui {
             .unwrap_or_else(|| self.panel_blank.text.clone())
     }
 
-    /// Queues the action of a panel node; the worker asks the gate first.
+    /// Keep the rendered target even if focus changes before the worker handles the action.
     pub fn dispatch_panel_action(
         &mut self,
+        instance_id: &str,
         panel_id: &str,
         action_id: &str,
         payload: Option<Value>,
     ) {
         self.send(Command::PanelAction {
+            instance_id: instance_id.to_string(),
             panel_id: panel_id.to_string(),
             action_id: action_id.to_string(),
             payload,

@@ -140,6 +140,9 @@ export default async function run() {
     await desktop.rpc("ui.key", { key: "Enter" });
     await waitSnapshot((snap) => snap.palette === false ? snap : null, "reloading panels closes the palette");
 
+    const sibling = await desktop.rpc("instances.create", { goofId: "chat-chaos-meter", id: "aa-meter", name: "Other meter" });
+    await desktop.rpc("instances.start", { instanceId: sibling.id });
+    await desktop.rpc("instances.event", { instanceId: sibling.id, event: { type: "chat", user: "Bob", text: "!chaos 17" } });
     const studio = await clickWait("Live Meter", (snap) => snap.screen === "Goof Studio" && snap.focus.instanceId === "ui-ccm" && snap.focus.goofId === "chat-chaos-meter", "clicking a live instance opens its control surface");
     assert(studio.texts.includes("Control panel") && !studio.texts.includes("Ask for a change"), "Live separates operating controls from revisions");
     assert(studio.texts.join("\n").includes("Chat Chaos Meter"), "the Studio renders the active panel immediately");
@@ -147,8 +150,11 @@ export default async function run() {
     assert(studio.elements.some((element) => element.role === "button" && element.name === "Reset"), "the active panel exposes its controls");
     assertA11y(studio, "Studio");
     await desktop.rpc("ui.click", { target: "Reset" });
-    const panelAction = await waitSnapshot((snap) => snap.toasts.some((toast) => ["Action applied", "Action queued"].includes(toast.title)) ? snap : null, "a panel action reaches the instance");
+    const panelAction = await waitSnapshot((snap) => snap.toasts.some((toast) => toast.title === "Action applied") ? snap : null, "a panel action reaches the instance");
     assert(!panelAction.toasts.some((toast) => toast.title === "The action was refused"), "a panel action from the Studio is accepted");
+    assertEqual((await desktop.rpc("instances.get", { instanceId: created.id })).state.meter, 0, "Reset targets the selected instance");
+    assertEqual((await desktop.rpc("instances.get", { instanceId: sibling.id })).state.meter, 17, "Reset leaves the alphabetically first sibling alone");
+    await desktop.rpc("instances.stop", { instanceId: sibling.id });
     await desktop.rpc("ui.click", { target: "Dismiss" });
     await desktop.rpc("ui.click", { target: "Open overlay" });
     const overlay = await waitSnapshot((snap) => snap.toast && snap.toast.title === "Overlay ready" ? snap : null, "Studio open overlay notice");

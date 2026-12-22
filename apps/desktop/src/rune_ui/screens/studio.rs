@@ -169,7 +169,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                 if live.can_arm_stream_stop || live.stream_stop_armed {
                     body = body.child(stream_stop_card(state, pal, live));
                 }
-                if let Some(card) = panel_card(state, pal, goof) {
+                if let Some(card) = panel_card(state, pal, goof, live) {
                     body = body.child(card);
                 }
             } else {
@@ -779,7 +779,7 @@ fn focused_instance<'a>(state: &'a Ui, goof_id: &str) -> Option<&'a InstanceRow>
     }
 }
 
-fn panel_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> Option<El> {
+fn panel_card(state: &Ui, pal: &Pal, goof: &GoofRow, live: &InstanceRow) -> Option<El> {
     let entries: Vec<_> = state
         .snapshot
         .panels
@@ -794,9 +794,14 @@ fn panel_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> Option<El> {
     let mut out = col().w_full().min_w(0.0).gap(8.0);
     for entry in entries {
         let mut card = titled_card(pal, "Control panel", None);
-        let value = panel_state(state, &entry.panel_id);
         if let Some(manifest) = entry.active.as_ref() {
-            card = card.child(panel_host::render(state, pal, manifest, &value));
+            card = card.child(panel_host::render(
+                state,
+                pal,
+                manifest,
+                &live.id,
+                &live.state,
+            ));
         } else if entry.candidate.is_some() {
             card = card.child(status_dot(
                 pal,
@@ -905,11 +910,4 @@ fn pending_change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> Option<El> {
         out = out.child(actions);
     }
     Some(out)
-}
-
-/// The state the panel binds to: the projection of the instance of the panel.
-fn panel_state(state: &Ui, panel_id: &str) -> Value {
-    focused_instance(state, panel_id)
-        .map(|instance| instance.state.clone())
-        .unwrap_or(Value::Null)
 }

@@ -33,7 +33,7 @@ use super::model::{
     CuratedRow, ExtensionRow, Focus, GoofRow, ImportRow, KEY_LLM_BUDGET, KEY_OBS_MODE, KEY_OBS_URL,
     KEY_THEME, KEY_TTS_BUDGET, KEY_TWITCH_IDENTITY, ObsPendingRow, Probe, Snapshot, UpdateRow,
 };
-use super::panel_host::{self, PanelEntry};
+use super::panel_host::PanelEntry;
 
 /// How long a library listing stays cached.
 const LIBRARY_TTL_MS: i64 = 20_000;
@@ -157,6 +157,7 @@ pub enum Command {
     UpdatesCheck,
     PanelReload,
     PanelAction {
+        instance_id: String,
         panel_id: String,
         action_id: String,
         payload: Option<Value>,
@@ -778,32 +779,36 @@ impl Worker {
             Command::TtsUse { model_id } => self.tts_use(&model_id),
             Command::TtsOpenLink { model_id } => self.tts_open_link(&model_id),
             Command::PanelAction {
+                instance_id,
                 panel_id,
                 action_id,
                 payload,
-            } => match panel_host::dispatch(&self.ctx, &panel_id, &action_id, payload) {
-                Ok(()) => match self
-                    .state
-                    .services()
-                    .instances
-                    .drain_panel_actions(&panel_id)
+            } => {
+                if self.focus.goof_id.as_ref() != Some(&panel_id)
+                    || self
+                        .focus
+                        .instance_id
+                        .as_ref()
+                        .is_some_and(|id| id != &instance_id)
                 {
-                    Ok(outcome)
-                        if outcome.get("applied").and_then(Value::as_u64).unwrap_or(0) > 0 =>
-                    {
-                        vec![Notice::success(
-                            "Action applied",
-                            format!("{panel_id} · {action_id}"),
-                        )]
-                    }
-                    Ok(_) => vec![Notice::info(
-                        "Action queued",
+                    return vec![Notice::warning(
+                        "The action was refused",
+                        "The selected instance changed.",
+                    )];
+                }
+                match self.state.services().instances.apply_panel_action(
+                    &instance_id,
+                    &panel_id,
+                    &action_id,
+                    payload,
+                ) {
+                    Ok(_) => vec![Notice::success(
+                        "Action applied",
                         format!("{panel_id} · {action_id}"),
                     )],
-                    Err(error) => vec![Notice::error("The panel action failed", error.to_string())],
-                },
-                Err(error) => vec![Notice::error("The action was refused", error)],
-            },
+                    Err(error) => vec![Notice::error("The action was refused", error.to_string())],
+                }
+            }
         }
     }
 

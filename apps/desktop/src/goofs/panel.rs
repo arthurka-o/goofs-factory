@@ -417,6 +417,27 @@ pub fn dispatch_panel_action(
     action_id: &str,
     payload: Option<Value>,
 ) -> GoofResult<()> {
+    let action = checked_action(storage, panel_id, action_id, payload)?;
+    let key = format!("{PANEL_ACTION_JOURNAL}{panel_id}");
+    let mut queue: Vec<Value> = storage
+        .setting(&key)?
+        .and_then(|raw| serde_json::from_str::<Vec<Value>>(&raw).ok())
+        .unwrap_or_default();
+    queue.push(serde_json::to_value(&action)?);
+    if queue.len() > MAX_PANEL_ACTIONS {
+        let overflow = queue.len() - MAX_PANEL_ACTIONS;
+        queue.drain(..overflow);
+    }
+    storage.set_setting(&key, &serde_json::to_string(&queue)?)?;
+    Ok(())
+}
+
+pub(crate) fn checked_action(
+    storage: &Storage,
+    panel_id: &str,
+    action_id: &str,
+    payload: Option<Value>,
+) -> GoofResult<PanelAction> {
     let store = PanelStore::new(storage.clone());
     let active = store
         .active(panel_id)?
@@ -452,18 +473,7 @@ pub fn dispatch_panel_action(
     action.validate().map_err(|error| {
         GoofError::new("invalid_panel_action", error.message).with_path(action_id)
     })?;
-    let key = format!("{PANEL_ACTION_JOURNAL}{panel_id}");
-    let mut queue: Vec<Value> = storage
-        .setting(&key)?
-        .and_then(|raw| serde_json::from_str::<Vec<Value>>(&raw).ok())
-        .unwrap_or_default();
-    queue.push(serde_json::to_value(&action)?);
-    if queue.len() > MAX_PANEL_ACTIONS {
-        let overflow = queue.len() - MAX_PANEL_ACTIONS;
-        queue.drain(..overflow);
-    }
-    storage.set_setting(&key, &serde_json::to_string(&queue)?)?;
-    Ok(())
+    Ok(action)
 }
 
 /// Reads and clears the queued panel actions of one panel.

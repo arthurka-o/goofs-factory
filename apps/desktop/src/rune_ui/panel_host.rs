@@ -236,17 +236,6 @@ pub fn discover(ctx: &CoreCtx) -> Vec<PanelEntry> {
     out
 }
 
-/// The core callback a panel action resolves to: the gate decides, then the action is queued.
-pub fn dispatch(
-    ctx: &CoreCtx,
-    panel_id: &str,
-    action_id: &str,
-    payload: Option<Value>,
-) -> Result<(), String> {
-    crate::goofs::panel::dispatch_panel_action(&ctx.storage, panel_id, action_id, payload)
-        .map_err(|error| error.to_string())
-}
-
 fn value_text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
@@ -373,6 +362,7 @@ struct RenderCtx<'a> {
     by_id: HashMap<&'a str, &'a PanelUiNode>,
     state: &'a Value,
     panel_id: &'a str,
+    instance_id: &'a str,
 }
 
 impl<'a> RenderCtx<'a> {
@@ -477,10 +467,11 @@ impl<'a> RenderCtx<'a> {
             .or_else(|| self.text_value(node, "value"))
             .unwrap_or_else(|| action.clone());
         let panel_id = self.panel_id.to_string();
+        let instance_id = self.instance_id.to_string();
         element
             .clickable(self.pal, label)
             .on_press(move |s: &mut Ui| {
-                s.dispatch_panel_action(&panel_id, &action, payload.clone());
+                s.dispatch_panel_action(&instance_id, &panel_id, &action, payload.clone());
             })
     }
 
@@ -811,7 +802,7 @@ impl<'a> RenderCtx<'a> {
                     .text_value(node, "placeholder")
                     .or_else(|| self.prop_text(node, "value"))
                     .unwrap_or_else(|| "Value".to_string());
-                let key = format!("{}:{}", self.panel_id, node.id);
+                let key = format!("{}:{}:{}", self.panel_id, self.instance_id, node.id);
                 let edit = self.ui.panel_input(&key).unwrap_or(&self.ui.panel_blank);
                 let edit_key = key.clone();
                 let mut field = text_input(edit, UI)
@@ -845,6 +836,7 @@ impl<'a> RenderCtx<'a> {
                     && !disable
                 {
                     let panel_id = self.panel_id.to_string();
+                    let instance_id = self.instance_id.to_string();
                     let read_key = key.clone();
                     let apply = row()
                         .h(24.0)
@@ -860,6 +852,7 @@ impl<'a> RenderCtx<'a> {
                         .on_press(move |s: &mut Ui| {
                             let value = s.panel_input_text(&read_key);
                             s.dispatch_panel_action(
+                                &instance_id,
                                 &panel_id,
                                 &action,
                                 Some(json!({ "value": value })),
@@ -1010,7 +1003,13 @@ fn step_button(label: &str, pal: &Pal) -> El {
 }
 
 /// Renders one validated tree; the state resolves every $bind path.
-pub fn render(ui: &Ui, pal: &Pal, manifest: &PanelManifest, state: &Value) -> El {
+pub fn render(
+    ui: &Ui,
+    pal: &Pal,
+    manifest: &PanelManifest,
+    instance_id: &str,
+    state: &Value,
+) -> El {
     let by_id: HashMap<&str, &PanelUiNode> = manifest
         .tree
         .nodes
@@ -1023,6 +1022,7 @@ pub fn render(ui: &Ui, pal: &Pal, manifest: &PanelManifest, state: &Value) -> El
         by_id,
         state,
         panel_id: manifest.panel_id.as_str(),
+        instance_id,
     };
     ctx.node(&manifest.tree.root_id, 0)
 }
