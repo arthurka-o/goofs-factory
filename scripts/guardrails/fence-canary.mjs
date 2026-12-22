@@ -348,6 +348,7 @@ function checkRustFence() {
   }
 }
 
+mkdirSync(join(root, "target"), { recursive: true });
 checkGuardrails();
 checkRustFence();
 console.log("fence-canary: ok");
