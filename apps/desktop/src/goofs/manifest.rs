@@ -499,6 +499,15 @@ impl GoofRecord {
         }
     }
 
+    pub(super) fn unchanged_curated_copy(&self) -> bool {
+        self.origin == GoofOrigin::Workspace
+            && self.lineage.as_ref().is_some_and(|parent| {
+                parent.kind == "curated"
+                    && parent.parent_id == self.id
+                    && parent.parent_digest.as_ref() == Some(&self.tree_sha256)
+            })
+    }
+
     /// The JSON summary the list call returns.
     pub fn summary(&self) -> Value {
         serde_json::json!({
