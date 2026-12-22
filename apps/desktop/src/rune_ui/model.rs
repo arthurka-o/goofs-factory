@@ -623,6 +623,7 @@ pub struct Integrations {
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
     pub setup: Option<crate::instances::setup::Setup>,
+    pub media: Option<crate::instances::media::manage::Library>,
     pub rehearsal: Option<crate::instances::rehearsal::View>,
     pub generated_at: i64,
     pub focus: Focus,
@@ -1446,6 +1447,7 @@ pub fn build(
     let alerts = alerts::collect(ctx, probe, &goofs);
     Snapshot {
         setup: None,
+        media: None,
         rehearsal: None,
         generated_at: now_ms(),
         focus: focus.clone(),

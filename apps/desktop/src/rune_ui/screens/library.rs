@@ -19,10 +19,16 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
     let card_w = cards::card_width(inner_w, columns);
     let query = state.input("library.search").text.trim().to_lowercase();
 
-    let total = state.snapshot.goofs.len();
+    let total = state
+        .snapshot
+        .goofs
+        .iter()
+        .filter(|g| g.origin == "workspace")
+        .count();
+    let bundled = state.snapshot.goofs.len() - total;
     let curated_total = state.snapshot.curated.len();
 
-    let matching_goofs: Vec<(usize, &GoofRow)> = state
+    let (matching_goofs, examples): (Vec<_>, Vec<_>) = state
         .snapshot
         .goofs
         .iter()
@@ -32,7 +38,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                 || goof.name.to_lowercase().contains(&query)
                 || goof.description.to_lowercase().contains(&query)
         })
-        .collect();
+        .partition(|(_, goof)| goof.origin == "workspace");
     let matching_curated: Vec<(usize, &CuratedRow)> = state
         .snapshot
         .curated
@@ -46,7 +52,28 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         .collect();
 
     let mut actions = Vec::new();
-    if total > 0 {
+    actions.push(
+        neutral_button(
+            pal,
+            if state.media_open {
+                "Close media"
+            } else {
+                "Media"
+            },
+        )
+        .on_press(|s: &mut Ui| {
+            s.media_open = !s.media_open;
+            s.editing_media = None;
+            if s.media_open {
+                s.snapshot.media = None;
+                s.dispatch(
+                    "media-list",
+                    Command::Media(crate::instances::media::manage::Change::List),
+                );
+            }
+        }),
+    );
+    if total + bundled > 0 {
         actions.push(
             neutral_button(
                 pal,
@@ -100,7 +127,10 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         .scroll(rune::ScrollSpec::default())
         .child(header);
 
-    if total + curated_total > 0 || !query.is_empty() || state.library_manage {
+    if state.media_open {
+        body = body.child(media_library(state, pal));
+    }
+    if total + bundled + curated_total > 0 || !query.is_empty() || state.library_manage {
         body = body.child(
             field(pal, state.input("library.search"), "Search goofs")
                 .max_w(360.0)
@@ -114,29 +144,39 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         body = body.child(import_card(state, pal, pending));
     }
 
-    if total == 0 && curated_total == 0 {
+    if total + bundled + curated_total == 0 {
         body = body.child(empty_action(
             pal,
             "No goofs yet. Create one from the Dashboard.",
             button(pal, "Go to Dashboard").on_press(|s: &mut Ui| s.goto(Screen::Dashboard)),
         ));
-    } else if !query.is_empty() && matching_goofs.is_empty() && matching_curated.is_empty() {
+    } else if !query.is_empty()
+        && matching_goofs.is_empty()
+        && examples.is_empty()
+        && matching_curated.is_empty()
+    {
         body = body.child(cards::empty_hint(pal, "No goofs match the search."));
     } else {
-        if total > 0 {
+        for (title, total, matching_goofs, key) in [
+            ("Your goofs", total, matching_goofs, "library-your-goofs"),
+            ("Bundled examples", bundled, examples, "library-examples"),
+        ] {
+            if total == 0 || (!query.is_empty() && matching_goofs.is_empty()) {
+                continue;
+            }
             let meta = if query.is_empty() {
                 None
             } else {
                 Some(format!("{} of {} goofs", matching_goofs.len(), total))
             };
             let mut section_col = col()
-                .key("library-your-goofs")
+                .key(key)
                 .w_full()
                 .min_w(0.0)
                 .gap(10.0)
-                .child(cards::section_header(pal, "Your goofs", meta));
+                .child(cards::section_header(pal, title, meta));
             let mut grid = row()
-                .key("library-grid")
+                .key(format!("{key}-grid"))
                 .w_full()
                 .min_w(0.0)
                 .gap(cards::GRID_GAP)
@@ -538,4 +578,129 @@ fn manage_actions(state: &Ui, pal: &Pal, goof: &GoofRow, instance: Option<&Insta
         );
     }
     actions
+}
+
+fn media_library(state: &Ui, pal: &Pal) -> El {
+    use crate::instances::media::manage::Change;
+    use crate::rune_ui::widgets::prose;
+    let Some(library) = &state.snapshot.media else {
+        return prose(
+            pal,
+            if state.is_pending("media-list") {
+                "Loading media…"
+            } else {
+                "Reopen Media to retry."
+            },
+        );
+    };
+    let items = &library.items;
+    let bytes: u64 = items.iter().map(|i| i.asset.bytes).sum();
+    let note = format!(
+        "{} of 64 files · {:.1} of 128 MiB. Add images and sounds from Ready.",
+        items.len(),
+        bytes as f64 / 1048576.
+    );
+    let mut body = titled_card(pal, "Personal media", Some(&note));
+    for item in items {
+        let hash = item.asset.hash.clone();
+        let name = item.name.clone();
+        let kind = if item.asset.mime == "audio/wav" {
+            "Audio"
+        } else {
+            "Image"
+        };
+        let label = format!(
+            "{name} · {kind} · {} KiB · {}",
+            item.asset.bytes.div_ceil(1024),
+            &hash[..6]
+        );
+        let mut line = row()
+            .key(format!("media-{hash}"))
+            .w_full()
+            .min_w(0.)
+            .gap(6.)
+            .items_center()
+            .flex_wrap();
+        if state.editing_media.as_ref() == Some(&hash) {
+            line = line
+                .child(
+                    field(pal, state.input("media.name"), "Media name")
+                        .key("media.name")
+                        .max_w(260.)
+                        .on_edit(|s: &mut Ui| s.input_mut("media.name")),
+                )
+                .child(
+                    neutral_button(pal, "Save name").on_press(move |s: &mut Ui| {
+                        let name = s.input_text("media.name");
+                        s.dispatch(
+                            "media-edit",
+                            Command::Media(Change::Rename {
+                                hash: hash.clone(),
+                                name,
+                            }),
+                        );
+                        s.editing_media = None;
+                    }),
+                )
+                .child(neutral_button(pal, "Cancel").on_press(|s: &mut Ui| s.editing_media = None));
+        } else {
+            let id = hash.clone();
+            let title = name.clone();
+            let affected = library
+                .assignments
+                .get(&hash)
+                .into_iter()
+                .flatten()
+                .map(|id| {
+                    state
+                        .snapshot
+                        .goofs
+                        .iter()
+                        .find(|g| &g.id == id)
+                        .map_or(id.as_str(), |g| g.name.as_str())
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut warning = String::from(
+                "Delete the library copy? Saved runs are protected. Your original stays on disk.",
+            );
+            if !affected.is_empty() {
+                warning.push_str(&format!(
+                    " Restore bundled choices in Ready for: {affected}."
+                ));
+            }
+            line = line
+                .child(
+                    text(label)
+                        .font(UI_SMALL)
+                        .color(pal.text)
+                        .min_w(0.)
+                        .grow(1.)
+                        .shrink(),
+                )
+                .child(
+                    neutral_button(pal, "Rename")
+                        .label(format!("Rename {name}"))
+                        .on_press(move |s: &mut Ui| {
+                            s.editing_media = Some(id.clone());
+                            *s.input_mut("media.name") = rune::TextEdit::new(title.clone());
+                        }),
+                )
+                .child(
+                    neutral_button(pal, "Remove")
+                        .label(format!("Remove {name}"))
+                        .on_press(move |s: &mut Ui| {
+                            s.open_confirm(
+                                format!("Remove {name}?"),
+                                warning.clone(),
+                                "Remove copy",
+                                "media-edit",
+                                Command::Media(Change::Remove(hash.clone())),
+                            );
+                        }),
+                );
+        }
+        body = body.child(line);
+    }
+    body
 }

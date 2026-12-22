@@ -177,6 +177,7 @@ struct SchedulerHost {
     bus: OverlayBus,
     assets: Arc<RwLock<AssetCatalog>>,
     active: Weak<Mutex<HashMap<String, Active>>>,
+    media_pins: Arc<RwLock<()>>,
     sim: Arc<TestHost>,
     test_mode: bool,
     live: Weak<Mutex<Option<LiveIntegrations>>>,
@@ -190,6 +191,7 @@ impl SchedulerHost {
             bus: manager.bus.clone(),
             assets: manager.assets.clone(),
             active: Arc::downgrade(&manager.active),
+            media_pins: manager.media_pins.clone(),
             sim: manager.sim.clone(),
             test_mode: manager.test_mode,
             live: Arc::downgrade(&manager.live),
@@ -203,6 +205,7 @@ impl SchedulerHost {
             bus: self.bus.clone(),
             assets: self.assets.clone(),
             active: self.active.upgrade()?,
+            media_pins: self.media_pins.clone(),
             sim: self.sim.clone(),
             test_mode: self.test_mode,
             live: self.live.upgrade()?,
@@ -408,6 +411,7 @@ pub struct InstanceManager {
     bus: OverlayBus,
     assets: Arc<RwLock<AssetCatalog>>,
     active: Arc<Mutex<HashMap<String, Active>>>,
+    media_pins: Arc<RwLock<()>>,
     sim: Arc<TestHost>,
     test_mode: bool,
     live: Arc<Mutex<Option<LiveIntegrations>>>,
@@ -438,6 +442,7 @@ impl InstanceManager {
             bus,
             assets,
             active: Arc::new(Mutex::new(HashMap::new())),
+            media_pins: Default::default(),
             sim: Arc::new(TestHost::new(1)),
             test_mode,
             live: Arc::new(Mutex::new(None)),
@@ -1105,6 +1110,8 @@ impl InstanceManager {
                 "The goof changed. Check your assignments in Ready and start fresh.",
             ));
         }
+        // Keep removal from racing the interval between checking a copy and pinning it in boot.
+        let pins = self.media_pins.read().unwrap_or_else(|e| e.into_inner());
         for asset in boot.media.values() {
             media::read(&self.core, asset)?;
         }
@@ -1115,6 +1122,7 @@ impl InstanceManager {
         boot.controls = controls.clone();
         boot.scene_spec = None;
         self.store_boot(&boot)?;
+        drop(pins);
         self.prune_staged_assets(instance_id, &boot);
         let clock_ms = config.clock_seed as i64;
         let timer_wake = TimerWake::new();

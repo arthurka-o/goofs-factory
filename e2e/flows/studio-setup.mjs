@@ -180,6 +180,33 @@ export default function Panel() {
     const other = await screen("second rehearsal", s => s.rehearsal?.controls?.cue === "chime");
     const otherBoot = await config(other.rehearsal.id, key);
     assert((await bytes(otherBoot.assets.chime)).equals(wave), "another goof reuses the copy under its own alias");
+    await click("End rehearsal");
+    await click("Library");
+    await click("Media");
+    const gallery = await screen("library copies", s => button(s, "Rename celebration"));
+    assertNoOverflow(gallery, "compact media library");
+    await click("Rename celebration");
+    await screen("edit name", s => button(s, "Save name"));
+    await d.rpc("ui.setInput", { key: "media.name", value: "Fanfare" });
+    await click("Save name");
+    await screen("renamed copy", s => button(s, "Remove Fanfare"));
+    const remove = async name => {
+      await click("Remove " + name);
+      await click("Remove copy");
+    };
+    await remove("portrait");
+    const protectedRun = await screen("protect pinned image", s => s.toasts.some(t => t.title === "Media library"));
+    assert(button(protectedRun, "Remove portrait"), "saved run keeps the image");
+    assert((await bytes(fresh.assets.moon)).length > 0, "protected image still served");
+    await remove("Fanfare");
+    await screen("unpin library copy", s => s.texts.some(t => t.includes("1 of 64 files")));
+    assertEqual(readFileSync(custom, "utf8"), "changed after import", "removal leaves original untouched");
+    await click("Close media");
+    await click("Open Other Board");
+    await click("Ready");
+    await click("Check settings");
+    const restored = await screen("bundled assignment restored", s => button(s, "chime"));
+    assert(!restored.texts.includes("Using Fanfare"), "removed media cannot stay assigned");
   } finally {
     await browser?.close();
     await d.close();
