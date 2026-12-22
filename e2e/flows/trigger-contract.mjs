@@ -84,6 +84,7 @@ export default defineGoof<State>({
       { id: "bits", cheer: 1000000 },
       { id: "chat", command: "!chat", values: { count: 1 } },
       { id: "points", reward: "Tomato Barrage", values: { count: 4, size: 8 } },
+      { id: "redeem", reward: "Hydrate", editable: true, values: { count: 2 } },
     ];
     const actions = [{ id: "throw", label: "Throw tomatoes", parameters: params, bindings }];
     const validation = await validate([], actions);
@@ -93,7 +94,7 @@ export default defineGoof<State>({
     assert(contract && typeof contract.fingerprint === "string" && contract.fingerprint.length > 0, "controls contract carries a fingerprint");
     const controls = contract.controls;
     assert(Array.isArray(controls), "controls contract lists expanded controls");
-    assertEqual(controls.length, 26, "editable commands, cheers and arguments expand to the expected controls");
+    assertEqual(controls.length, 30, "editable commands, rewards, cheers and arguments expand to the expected controls");
     assertEqual(new Set(controls.map(c => c.id)).size, controls.length, "expanded control ids are unique");
     const byId = new Map(controls.map(c => [c.id, c]));
     const control = (id, label) => {
@@ -134,6 +135,18 @@ export default defineGoof<State>({
           expectAbsent(actual, ["cheer", "reward"], "trigger " + expected.id);
           expectedTriggerIds.push(expected.id);
         }
+      } else if (binding.reward !== undefined && binding.editable === true) {
+        const metadata = { actionId: "throw", actionLabel: "Throw tomatoes", bindingId: binding.id, reward: binding.reward };
+        const defs = [
+          { id: binding.id + "_reward_id", kind: "text", group: "ready.trigger", default: "", ...metadata },
+          { id: binding.id + "_reward_title", kind: "text", group: "ready.trigger", default: binding.reward, ...metadata },
+        ];
+        for (const expected of defs) {
+          const actual = control(expected.id, "trigger");
+          expectFields(actual, expected, "trigger " + expected.id);
+          expectAbsent(actual, ["command", "cheer"], "trigger " + expected.id);
+          expectedTriggerIds.push(expected.id);
+        }
       } else if (binding.cheer !== undefined) {
         const metadata = { actionId: "throw", actionLabel: "Throw tomatoes", bindingId: binding.id, cheer: binding.cheer };
         const defs = [
@@ -151,7 +164,7 @@ export default defineGoof<State>({
     assertEqual(
       controls.filter(c => c.group === "ready.trigger").map(c => c.id).sort(),
       expectedTriggerIds.sort(),
-      "only editable command and cheer bindings expand ready.trigger controls",
+      "only editable command, reward and cheer bindings expand ready.trigger controls",
     );
     for (const id of ["chat", "points"]) {
       assertEqual(controls.filter(c => c.bindingId === id && c.group === "ready.trigger").length, 0, id + " static binding emits no trigger controls");
@@ -179,8 +192,17 @@ export default defineGoof<State>({
     await expectRejected("cheer binding mixing command", {
       actions: actionWith([{ id: "mix", cheer: 100, command: "!mix" }]),
     });
-    await expectRejected("reward binding opting into editable", {
-      actions: actionWith([{ id: "reward", reward: "Reward", editable: true }]),
+    await expectRejected("reward binding with editable false", {
+      actions: actionWith([{ id: "reward", reward: "Reward", editable: false }]),
+    });
+    await expectRejected("editable reward mixing command", {
+      actions: actionWith([{ id: "mix", reward: "Reward", command: "!mix", editable: true }]),
+    });
+    await expectRejected("editable reward with enabled control", {
+      actions: actionWith([{ id: "bad", reward: "Reward", editable: true, enabled: false }]),
+    });
+    await expectRejected("editable reward with cooldown control", {
+      actions: actionWith([{ id: "bad", reward: "Reward", editable: true, cooldown: 5 }]),
     });
     await expectRejected("duplicate binding id", {
       actions: actionWith([{ id: "dup", command: "!a" }, { id: "dup", reward: "Reward" }]),
@@ -194,6 +216,13 @@ export default defineGoof<State>({
     });
     await expectRejected("parameter named bits colliding with cheer trigger", {
       actions: actionWith([{ id: "cheer", cheer: 100 }], [{ id: "bits", label: "Bits", min: 1, max: 10, default: 1 }]),
+    });
+    await expectRejected("expanded reward trigger id colliding with an explicit control", {
+      controls: [{ id: "redeem_reward_id", label: "Collision", kind: "text" }],
+      actions: actionWith([{ id: "redeem", reward: "Hydrate", editable: true }]),
+    });
+    await expectRejected("parameter named reward_title colliding with editable reward trigger", {
+      actions: actionWith([{ id: "redeem", reward: "Hydrate", editable: true }], [{ id: "reward_title", label: "Title", min: 0, max: 1, default: 0 }]),
     });
     await expectRejected("editable command with invalid characters", {
       actions: actionWith([{ id: "bad", command: "!bad-command", editable: true }]),
@@ -222,6 +251,11 @@ export default defineGoof<State>({
     await expectRejected("editable trigger expansion exceeding 64 controls", {
       actions: actionWith(Array.from({ length: 11 }, (_, index) => ({
         id: "cmd" + index, command: "!cmd" + index, editable: true,
+      }))),
+    });
+    await expectRejected("editable reward expansion exceeding 64 controls", {
+      actions: actionWith(Array.from({ length: 22 }, (_, index) => ({
+        id: "reward" + index, reward: "Reward " + index, editable: true,
       }))),
     });
     await expectRejected("direct ready.trigger control", {

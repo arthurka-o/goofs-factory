@@ -10,7 +10,7 @@ export const chat = {
   audience: "Everyone",
 } as const;
 export const cheer = { id: "cheer", cheer: 100, enabled: false } as const;
-export const reward = { id: "points", reward: "Tomato Barrage", values: { count: 3 } } as const;
+export const reward = { id: "points", reward: "Tomato Barrage", editable: true, values: { count: 3 } } as const;
 
 export const actions = [{
   id: "throw",

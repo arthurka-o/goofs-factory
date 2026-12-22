@@ -3195,6 +3195,17 @@ pub(crate) fn validate_control_update(
                 .and_then(Value::as_array)
                 .is_none_or(|options| options.iter().any(|option| option.as_str() == Some(text)))
         }
+        "text" if def["group"] == "ready.trigger" && def["reward"].is_string() => {
+            value.as_str().is_some_and(|v| {
+                if id.ends_with("_reward_id") {
+                    v.len() <= 128
+                        && v.bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+                } else {
+                    !v.trim().is_empty() && v.len() <= 256
+                }
+            })
+        }
         "text" if def["group"] == "ready.trigger" => {
             if !value
                 .as_str()

@@ -298,6 +298,8 @@ pub enum TwitchEvent {
         channel: String,
         user: String,
         reward: String,
+        #[serde(default, rename = "rewardId")]
+        reward_id: String,
     },
     StreamOnline {
         channel: String,
@@ -2024,6 +2026,10 @@ fn normalize_event_parts(
                 .get("reward")
                 .map(|reward| string_field(reward, "title"))
                 .unwrap_or_default(),
+            reward_id: event
+                .get("reward")
+                .map(|reward| string_field(reward, "id"))
+                .unwrap_or_default(),
         }),
         "stream.online" => Some(TwitchEvent::StreamOnline { channel }),
         "stream.offline" => Some(TwitchEvent::StreamOffline { channel }),
@@ -2453,6 +2459,7 @@ pub fn deterministic_event(kind: TwitchEventKind) -> TwitchEvent {
             channel: "goofs".to_string(),
             user: "viewer".to_string(),
             reward: "Hydrate".to_string(),
+            reward_id: String::new(),
         },
         TwitchEventKind::StreamOnline => TwitchEvent::StreamOnline {
             channel: "goofs".to_string(),

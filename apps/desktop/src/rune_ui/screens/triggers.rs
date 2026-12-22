@@ -2,7 +2,7 @@ use crate::instances::setup::{Field, Setup};
 use crate::rune_ui::{
     Command, Ui,
     theme::{H2, Pal, UI_MED, UI_SMALL},
-    widgets::{Clickable, button, divider, field, neutral_button},
+    widgets::{Clickable, divider, field, neutral_button},
 };
 use rune::{El, col, el, row, text};
 use serde_json::Value;
@@ -47,6 +47,13 @@ pub(super) fn source(state: &Ui, setup: &Setup, f: &Field, default: &str) -> Str
     let Some(binding) = f.binding.as_ref() else {
         return default.into();
     };
+    if let Some(title) = setup
+        .fields
+        .iter()
+        .find(|f| f.reward() && f.id == format!("{binding}_reward_title"))
+    {
+        return setup.selected(title).as_str().unwrap_or(default).into();
+    }
     let read =
         |suffix: &str| state.input_text(&format!("setting.{}.{binding}_{suffix}", setup.draft));
     if let Some(field) = setup.fields.iter().find(|f| {
@@ -68,6 +75,109 @@ pub(super) fn source(state: &Ui, setup: &Setup, f: &Field, default: &str) -> Str
         return title;
     }
     default.into()
+}
+fn rewards(state: &Ui, p: &Pal, setup: &Setup, binding: &str, field: &Field) -> El {
+    use crate::instances::setup::Rewards;
+    let draft = setup.draft;
+    let selected = setup.selected(field).as_str().unwrap_or_default();
+    let mut body = col().min_w(0.).w_full().gap(8.);
+    let refresh = |title: &str| {
+        neutral_button(p, title).on_press(move |s: &mut Ui| s.send(Command::LoadRewards(draft)))
+    };
+    if selected.is_empty() {
+        body = body.child(
+            note(
+                p,
+                "Matching by title. Choose a Twitch reward to follow it through renames.",
+            )
+            .wrap(),
+        );
+    }
+    let items = match &setup.rewards {
+        Rewards::Idle => return body.child(line().child(refresh("Choose Twitch reward"))),
+        Rewards::Loading => return body.child(note(p, "Reading channel rewards…")),
+        Rewards::Failed(message) => {
+            return body
+                .child(note(p, message).wrap())
+                .child(line().child(refresh("Try again")));
+        }
+        Rewards::Ready(items) => items,
+    };
+    if items.is_empty() {
+        return body
+            .child(note(p, "No active custom rewards on this channel.").wrap())
+            .child(line().child(refresh("Refresh")));
+    }
+    let selected_item = items.iter().find(|r| r.0 == selected);
+    if !selected.is_empty() && selected_item.is_none() {
+        body = body.child(
+            note(
+                p,
+                "The linked reward is unavailable. Choose another or refresh.",
+            )
+            .wrap(),
+        );
+    }
+    let search = format!("setting.{draft}.rewards.{binding}");
+    let query = state.input_text(&search).trim().to_lowercase();
+    let mut head = line();
+    if items.len() > 6 {
+        head = head.child(field_search(state, p, search));
+    }
+    body = body.child(head.child(refresh("Refresh")));
+    let mut list = col()
+        .key(format!("rewards:{binding}:{query}"))
+        .w_full()
+        .max_h(192.)
+        .scroll(Default::default());
+    let mut count = 0;
+    for (id, title, cost) in items {
+        if !title.to_lowercase().contains(&query) {
+            continue;
+        }
+        count += 1;
+        let active = id == selected;
+        let id = id.clone();
+        let binding = binding.to_string();
+        list = list.child(
+            row()
+                .key(id.clone())
+                .w_full()
+                .min_w(0.)
+                .h(36.)
+                .min_h(36.)
+                .px(8.)
+                .gap(8.)
+                .items_center()
+                .radius(5.)
+                .fill(if active { p.info_bg } else { p.layer2 })
+                .hover(p.hover)
+                .clickable(p, title)
+                .checked(active)
+                .child(label(p, title).min_w(0.).shrink().truncate())
+                .child(el().grow(1.))
+                .child(note(p, &format!("{cost} points")))
+                .children(active.then(|| label(p, "✓")))
+                .on_press(move |s: &mut Ui| {
+                    s.send(Command::ChooseReward(draft, binding.clone(), id.clone()))
+                }),
+        );
+    }
+    if count == 0 {
+        body.child(note(p, "No matching rewards."))
+    } else {
+        body.child(list)
+    }
+}
+
+fn field_search(state: &Ui, p: &Pal, key: String) -> El {
+    field(p, state.input(&key), "Search rewards")
+        .key(key.clone())
+        .min_w(0.)
+        .grow(1.)
+        .h(32.)
+        .py(8.)
+        .on_edit(move |s: &mut Ui| s.input_mut(&key))
 }
 pub(super) fn editor(state: &Ui, p: &Pal, setup: &Setup) -> El {
     let key = key(setup);
@@ -111,7 +221,10 @@ pub(super) fn editor(state: &Ui, p: &Pal, setup: &Setup) -> El {
                         .child(note(p, action).truncate()),
                 )
                 .child(note(p, "›"))
-                .on_press(move |s: &mut Ui| s.input_mut(&k).text = id.clone()),
+                .on_press(move |s: &mut Ui, tx: &mut rune::Tx| {
+                    tx.instant();
+                    s.input_mut(&k).text = id.clone();
+                }),
         );
     }
     let bound = setup
@@ -129,6 +242,8 @@ pub(super) fn editor(state: &Ui, p: &Pal, setup: &Setup) -> El {
         "Chat command"
     } else if option("bits").is_some() {
         "Cheer"
+    } else if option("reward_id").is_some() {
+        "Channel Points"
     } else {
         "Viewer trigger"
     };
@@ -167,15 +282,51 @@ pub(super) fn editor(state: &Ui, p: &Pal, setup: &Setup) -> El {
         )));
     }
     if let Some(f) = option("audience") {
-        let mut choices = line();
+        let actions = f
+            .options
+            .iter()
+            .map(|value| assign(setup, f, value.clone()))
+            .collect::<Vec<_>>();
+        let mut choices = line()
+            .role("radiogroup")
+            .label("Who can use it")
+            .focus_group()
+            .on_focus_group_move(move |s: &mut Ui, mv, _| {
+                if let Some(select) = actions.get(mv.index) {
+                    select(s);
+                }
+            });
         for value in &f.options {
             let title = value.as_str().unwrap_or_default();
-            let b = if setup.selected(f) == value {
-                button(p, title)
-            } else {
-                neutral_button(p, title)
-            };
-            choices = choices.child(b.on_press(assign(setup, f, value.clone())));
+            let selected = setup.selected(f) == value;
+            let indicator = el()
+                .size(16., 16.)
+                .radius(8.)
+                .items_center()
+                .justify_center()
+                .border(1.5, if selected { p.accent } else { p.text_muted })
+                .children(selected.then(|| el().size(8., 8.).radius(4.).fill(p.accent)));
+            choices = choices.child(
+                row()
+                    .key(title)
+                    .min_w(120.)
+                    .h(32.)
+                    .px(5.)
+                    .gap(7.)
+                    .items_center()
+                    .radius(5.)
+                    .role("radio")
+                    .label(title)
+                    .focusable(true)
+                    .focus_ring(2., 1., p.border_focus)
+                    .press_on_return()
+                    .checked(selected)
+                    .focus_selected(selected)
+                    .hover(p.hover)
+                    .child(indicator)
+                    .child(label(p, title))
+                    .on_press(assign(setup, f, value.clone())),
+            );
         }
         panel = panel.child(
             col()
@@ -205,6 +356,9 @@ pub(super) fn editor(state: &Ui, p: &Pal, setup: &Setup) -> El {
             "Minimum bits",
             110.,
         )));
+    }
+    if let Some(f) = option("reward_id") {
+        panel = panel.child(rewards(state, p, setup, &current, f));
     }
     panel = panel.child(divider(p));
     for f in bound {

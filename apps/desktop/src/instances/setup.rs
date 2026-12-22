@@ -2,8 +2,20 @@
 use super::*;
 use crate::integrations::local_tts;
 
+#[cfg(feature = "rune-ui")]
+#[derive(Clone, Debug, Default)]
+pub enum Rewards {
+    #[default]
+    Idle,
+    Loading,
+    Ready(Vec<(String, String, u64)>),
+    Failed(String),
+}
+
 #[derive(Clone, Debug)]
 pub struct Setup {
+    #[cfg(feature = "rune-ui")]
+    pub rewards: Rewards,
     pub goof: String,
     pub tree: String,
     pub configured: bool,
@@ -30,8 +42,16 @@ pub struct Field {
 }
 
 impl Field {
+    pub fn reward(&self) -> bool {
+        self.group == "trigger"
+            && self.text
+            && self.binding.as_ref().is_some_and(|b| {
+                self.id == format!("{b}_reward_id") || self.id == format!("{b}_reward_title")
+            })
+    }
+
     pub fn input(&self) -> bool {
-        self.text || (self.group == "trigger" && self.range.is_some())
+        (self.text && !self.reward()) || (self.group == "trigger" && self.range.is_some())
     }
 
     fn accepts(&self, value: &Value) -> bool {
@@ -69,6 +89,21 @@ impl Setup {
     #[cfg(feature = "rune-ui")]
     pub(crate) fn controls(&self) -> (&Value, &Value) {
         (&self.defs, &self.values)
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub fn choose_reward(&mut self, binding: &str, id: &str) {
+        let key = format!("{binding}_reward_id");
+        if !self.fields.iter().any(|f| f.id == key && f.reward()) {
+            return;
+        }
+        let Rewards::Ready(list) = &self.rewards else {
+            return;
+        };
+        if let Some((_, title, _)) = list.iter().find(|r| r.0 == id) {
+            self.values[&key] = json!(id);
+            self.values[format!("{binding}_reward_title")] = json!(title);
+        }
     }
 
     pub fn selected(&self, field: &Field) -> &Value {
@@ -298,7 +333,7 @@ fn validate_setup(setup: &Setup) -> GoofResult<()> {
     for field in setup
         .fields
         .iter()
-        .filter(|f| f.group == "trigger" && f.text)
+        .filter(|f| f.group == "trigger" && f.text && !f.reward())
     {
         let command = setup.selected(field).as_str().unwrap_or_default();
         if !commands.insert(command.to_ascii_lowercase()) {
@@ -398,6 +433,8 @@ impl InstanceManager {
         assets: &BTreeMap<String, BootAsset>,
     ) -> GoofResult<Setup> {
         let mut setup = Setup {
+            #[cfg(feature = "rune-ui")]
+            rewards: Rewards::Idle,
             goof: record.id.clone(),
             tree: record.tree_sha256.clone(),
             configured: false,
@@ -491,6 +528,10 @@ impl InstanceManager {
             .is_some_and(|value| value.is_object());
         setup.values = values;
         setup.draft = uuid::Uuid::new_v4();
+        #[cfg(feature = "rune-ui")]
+        {
+            setup.rewards = Rewards::Idle;
+        }
         setup.configured = configured;
         Ok(())
     }

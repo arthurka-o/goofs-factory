@@ -8,6 +8,47 @@ import { startFakeObs, startFakeTwitch } from "../lib/fake-services.mjs";
 import { assert, assertEqual, waitFor } from "../lib/util.mjs";
 import { WsClient } from "../lib/ws.mjs";
 
+async function checkRewardPicker(desktop, twitch) {
+  const calls = () => twitch.requests.filter(r => r.path.startsWith("/helix/channel_points/"));
+  const before = calls().length;
+  await desktop.rpc("ui.start");
+  const button = (snap, name) => snap.elements.find(e => e.role === "button" && !e.disabled && e.name === name);
+  const screen = (label, fn) => waitFor(async () => fn(await desktop.rpc("ui.snapshot", {waitMs:120})), {timeout:15000, label});
+  const click = async name => {
+    const item = await screen(name, s => button(s, name));
+    await desktop.rpc("ui.click", {target:"path:" + item.path});
+  };
+  try {
+    await click("Library");
+    await click("Open Tomato Throw");
+    await click("Edit triggers");
+    await click("Tomato Barrage");
+    await screen("reward picker available", s => button(s,"Choose Twitch reward"));
+    assertEqual(calls().length, before, "opening Configure does not query Twitch rewards");
+    await click("Choose Twitch reward");
+    await click("Hydrate");
+    await screen("reward selected", s => button(s,"Decrease Tomatoes for Hydrate"));
+    await click("Save & rehearse");
+    await screen("reward pinned in rehearsal", s => s.rehearsal?.controls.points_reward_id === "reward-1");
+    await click("Live");
+    await click("Start");
+    const id = await screen("Tomato Throw running", s => button(s,"Stop live goof") && s.instances.find(i => i.goofId === "tomato-throw")?.id);
+    const redemption = (key, title, rewardId) => twitch.emitNotification("channel.channel_points_custom_reward_redemption.add", {
+      id:key, broadcaster_user_name:"streamer", user_name:key, reward:{id:rewardId,title},
+    }, key);
+    redemption("redeem-other","Hydrate","reward-2");
+    redemption("redeem-right","Renamed reward","reward-1");
+    const state = await waitFor(async () => {
+      const current = (await desktop.rpc("instances.state", {instanceId:id})).state;
+      return current.lastAuthor === "redeem-right" ? current : null;
+    }, {timeout:8000,label:"EventSub reward reaches selected binding"});
+    assertEqual(state.hits,3,"only the pinned Twitch reward triggers");
+    await click("Stop live goof");
+    await screen("Tomato Throw stopped", s => button(s,"Resume"));
+    assertEqual(calls().slice(before).map(r => [r.method,r.path,r.query.broadcaster_id]),
+      [["GET","/helix/channel_points/custom_rewards","12345"]], "reward picker reads the connected broadcaster once and makes no writes");
+  } finally { await desktop.rpc("ui.stop"); }
+}
 async function checkLocalVoice(desktop, vendor) {
   const root = join(desktop.profile, "tts");
   const engine = join(root, "piper");
@@ -410,6 +451,7 @@ export default async function run() {
     const tick = await desktop.rpc("instances.event", { instanceId: "sg", event: { type: "tick", payload: {} } });
     assert(JSON.stringify(tick.effects).includes("twitch.events.read"), "live Twitch events.read binding settles");
 
+    await checkRewardPicker(desktop, twitch);
     const fixtureSource = join(repoRoot, "e2e", "fixtures", "outward-denied");
     const fixtureDest = join(desktop.profile, "workspace", "goofs", "outward-denied");
     mkdirSync(fixtureDest, { recursive: true });
