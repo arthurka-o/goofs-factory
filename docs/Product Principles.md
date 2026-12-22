@@ -193,6 +193,9 @@ such as a two-axis picker, demonstrate the missing behavior before extending the
 - Give each goof a private rehearsal with its real controls and overlay, named simulated
   viewers and a one-click example. Show what happened, including why an input was ignored.
   Let the streamer reset, play or step through verified scenarios and add background chatter.
+- Let the streamer [replay a recent Live input](../apps/desktop/src/rune_ui/screens/studio_evidence.rs)
+  against current private rehearsal settings and progress. Treat it as a new attempt, not a rewind.
+  Keep [replay inputs](../apps/desktop/src/instances/live_feed.rs) in memory only while their rows remain in Live.
 - Give each simulated viewer a stable identity. Test ordinary viewers, moderators, VIPs and
   the broadcaster, with subscription status independent of role. Include non-subscribers,
   subscribers of unknown tier and tiers 1–3. Exercise a subscribed moderator, a returning

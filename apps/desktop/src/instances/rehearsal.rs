@@ -436,6 +436,7 @@ pub enum Action {
     Preview(&'static str),
     Reset,
     Chat(String, String),
+    Replay(Box<HostEvent>),
     Control(String, Value),
     Advance,
     Take(usize, bool),
@@ -873,7 +874,39 @@ impl Rehearsal {
         self.view.next = false;
         self.view.playing = false;
         self.view.take = None;
+        let replay = matches!(action, Action::Replay(_));
         let (event, delta, label, actor, summary) = match action {
+            Action::Replay(mut input) => {
+                self.view.chatter = false;
+                let fresh = uuid::Uuid::new_v4().to_string();
+                let (actor, summary) = match input.as_mut() {
+                    HostEvent::Chat { user, id, .. } => {
+                        *id = Some(fresh);
+                        (viewer_name(user), "Chat message".into())
+                    }
+                    HostEvent::Command { user, command, .. } => {
+                        command.at_ms = self.view.clock + 1000;
+                        (viewer_name(user), format!("!{}", command.name))
+                    }
+                    HostEvent::Control { id, .. } => ("Panel".into(), self.control_label(id)),
+                    HostEvent::Twitch { kind, payload } => {
+                        let (actor, summary, _) = live_feed::twitch_entry(kind, payload);
+                        if let Some(obj) = payload.as_object_mut() {
+                            obj.insert("id".into(), json!(fresh));
+                            obj.insert("atMs".into(), json!(self.view.clock + 1000));
+                        }
+                        (actor, summary)
+                    }
+                    _ => return Err(error("This event cannot be replayed.")),
+                };
+                (
+                    Some(*input),
+                    1000,
+                    format!("Private replay · {actor} · {summary}"),
+                    actor,
+                    format!("Replay · {summary}"),
+                )
+            }
             Action::Chat(user, text) => {
                 if text.trim().is_empty() || text.chars().count() > 500 {
                     return Err(error("Enter a message of 1–500 characters."));
@@ -932,7 +965,14 @@ impl Rehearsal {
             ),
             _ => return Err(error("Unknown rehearsal action.")),
         };
-        self.drive(event, self.view.clock + delta, &label, &actor, &summary)
+        self.drive(
+            event,
+            self.view.clock + delta,
+            &label,
+            &actor,
+            &summary,
+            replay,
+        )
     }
 
     fn step(&mut self) -> GoofResult<()> {
@@ -956,7 +996,7 @@ impl Rehearsal {
             index + 1,
             event.as_ref().map(HostEvent::kind).unwrap_or("check")
         );
-        self.drive(event, clock, &label, "Scenario", &label)?;
+        self.drive(event, clock, &label, "Scenario", &label, false)?;
         let state = self.runner.state();
         let failed = step
             .expect
@@ -987,6 +1027,7 @@ impl Rehearsal {
         label: &str,
         feed_actor: &str,
         feed_summary: &str,
+        replay: bool,
     ) -> GoofResult<()> {
         if self.inputs >= 500 {
             return Err(error("Rehearsal limit reached. Reset to continue."));
@@ -1028,7 +1069,11 @@ impl Rehearsal {
             {
                 chat = Some(Line {
                     user: viewer_name(user),
-                    body: text.chars().take(500).collect(),
+                    body: if replay {
+                        feed_summary.to_owned()
+                    } else {
+                        text.chars().take(500).collect()
+                    },
                     persona: Some(Persona::from_chat(
                         badges,
                         *is_mod,
@@ -1047,7 +1092,7 @@ impl Rehearsal {
         }
         let after = self.runner.state();
         self.view.controls = self.runner.controls();
-        self.runner.drain_emitted();
+        let emitted = self.runner.drain_emitted();
         let calls = self.host.take_calls();
         let mut changes = vec![];
         for call in calls.iter().filter(|c| c.binding == "audio.play").take(4) {
@@ -1105,6 +1150,13 @@ impl Rehearsal {
         } else {
             "No change. Check the trigger, pause or cooldown.".into()
         };
+        if let Some(reason) = live_feed::ignored(&emitted) {
+            self.view.changes = if changes.is_empty() {
+                reason.into()
+            } else {
+                format!("{reason} · {}", self.view.changes)
+            };
+        }
         if let Some(mut message) = chat {
             message.outcome = self.view.changes.clone();
             remember(&mut self.view.feed, message);

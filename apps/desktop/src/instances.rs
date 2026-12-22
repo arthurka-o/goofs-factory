@@ -84,56 +84,122 @@ pub struct LiveIntegrations {
     pub tts: IntegrationCall,
 }
 
+#[derive(Clone, Debug)]
+pub struct LiveEntry {
+    pub actor: String,
+    pub summary: String,
+    pub outcome: String,
+    pub replay: Option<uuid::Uuid>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct LiveFeedback {
     pub input: Option<&'static str>,
     pub action: Option<(&'static str, &'static str)>,
-    pub feed: VecDeque<(String, String, String)>,
+    pub feed: VecDeque<LiveEntry>,
+    originals: HashMap<uuid::Uuid, HostEvent>,
 }
 
 impl LiveFeedback {
-    fn push(&mut self, actor: String, summary: String, outcome: String) {
-        if self.feed.len() >= live_feed::FEED_LIMIT {
-            self.feed.pop_front();
+    fn push(
+        &mut self,
+        actor: String,
+        summary: String,
+        outcome: String,
+        replay: Option<uuid::Uuid>,
+    ) {
+        if self.feed.len() >= live_feed::FEED_LIMIT
+            && let Some(id) = self.feed.pop_front().and_then(|row| row.replay)
+        {
+            self.originals.remove(&id);
         }
-        self.feed.push_back((actor, summary, outcome));
+        self.feed.push_back(LiveEntry {
+            actor,
+            summary,
+            outcome,
+            replay,
+        });
     }
 
-    fn push_command(&mut self, actor: String, summary: String, raw: &str) {
-        if let Some(last) = self.feed.back()
-            && last.0 == actor
-            && last.1 == raw
-            && last.2.is_empty()
-        {
-            self.feed.pop_back();
-        }
-        self.push(actor, summary, "Command".into());
+    fn record_input(
+        &mut self,
+        pending: live_feed::PendingEntry,
+        event: HostEvent,
+    ) -> Option<uuid::Uuid> {
+        let (actor, summary, outcome) = match pending {
+            live_feed::PendingEntry::Chat { actor, body } => (actor, body, String::new()),
+            live_feed::PendingEntry::Command {
+                actor,
+                summary,
+                raw,
+            } => {
+                if let Some(last) = self.feed.back()
+                    && last.actor == actor
+                    && last.summary == raw
+                    && last.outcome.is_empty()
+                    && let Some(id) = self.feed.pop_back().and_then(|row| row.replay)
+                {
+                    self.originals.remove(&id);
+                }
+                (actor, summary, "Command".into())
+            }
+            live_feed::PendingEntry::Entry {
+                actor,
+                summary,
+                outcome,
+            } => (actor, summary, outcome),
+        };
+        let replay = if live_feed::replayable(&event) {
+            let id = uuid::Uuid::new_v4();
+            self.originals.insert(id, event);
+            Some(id)
+        } else {
+            None
+        };
+        let summary = if replay.is_none() && outcome.is_empty() {
+            "Chat message".into()
+        } else {
+            summary
+        };
+        self.push(actor, summary, outcome, replay);
+        replay
     }
 
     fn record_outcome(&mut self, label: &'static str, status: &'static str) {
         if status != "Pending"
-            && let Some(entry) = self
-                .feed
-                .iter_mut()
-                .rev()
-                .find(|entry| entry.0 == "Goof" && entry.1 == label && entry.2 == "Pending")
+            && let Some(entry) = self.feed.iter_mut().rev().find(|entry| {
+                entry.actor == "Goof" && entry.summary == label && entry.outcome == "Pending"
+            })
         {
-            entry.2 = status.to_string();
+            entry.outcome = status.to_string();
             return;
         }
-        self.push("Goof".into(), label.into(), status.into());
+        self.push("Goof".into(), label.into(), status.into(), None);
     }
 
-    fn reclassify_chat(&mut self, actor: &str, body: &str) {
-        if let Some(entry) = self
+    fn finish_input(&mut self, id: uuid::Uuid, changed: bool, emitted: &[HostEvent]) {
+        let Some(row) = self
             .feed
             .iter_mut()
             .rev()
-            .find(|entry| entry.0 == actor && entry.1 == body && entry.2.is_empty())
-        {
-            entry.1 = "Chat message".into();
-            entry.2 = "Triggered".into();
+            .find(|row| row.replay == Some(id))
+        else {
+            return;
+        };
+        let reason = live_feed::ignored(emitted);
+        if row.outcome.is_empty() {
+            if !changed && reason.is_none() {
+                return;
+            }
+            row.summary = "Chat message".into();
         }
+        row.outcome = reason
+            .unwrap_or(if changed {
+                "Triggered"
+            } else {
+                "No immediate change"
+            })
+            .into();
     }
 
     fn observe(&mut self, effect: &HostEffect, outcome: Option<&EffectOutcome>) {
@@ -1712,8 +1778,25 @@ impl InstanceManager {
     pub fn feedback(&self, id: &str) -> LiveFeedback {
         self.lock()
             .get(id)
-            .map(|a| a.feedback.clone())
+            .map(|a| LiveFeedback {
+                input: a.feedback.input,
+                action: a.feedback.action,
+                feed: a.feedback.feed.clone(),
+                ..Default::default()
+            })
             .unwrap_or_default()
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn replay_input(
+        &self,
+        instance: &str,
+        id: uuid::Uuid,
+    ) -> Option<(String, HostEvent)> {
+        let map = self.lock();
+        let active = map.get(instance)?;
+        let original = active.feedback.originals.get(&id)?;
+        Some((active.goof_id.clone(), original.clone()))
     }
 
     fn apply_event(&self, instance_id: &str, event: HostEvent, at_ms: i64) -> GoofResult<Value> {
@@ -1740,34 +1823,17 @@ impl InstanceManager {
                 _ => None,
             };
             let pending_feed = live_feed::pending_entry(&event, &active.control_defs);
-            active.runner.push_event(event).map_err(runner_error)?;
+            active
+                .runner
+                .push_event(event.clone())
+                .map_err(runner_error)?;
             if input.is_some() {
                 active.feedback.input = input;
             }
-            let mut triggered_chat = None;
-            if let Some(pending) = pending_feed {
-                match pending {
-                    live_feed::PendingEntry::Chat { actor, body } => {
-                        active
-                            .feedback
-                            .push(actor.clone(), body.clone(), String::new());
-                        triggered_chat = Some((actor, body));
-                    }
-                    live_feed::PendingEntry::Command {
-                        actor,
-                        summary,
-                        raw,
-                    } => active.feedback.push_command(actor, summary, &raw),
-                    live_feed::PendingEntry::Entry {
-                        actor,
-                        summary,
-                        outcome,
-                    } => active.feedback.push(actor, summary, outcome),
-                }
-            }
+            let row = pending_feed.and_then(|pending| active.feedback.record_input(pending, event));
             active.runner.tick(at_ms).map_err(runner_error)?;
             let effects = self.drain_effects(instance_id, active, at_ms)?;
-            finalize_active(active, effects, triggered_chat)
+            finalize_active(active, effects, row)
         })();
         let wake = map.get(instance_id).map(|active| active.timer_wake.clone());
         // Publish under the instance lock so a timer wake cannot be overwritten by this event.
@@ -3058,7 +3124,7 @@ fn controls_map(contract: &Value) -> Value {
 fn finalize_active(
     active: &mut Active,
     effects: Vec<Value>,
-    chat: Option<(String, String)>,
+    input: Option<uuid::Uuid>,
 ) -> GoofResult<ActiveOutput> {
     let emitted = active.runner.drain_emitted();
     let mut state = active.runner.state();
@@ -3085,10 +3151,12 @@ fn finalize_active(
             .preset_host_state(active.state.clone(), active.controls.clone());
         return Err(error);
     }
-    if let Some((actor, body)) = chat
-        && (!effects.is_empty() || state != active.state || controls != active.controls)
-    {
-        active.feedback.reclassify_chat(&actor, &body);
+    if let Some(id) = input {
+        active.feedback.finish_input(
+            id,
+            !effects.is_empty() || state != active.state || controls != active.controls,
+            &emitted,
+        );
     }
     active.state = state.clone();
     active.controls = controls.clone();

@@ -27,6 +27,11 @@ integration calls separately from successful effects. Exercise exhausted scripts
 fakes and interrupted cleanup. Require a bounded failure and unchanged input files.
 Keep replay inputs private. Redact reports and inspect images separately before sharing.
 
+Check Live → private rehearsal separately from model recordings. Run
+[Tomato Studio](../e2e/flows/tomato-studio.mjs) for reward identity, viewer roles, ignored inputs
+and independent progress. Run [Rune UI](../e2e/flows/rune-ui.mjs) for a hidden trigger with
+stream stop armed; verify the simulated result and the untouched Live arm.
+
 ### Configurable behavior
 
 Use [Tomato Throw](../e2e/flows/tomato-studio.mjs) for [configuration](Product%20Principles.md#configuration-is-a-public-interface).

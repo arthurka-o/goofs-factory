@@ -224,8 +224,10 @@ async function applyViewerChat(
   roles: Roles,
   config: ChatConfig,
 ): Promise<boolean> {
-  if (!config.enabled) return false;
-  if (!allowed(config.audience, roles)) return false;
+  if (!config.enabled || !allowed(config.audience, roles)) {
+    ctx.emit({ name: "trigger.ignored", payload: config.enabled ? "audience" : "disabled" });
+    return false;
+  }
   const now = cleanTime(atMs);
   const windowMs = config.cooldown * 1000;
   const globalMs = config.globalCooldown * 1000;
@@ -233,6 +235,7 @@ async function applyViewerChat(
   const viewer = viewerKey(author);
   const globalBlocked = globalMs > 0 && state.lastChatMs >= 0 && now - state.lastChatMs < globalMs;
   if (cooldownActive(state, viewer, now, windowMs) || globalBlocked) {
+    ctx.emit({ name: "trigger.ignored", payload: globalBlocked ? "global_cooldown" : "cooldown" });
     state.blocked = Math.min(MAX_HITS, state.blocked + 1);
     return true;
   }
@@ -317,7 +320,10 @@ async function handle(
     }
     if (event.name === "twitch.redemption" || event.name === REMOTE_REDEMPTION) {
       const redemption = fromRedemption(event.payload ?? null);
-      if (!redemption || !matchesReward(ctx.controls, redemption)) return false;
+      if (!redemption || !matchesReward(ctx.controls, redemption)) {
+        ctx.emit({ name: "trigger.ignored", payload: "reward" });
+        return false;
+      }
       if (redemption.id.length > 0 && consumeSeen(state, "redemption:" + redemption.id)) return false;
       const author = authorOf(redemption.user, "anonymous");
       state.rewards = Math.min(MAX_REWARDS, state.rewards + 1);
@@ -325,12 +331,18 @@ async function handle(
       return true;
     }
     if (CHEER_EVENTS.includes(event.name)) {
-      if (!boolControl(ctx.controls, cheer.id + "_enabled", cheer.enabled)) return false;
+      if (!boolControl(ctx.controls, cheer.id + "_enabled", cheer.enabled)) {
+        ctx.emit({ name: "trigger.ignored", payload: "disabled" });
+        return false;
+      }
       const parsed = fromCheer(event.payload ?? null);
       if (!parsed) return false;
       if (parsed.id.length > 0 && consumeSeen(state, "cheer:" + parsed.id)) return false;
       const threshold = numberControl(ctx.controls, cheer.id + "_bits", cheer.cheer, 1, MAX_CHEER_BITS);
-      if (parsed.bits < threshold) return false;
+      if (parsed.bits < threshold) {
+        ctx.emit({ name: "trigger.ignored", payload: "threshold" });
+        return false;
+      }
       const author = authorOf(parsed.user, "anonymous");
       await landTomatoes(ctx, state, author, "cheer", event.atMs);
       return true;
