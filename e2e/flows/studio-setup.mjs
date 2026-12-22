@@ -163,6 +163,7 @@ export default function Panel() {
     await d.rpc("settings.set", { key: "integration.tts.mode", value: "local" });
     await click("Refresh choices");
     const local = await screen("local model availability", s => s.texts.some(t => t.includes("No matching voice installed")));
+    assert(button(local,"Install voices"), "missing voice has a settings action");
     assert(!button(local, "Moss") && !button(local, "River"), "uninstalled models are excluded from local voice assignments");
     await d.rpc("settings.set", { key: "integration.tts.mode", value: "managed" });
     await click("Library");

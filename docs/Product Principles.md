@@ -89,9 +89,10 @@ rules below for lifecycle and safety. Judge the rendered workflow, not just pass
   Show only relevant setup: a soundboard can run without Twitch, a nonvisual tool without OBS
   placement. In Live, prioritize controls, optional chat, pop-out preview and explicit one-shot OBS arming.
   Show current inputs and decisions for automations. Expose relevant actions in the palette.
-  Run `node e2e/run.mjs <flow>` for `studio-setup`, `rune-ui` and `live-integrations`. Extend
-  [assignments](../apps/desktop/src/instances/setup.rs) beyond package options to imported media and
-  installed voices. Check actual speech and give automations explicit feedback beyond counters.
+  Run `node e2e/run.mjs <flow>` for `studio-setup`, `rune-ui` and `live-integrations`.
+  Check [media](../apps/desktop/src/instances/media.rs) and [voice assignments](../apps/desktop/src/instances/setup.rs)
+  with the native file chooser and an actual installed voice. Check library cleanup and give
+  automations explicit feedback beyond counters.
 - [ ] **6. Prove a small panel language.** Compose inputs, actions, displays and layouts with
   state bindings and bounded repetition. Build Bingo, a soundboard and a player list from
   these primitives. Use one typed asset picker for images and audio. Put assignment in Ready
