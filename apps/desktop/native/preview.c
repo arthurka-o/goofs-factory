@@ -3,12 +3,16 @@
 #include <glib-unix.h>
 #include <linux/dma-buf.h>
 #include <stdint.h>
+#include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <wpe/headless/wpe-headless.h>
 #include <wpe/webkit.h>
 
+#define RESIZE_MAGIC 0x57504552u
+
 static WPEDisplay *backend;
+static WPEToplevel *toplevel;
 static WPEView *view;
 typedef struct {
   WPEBuffer *buffer;
@@ -25,14 +29,29 @@ static void release_if_done(Frame *frame) {
   }
 }
 
-static gboolean release_frame(gint fd, GIOCondition condition, gpointer data) {
-  uint32_t slot;
-  if (recv(fd, &slot, sizeof slot, 0) != sizeof slot ||
-      slot >= G_N_ELEMENTS(held) || !held[slot].buffer || held[slot].read)
-    _exit(0);
-  held[slot].read = TRUE;
-  release_if_done(&held[slot]);
-  return G_SOURCE_CONTINUE;
+static gboolean handle_control(gint fd, GIOCondition condition, gpointer data) {
+  uint32_t message[4];
+  ssize_t size = recv(fd, message, sizeof message, MSG_TRUNC);
+  if (size == (ssize_t)sizeof(uint32_t)) {
+    uint32_t slot = message[0];
+    if (slot >= G_N_ELEMENTS(held) || !held[slot].buffer || held[slot].read)
+      _exit(0);
+    held[slot].read = TRUE;
+    release_if_done(&held[slot]);
+    return G_SOURCE_CONTINUE;
+  }
+  if (size == (ssize_t)sizeof message && message[0] == RESIZE_MAGIC) {
+    float scale;
+    memcpy(&scale, &message[3], sizeof scale);
+    if (!message[1] || !message[2] || message[1] > 2048 || message[2] > 2048 ||
+        !(scale >= 0.25f && scale <= 4.0f) || message[1] * scale > 4096 ||
+        message[2] * scale > 4096)
+      _exit(2);
+    wpe_toplevel_scale_changed(toplevel, scale);
+    wpe_toplevel_resize(toplevel, (int)message[1], (int)message[2]);
+    return G_SOURCE_CONTINUE;
+  }
+  _exit(0);
 }
 
 static gboolean presented(gpointer data) {
@@ -175,7 +194,6 @@ int main(void) {
                             "rehearsal-[a-f0-9]+\\?key=[A-Za-z0-9_-]+$",
                             url, 0, 0))
     return 2;
-  g_unix_fd_add(0, G_IO_IN | G_IO_HUP | G_IO_ERR, release_frame, NULL);
   backend = wpe_display_headless_new();
   WPEDisplay *display = g_object_new(preview_display_get_type(), NULL);
   if (!wpe_display_connect(backend, NULL) ||
@@ -200,12 +218,13 @@ int main(void) {
   webkit_settings_set_enable_developer_extras(settings, FALSE);
   webkit_web_view_set_is_muted(web, TRUE);
   view = webkit_web_view_get_wpe_view(web);
-  WPEToplevel *top = g_object_new(WPE_TYPE_TOPLEVEL_HEADLESS, "display",
-                                  display, "max-views", 1, NULL);
-  wpe_view_set_toplevel(view, top);
-  wpe_toplevel_resize(top, 640, 360);
+  toplevel = g_object_new(WPE_TYPE_TOPLEVEL_HEADLESS, "display", display,
+                          "max-views", 1, NULL);
+  wpe_view_set_toplevel(view, toplevel);
+  wpe_toplevel_resize(toplevel, 640, 360);
   wpe_view_resized(view, 640, 360);
   wpe_view_map(view);
+  g_unix_fd_add(0, G_IO_IN | G_IO_HUP | G_IO_ERR, handle_control, NULL);
   WebKitColor transparent = {0};
   webkit_web_view_set_background_color(web, &transparent);
   webkit_web_view_load_uri(web, url);

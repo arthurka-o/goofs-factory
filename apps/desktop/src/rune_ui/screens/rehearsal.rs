@@ -344,12 +344,17 @@ pub(super) fn view(
     let stage = activity(pal, r);
     #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
     let stage = if let Some(surface) = state.preview.surface(id).filter(|_| visual) {
+        let session = id.clone();
         col()
             .key("audience")
             .w(width)
             .h(width * 9. / 16.)
-            .fill(pal.layer3)
+            .fill(rune::Color::srgb_u8(117, 117, 117))
             .native_surface(surface, rune::SurfaceFit::Fit)
+            .on_layout_tx(move |s: &mut Ui, [_, _, w, h], tx: &mut rune::Tx| {
+                s.preview.resize(&session, w, h, tx.scale());
+                tx.live_only();
+            })
     } else {
         stage
     };
