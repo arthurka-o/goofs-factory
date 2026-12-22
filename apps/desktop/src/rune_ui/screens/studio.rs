@@ -1,115 +1,81 @@
-//! The studio of one goof: its live panel, its change chat and the controls to run it.
+//! Workspace selection is local to the window; runtime commands require a separate action.
 
 use rune::{El, col, el, row, text, text_input};
 use serde_json::Value;
 
 use crate::desktop::placement::PlacementAction;
+use crate::instances::rehearsal::Action;
 use crate::rune_ui::app::page_header;
 use crate::rune_ui::model::{CreationRow, GoofRow, InstanceRow};
 use crate::rune_ui::theme::{BUBBLE, MD, Pal, ROW_RADIUS, Tone, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
-    Clickable, button_state, divider, empty, neutral_button, neutral_button_state, prose, section,
-    status_dot, titled_card, waiting_dots,
+    Clickable, badge, button, button_state, divider, empty, neutral_button, neutral_button_state,
+    prose, section, status_dot, titled_card, waiting_dots,
 };
-use crate::rune_ui::{Command, Layout, Ui, panel_host};
+use crate::rune_ui::{Command, Layout, Screen, Ui, Workspace, panel_host};
 
 /// The studio of the focused goof.
-pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
+pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
     let Some(goof) = focused_goof(state) else {
-        return col()
-            .w_full()
-            .h_full()
-            .gap(8.0)
-            .child(page_header(pal, "Goof Studio", "", vec![]))
-            .child(empty(pal, "Open a goof from the Dashboard or Library"));
+        return empty(pal, "Open a goof from the Dashboard or Library");
     };
-
-    let start_id = goof.id.clone();
-    let instance = focused_instance(state, &goof.id).cloned();
-    let running = instance
-        .as_ref()
-        .map(|instance| instance.status == "running")
-        .unwrap_or(false);
-    if let Some(session) = state
+    let instance = focused_instance(state, &goof.id);
+    let running = instance.filter(|i| i.status == "running");
+    let rehearsal = state
         .snapshot
         .rehearsal
         .as_ref()
-        .filter(|r| r.goof_id == goof.id)
-    {
-        return super::rehearsal::view(state, pal, goof, session, running, _layout);
-    }
+        .filter(|r| r.goof_id == goof.id);
     let mut actions = Vec::new();
-    if running {
-        if let Some(instance) = instance.as_ref() {
-            let stop_key = format!("stop:{}", instance.id);
-            let stop_id = instance.id.clone();
-            actions.push(
-                neutral_button_state(pal, "Stop", state.is_pending(&stop_key)).on_press(
-                    move |s: &mut Ui| {
-                        s.dispatch(
-                            format!("stop:{}", stop_id),
-                            Command::InstanceStop {
-                                instance_id: stop_id.clone(),
-                            },
-                        );
-                    },
-                ),
-            );
-        }
-    } else {
-        let start_key = format!("start:{}", goof.id);
+    if let Some(live) = running {
+        let id = live.id.clone();
+        let key = format!("stop:{id}");
         actions.push(
-            neutral_button_state(pal, "Start", state.is_pending(&start_key)).on_press(
+            neutral_button_state(pal, "Stop live goof", state.is_pending(&key)).on_press(
                 move |s: &mut Ui| {
                     s.dispatch(
-                        format!("start:{}", start_id),
-                        Command::InstanceStart {
-                            goof_id: start_id.clone(),
+                        key.clone(),
+                        Command::InstanceStop {
+                            instance_id: id.clone(),
                         },
                     );
                 },
             ),
         );
     }
-    if let Some(instance) = instance.as_ref() {
-        let overlay_id = instance.id.clone();
-        let overlay_url = instance.overlay_url.clone();
-        let overlay_key = format!("overlay:{}", instance.id);
-        actions.push(
-            neutral_button_state(pal, "Open overlay", state.is_pending(&overlay_key)).on_press(
-                move |s: &mut Ui| {
-                    s.dispatch(
-                        format!("overlay:{}", overlay_id),
-                        Command::OpenOverlay {
-                            instance_id: overlay_id.clone(),
-                        },
-                    );
-                },
-            ),
-        );
-        actions.push(neutral_button(pal, "Copy URL").on_press(
-            move |_s: &mut Ui, tx: &mut rune::Tx| {
-                tx.copy(overlay_url.clone());
+    let mut nav = row().w_full().min_w(0.).gap(6.).items_center().flex_wrap();
+    for (tab, label) in [
+        (Workspace::Ready, "Ready"),
+        (Workspace::Rehearse, "Rehearse"),
+        (Workspace::Live, "Live"),
+    ] {
+        let item = if state.workspace == tab {
+            button(pal, label)
+        } else {
+            neutral_button(pal, label)
+        };
+        nav = nav.child(item.on_press(move |s: &mut Ui| s.workspace = tab));
+    }
+    let integrations = &state.snapshot.integrations;
+    nav = nav
+        .child(el().grow(1.))
+        .child(status_dot(
+            pal,
+            if running.is_some() {
+                "Running"
+            } else {
+                "Stopped"
             },
-        ));
-    }
-    if !goof.read_only {
-        let rename_id = goof.id.clone();
-        actions.push(
-            neutral_button(pal, "Rename")
-                .on_press(move |s: &mut Ui| s.begin_goof_rename(&rename_id)),
-        );
-    }
-    let header = page_header(pal, &goof.name, &goof.version, actions);
-
-    let mut body = col().w_full().min_w(0.0).gap(8.0);
-    if state.renaming_goof.as_deref() == Some(goof.id.as_str()) {
-        body = body.child(rename_card(state, pal, goof));
-    }
-    if let Some(instance) = instance.as_ref()
-        && (instance.can_arm_stream_stop || instance.stream_stop_armed)
-    {
-        body = body.child(stream_stop_card(state, pal, instance));
+            if running.is_some() {
+                Tone::Success
+            } else {
+                Tone::Muted
+            },
+        ))
+        .child(connection(pal, "Twitch", integrations.twitch.connected))
+        .child(connection(pal, "OBS", integrations.obs.online));
+    if running.is_some_and(|i| i.stream_stop_armed) {
+        nav = nav.child(badge(pal, "Stream stop armed", Tone::Warning));
     }
     let visual = state
         .snapshot
@@ -117,40 +83,220 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
         .iter()
         .find(|job| {
             job.stage == "done"
-                && job.goof_id.as_deref() == Some(goof.id.as_str())
+                && job.goof_id.as_ref() == Some(&goof.id)
                 && job.result_text("version") == Some(goof.version.as_str())
         })
         .and_then(|job| job.viewer_overlay)
-        .or(goof.visual);
-    if let Some(instance) = instance.as_ref()
-        && running
-        && (instance.placement.following || visual != Some(false))
-    {
-        body = body.child(placement_card(state, pal, instance));
+        .or(goof.visual)
+        != Some(false);
+    let mut body = col().w_full().min_w(0.).gap(8.);
+    match state.workspace {
+        Workspace::Ready => {
+            if !goof.read_only {
+                let id = goof.id.clone();
+                actions.push(
+                    neutral_button(pal, "Rename")
+                        .on_press(move |s: &mut Ui| s.begin_goof_rename(&id)),
+                );
+            }
+            let id = goof.id.clone();
+            actions.push(
+                neutral_button(pal, "Ask for a change").on_press(move |s: &mut Ui| {
+                    s.workbench_selected = Some(format!("changes:{id}"));
+                    s.goto(Screen::Workbench);
+                }),
+            );
+            if state.renaming_goof.as_deref() == Some(&goof.id) {
+                body = body.child(rename_card(state, pal, goof));
+            }
+            body = body.child(super::rehearsal::participation(state, pal, goof));
+            if let Some(live) = running.filter(|i| visual || i.placement.following) {
+                body = body.child(placement_card(state, pal, live));
+            } else if visual {
+                body = body.child(titled_card(
+                    pal,
+                    "Overlay placement",
+                    Some("Start the goof in Live, then return here to choose an OBS source."),
+                ));
+            }
+            if rehearsal.is_some() {
+                body = body.child(prose(pal, "Your private copy is open in Rehearse."));
+            }
+        }
+        Workspace::Rehearse => {
+            if let Some(r) = rehearsal {
+                body = super::rehearsal::view(state, pal, goof, r, running.is_some(), layout);
+            } else {
+                let id = goof.id.clone();
+                let pending = state.is_pending("rehearse");
+                let label = if pending {
+                    "Preparing…"
+                } else {
+                    "Begin rehearsal"
+                };
+                let begin = button_state(pal, label, pending).on_press(move |s: &mut Ui| {
+                    s.dispatch("rehearse", Command::Rehearse(id.clone(), Action::Begin));
+                });
+                let hint = "Try simulated chat and controls in a private copy. Your live goof stays separate.";
+                body = body.child(
+                    titled_card(pal, "Private rehearsal", Some(hint)).child(row().child(begin)),
+                );
+            }
+        }
+        Workspace::Live => {
+            if let Some(live) = running {
+                if visual {
+                    let id = live.id.clone();
+                    let key = format!("overlay:{id}");
+                    let url = live.overlay_url.clone();
+                    actions.push(
+                        neutral_button_state(pal, "Open overlay", state.is_pending(&key)).on_press(
+                            move |s: &mut Ui| {
+                                s.dispatch(
+                                    key.clone(),
+                                    Command::OpenOverlay {
+                                        instance_id: id.clone(),
+                                    },
+                                );
+                            },
+                        ),
+                    );
+                    actions.push(
+                        neutral_button(pal, "Copy URL")
+                            .on_press(move |_: &mut Ui, tx: &mut rune::Tx| tx.copy(url.clone())),
+                    );
+                }
+                if live.can_arm_stream_stop || live.stream_stop_armed {
+                    body = body.child(stream_stop_card(state, pal, live));
+                }
+                if let Some(card) = panel_card(state, pal, goof) {
+                    body = body.child(card);
+                }
+            } else {
+                body = body.child(start_card(state, pal, goof, instance, rehearsal.is_some()));
+            }
+        }
     }
-    body = body.child(super::rehearsal::participation(state, pal, goof));
-    if let Some(card) = panel_card(state, pal, goof) {
-        body = body.child(card);
-    }
-    body = body.child(change_card(state, pal, goof));
-    if let Some(card) = pending_change_card(state, pal, goof) {
-        body = body.child(card);
-    }
-
+    let note = instance
+        .filter(|i| i.name != goof.name)
+        .map(|i| format!("{} · {}", goof.version, i.name))
+        .unwrap_or_else(|| goof.version.clone());
     col()
         .w_full()
         .h_full()
-        .min_w(0.0)
-        .gap(8.0)
-        .child(header)
+        .min_w(0.)
+        .gap(10.)
+        .child(page_header(pal, &goof.name, &note, actions))
+        .child(nav)
         .child(
-            body.scroll(rune::ScrollSpec::default())
+            body.key(format!("studio:{:?}:{}", state.workspace, goof.id))
+                .scroll(rune::ScrollSpec::default())
                 .w_full()
-                .min_w(0.0)
+                .min_w(0.)
                 .shrink()
-                .min_h(0.0)
-                .grow(1.0),
+                .min_h(0.)
+                .grow(1.),
         )
+}
+
+fn start_card(
+    state: &Ui,
+    pal: &Pal,
+    goof: &GoofRow,
+    instance: Option<&InstanceRow>,
+    rehearsing: bool,
+) -> El {
+    let id = goof.id.clone();
+    let target = instance.map(|i| i.id.clone());
+    let key = format!("start:{id}");
+    let pending = state.is_pending(&key);
+    let mut buttons = row().gap(8.).flex_wrap();
+    if let Some(existing) = instance {
+        let saved = existing.id.clone();
+        let name = existing.name.clone();
+        let goof_id = id.clone();
+        let lock = key.clone();
+        let warning = format!(
+            "Replace the saved progress of {name}? Settings stay in place. This can’t be undone."
+        );
+        let fresh =
+            neutral_button_state(pal, "Start fresh", pending).on_press(move |s: &mut Ui| {
+                let command = Command::StartSaved {
+                    goof_id: goof_id.clone(),
+                    instance_id: saved.clone(),
+                    fresh: true,
+                };
+                s.open_confirm(
+                    "Start fresh?",
+                    warning.clone(),
+                    "Start fresh",
+                    lock.clone(),
+                    command,
+                );
+            });
+        buttons = buttons.child(fresh);
+    }
+    buttons = buttons.child(
+        button_state(
+            pal,
+            if target.is_some() { "Resume" } else { "Start" },
+            pending,
+        )
+        .on_press(move |s: &mut Ui| {
+            let command = match &target {
+                Some(saved) => Command::StartSaved {
+                    goof_id: id.clone(),
+                    instance_id: saved.clone(),
+                    fresh: false,
+                },
+                None => Command::InstanceStart {
+                    goof_id: id.clone(),
+                },
+            };
+            s.dispatch(key.clone(), command);
+        }),
+    );
+    let mut card = titled_card(
+        pal,
+        "Live controls",
+        Some(if instance.is_some() {
+            "Resume saved progress or start fresh with the same settings."
+        } else {
+            "Start the goof to operate it here. Starting does not start an OBS broadcast."
+        }),
+    );
+    if rehearsing {
+        card = card.child(prose(
+            pal,
+            "Starting ends rehearsal without carrying over its progress.",
+        ));
+    }
+
+    card.child(buttons)
+}
+
+fn connection(pal: &Pal, name: &str, connected: bool) -> El {
+    status_dot(
+        pal,
+        &format!("{name} {}", if connected { "connected" } else { "offline" }),
+        if connected {
+            Tone::Success
+        } else {
+            Tone::Muted
+        },
+    )
+}
+
+pub(super) fn changes(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
+    let mut body = col()
+        .w_full()
+        .min_w(0.)
+        .gap(8.)
+        .child(change_card(state, pal, goof));
+    if let Some(card) = pending_change_card(state, pal, goof) {
+        body = body.child(card);
+    }
+    body
 }
 
 fn stream_stop_card(state: &Ui, pal: &Pal, instance: &InstanceRow) -> El {
@@ -281,7 +427,7 @@ fn placement_card(state: &Ui, pal: &Pal, instance: &InstanceRow) -> El {
         setup = setup.child(action("Cancel placement", PlacementAction::Stop, false));
     }
     out = out.child(setup)
-        .child(hint("Manual setup: use Copy URL above. In OBS, add a 1920 × 1080 Browser Source above your webcam or other source and resize it to fit."));
+        .child(hint("Manual setup: choose Copy URL in Live. In OBS, add a 1920 × 1080 Browser Source above your webcam or other source and resize it to fit."));
     if !p.status.is_empty() {
         out = out.child(prose(pal, &p.status));
     }
@@ -626,7 +772,10 @@ fn focused_instance<'a>(state: &'a Ui, goof_id: &str) -> Option<&'a InstanceRow>
         .filter(|row| row.goof_id == goof_id);
     match state.focus.instance_id.as_deref() {
         Some(id) => matching.find(|row| row.id == id),
-        None => matching.next(),
+        None => matching
+            .clone()
+            .find(|row| row.status == "running")
+            .or_else(|| matching.next()),
     }
 }
 

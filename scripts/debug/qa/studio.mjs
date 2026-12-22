@@ -77,6 +77,8 @@ export async function exerciseStudio({ desktop, basePrompt, revisionPrompt, chec
   await click("Open goof");
   const studio = await screen("Studio", s => s.screen === "Goof Studio" && s.focus.goofId === goofId);
   check("studio.opened", studio.texts.includes("Ask for a change") && !studio.texts.includes("Review the change"));
+  await click("role:button:Ask for a change");
+  await screen("revision workspace", s => s.screen === "Workbench" && s.texts.includes("Back to Studio"));
   const jobId = await submit("revise", "studio.change", revisionPrompt, "Send", goofId);
   const revision = await approve(jobId, "Approve change", "revision.delivered");
   const ready = await screen("revision ready", s => s.texts.includes("The new version is ready"));

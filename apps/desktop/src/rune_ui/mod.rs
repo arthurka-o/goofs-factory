@@ -160,6 +160,13 @@ const TOAST_TTL: f64 = 10.0;
 /// Most toasts the stack keeps at once.
 const TOAST_LIMIT: usize = 4;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Workspace {
+    Ready,
+    Rehearse,
+    Live,
+}
+
 /// The state of the window: the view-model, the route and the text fields.
 pub struct Ui {
     #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
@@ -167,6 +174,7 @@ pub struct Ui {
     pub bridge: Bridge,
     pub snapshot: Snapshot,
     pub screen: Screen,
+    pub workspace: Workspace,
     /// Whether the command palette is open.
     pub palette: bool,
     /// Whether the titlebar alerts popover is open.
@@ -238,6 +246,7 @@ impl Ui {
             bridge,
             snapshot: Snapshot::default(),
             screen: Screen::Dashboard,
+            workspace: Workspace::Ready,
             palette: false,
             alerts_open: false,
             palette_query: TextEdit::default(),
@@ -331,6 +340,14 @@ impl Ui {
 
     /// Opens a page and closes the palette.
     pub fn goto(&mut self, screen: Screen) {
+        if screen != Screen::Workbench
+            && self
+                .workbench_selected
+                .as_deref()
+                .is_some_and(|k| k.starts_with("changes:"))
+        {
+            self.workbench_selected = None;
+        }
         self.screen = screen;
         self.integrations_open = false;
         self.alerts_open = false;
@@ -510,6 +527,7 @@ impl Ui {
 
     /// Focuses one goof and opens its studio.
     pub fn open_goof(&mut self, goof_id: &str) {
+        self.workspace = Workspace::Ready;
         self.cancel_goof_rename();
         self.focus.instance_id = None;
         let creation_id = self.creation_for_goof(goof_id);
@@ -527,6 +545,7 @@ impl Ui {
 
     /// Focuses one instance through its goof and opens its studio.
     pub fn open_instance(&mut self, instance_id: &str, goof_id: &str) {
+        self.workspace = Workspace::Live;
         self.cancel_goof_rename();
         let creation_id = self.creation_for_goof(goof_id);
         self.focus.session_id = None;
@@ -831,7 +850,9 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
             .rehearsal
             .as_ref()
             .filter(|r| {
-                state.screen == Screen::Studio && state.focus.goof_id.as_ref() == Some(&r.goof_id)
+                state.screen == Screen::Studio
+                    && state.workspace == Workspace::Rehearse
+                    && state.focus.goof_id.as_ref() == Some(&r.goof_id)
             })
             .map(|r| r.id.as_str());
         changed |= state.preview.sync(id);

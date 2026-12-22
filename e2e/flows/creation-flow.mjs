@@ -1693,6 +1693,8 @@ async function caseCreationUi() {
       assert(renamedManifest.name === "Score Keeper", "renaming the goof updates goof.json");
       const invalidRename = await desktop.rpc("goofs.rename", { goofId: "chats-raise-the-score", name: "   " }).then(() => null, (error) => error);
       assert(invalidRename && invalidRename.code === "invalid_request", "a goof rename rejects an empty name");
+      await desktop.rpc("ui.click", { target: "role:button:Ask for a change" });
+      await waitUi(snap => snap.screen === "Workbench" && snap.texts.includes("Back to Studio"), "open revision workspace", 5000);
       await desktop.rpc("ui.setInput", { key: "studio.change", value: "make each chat add two" });
       await desktop.rpc("ui.click", { target: "Send" });
       const revisionReview = await waitUi(

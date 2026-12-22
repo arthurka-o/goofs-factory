@@ -90,6 +90,11 @@ pub enum Command {
     InstanceStart {
         goof_id: String,
     },
+    StartSaved {
+        goof_id: String,
+        instance_id: String,
+        fresh: bool,
+    },
     InstanceStop {
         instance_id: String,
     },
@@ -633,6 +638,21 @@ impl Worker {
             }
             Command::GoofValidate { goof_id } => self.validate_goof(&goof_id),
             Command::InstanceStart { goof_id } => self.start_instance(&goof_id),
+            Command::StartSaved {
+                goof_id,
+                instance_id,
+                fresh,
+            } => {
+                if !matches!(self.ctx.storage.instance(&instance_id), Ok(Some(row))
+                    if row.goof_id == goof_id && row.status != "running")
+                {
+                    return vec![Notice::warning(
+                        "Could not start",
+                        "The selected instance changed. Reopen it and try again.",
+                    )];
+                }
+                self.start_selected(&goof_id, instance_id, fresh)
+            }
             Command::InstanceStop { instance_id } => self.stop_instance(&instance_id),
             Command::InstanceStreamStop { instance_id, armed } => {
                 self.set_stream_stop_armed(&instance_id, armed)
@@ -1078,16 +1098,26 @@ impl Worker {
                 id
             }
         };
-        match services.instances.start(&instance_id) {
-            Ok(_instance) => {
+        self.start_selected(goof_id, instance_id, false)
+    }
+
+    fn start_selected(&mut self, goof_id: &str, instance_id: String, fresh: bool) -> Vec<Notice> {
+        match self
+            .state
+            .services()
+            .instances
+            .start_with_state(&instance_id, fresh)
+        {
+            Ok(instance) => {
+                self.rehearsal = None;
                 self.focus.instance_id = Some(instance_id.clone());
                 self.focus.goof_id = Some(goof_id.to_string());
                 self.invalidate();
-                let url = crate::rune_ui::model::overlay_url(&self.ctx, &instance_id);
-                vec![Notice::success(
-                    "Goof started",
-                    format!("{instance_id} · {url}"),
-                )]
+                let name = instance
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Live controls are ready.");
+                vec![Notice::success("Goof started", name)]
             }
             Err(error) => vec![Notice::error(
                 "The goof did not start",

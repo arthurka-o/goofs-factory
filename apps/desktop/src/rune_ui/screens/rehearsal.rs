@@ -3,10 +3,9 @@
 use crate::instances::rehearsal::{Action, View};
 use crate::rune_ui::{
     Command, Ui,
-    app::page_header,
     model::GoofRow,
     theme::Pal,
-    widgets::{button, field, neutral_button, neutral_button_state, prose, section, titled_card},
+    widgets::{button, field, neutral_button, prose, section, titled_card},
 };
 use rune::{El, col, row};
 use serde_json::{Value, json};
@@ -27,24 +26,12 @@ fn send(pal: &Pal, id: &str, label: &str, action: Action) -> El {
 }
 
 pub(super) fn participation(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
-    let id = goof.id.clone();
-    let pending = state.is_pending("rehearse");
-    let start = neutral_button_state(
-        pal,
-        if pending {
-            "Preparing rehearsal…"
-        } else {
-            "Rehearse"
-        },
-        pending,
-    )
-    .on_press(move |s: &mut Ui| {
-        s.dispatch("rehearse", Command::Rehearse(id.clone(), Action::Begin));
-    });
     let Some((description, example)) = &goof.example else {
-        return actions()
-            .child(start)
-            .child(prose(pal, "Try privately with simulated inputs."));
+        return titled_card(
+            pal,
+            "How to play",
+            Some("Use Rehearse to test privately, or Live to operate the goof."),
+        );
     };
     let rule = state
         .snapshot
@@ -61,19 +48,13 @@ pub(super) fn participation(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
         })
         .map(|item| item.text.as_str())
         .unwrap_or(description);
-    let status = if state.snapshot.integrations.twitch.connected {
-        "Twitch connected"
-    } else {
-        "Twitch offline"
-    };
     let line = format!("{rule}  Try in chat: {example}");
-    let copy = line.clone();
-    titled_card(pal, "How to play", Some(status))
+    titled_card(pal, "How to play", None)
         .child(prose(pal, &line))
         .child(
-            actions().child(start).child(
+            actions().child(
                 neutral_button(pal, "Copy instructions")
-                    .on_press(move |_: &mut Ui, tx: &mut rune::Tx| tx.copy(copy.clone())),
+                    .on_press(move |_: &mut Ui, tx: &mut rune::Tx| tx.copy(line.clone())),
             ),
         )
 }
@@ -101,7 +82,9 @@ pub(super) fn view(
     }
     buttons.push(send(pal, id, "Reset rehearsal", Action::Reset));
     buttons.push(send(pal, id, "End rehearsal", Action::End));
-    let header = page_header(pal, "Private rehearsal", &goof.name, buttons);
+    let header = buttons
+        .into_iter()
+        .fold(actions(), |row, item| row.child(item));
     let hint = if running {
         "Your live goof is still running separately. These inputs affect only the private copy."
     } else {
@@ -278,17 +261,5 @@ pub(super) fn view(
         }
         body = body.child(deck);
     }
-    col()
-        .w_full()
-        .h_full()
-        .min_w(0.)
-        .gap(8.)
-        .child(header)
-        .child(
-            body.scroll(rune::ScrollSpec::default())
-                .w_full()
-                .shrink()
-                .min_h(0.)
-                .grow(1.),
-        )
+    col().w_full().min_w(0.).gap(8.).child(header).child(body)
 }

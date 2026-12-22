@@ -104,6 +104,18 @@
       }
     },
     {
+      "op": "click",
+      "target": "role:button:Ask for a change"
+    },
+    {
+      "op": "waitFor",
+      "label": "revision workspace",
+      "expect": {
+        "screen": "Workbench",
+        "texts": ["Back to Studio", "Send"]
+      }
+    },
+    {
       "op": "setInput",
       "key": "studio.change",
       "value": "make each chat add two"

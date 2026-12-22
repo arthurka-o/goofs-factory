@@ -14,10 +14,14 @@ export default async function run() {
   }, { label, timeout: 20000, interval: 100 });
   const open = async name => {
     await click(name);
-    const studio = await screen((r,s) => !r && s.elements.some(e => e.name === "Rehearse"), "Studio rehearsal available");
+    await screen((r,s) => !r && s.elements.some(e => e.name === "Rehearse"), "Studio rehearsal available");
+    await click("Ready");
+    const ready = await screen((_,s) => s.texts.includes("How to play"), "Ready shows instructions");
     await click("Rehearse");
+    await screen((r,s) => !r && s.texts.includes("Begin rehearsal"), "navigation alone leaves practice stopped");
+    await click("Begin rehearsal");
     const started = await screen(r => r?.messages === 0, "private runner ready");
-    return { studio, started };
+    return { studio: ready, started };
   };
   try {
     cpSync(join(repoRoot, "e2e", "fixtures", "obs-stream-stop"),
@@ -29,6 +33,12 @@ export default async function run() {
     await open("Open Chat Chaos Meter");
     await click("Send example");
     await screen(r => r?.messages === 1, "practice before starting");
+    await click("Live");
+    const idle = await screen((r,s) => r?.messages === 1 && s.texts.includes("Start"), "Live waits for an explicit Start");
+    assert(!idle.texts.includes("Send example"), "Live hides private inputs");
+    assertEqual((await d.rpc("instances.list")).instances.length, 0, "Live navigation never starts an instance");
+    await click("Rehearse");
+    await screen((r,s) => r?.messages === 1 && s.texts.includes("Send example"), "practice survives navigation");
     await click("End rehearsal");
     await screen(r => !r, "return to Studio");
     assertEqual((await d.rpc("instances.list")).instances.length, 0, "rehearsing before Start leaves no live instance");
@@ -43,7 +53,8 @@ export default async function run() {
     const { studio, started } = await open("Live meter");
     assert(studio.texts.some(t => t.includes("!chaos +1")), "show an actionable public chat example");
     assertNoOverflow(started, "compact rehearsal");
-    assert(!started.elements.some(e => ["Stop", "Copy URL", "Add to OBS"].includes(e.name)), "live controls are separate");
+    assert(started.texts.includes("Stop live goof"), "live stop stays reachable during practice");
+    assert(!started.elements.some(e => ["Open overlay", "Copy URL", "Add to OBS"].includes(e.name)), "live controls are separate");
     const id = started.rehearsal.id;
     const url = d.ready.url + "/obs/" + id;
     const get = target => fetch(target, { signal: AbortSignal.timeout(5000) });
@@ -68,6 +79,12 @@ export default async function run() {
     await input("message", "!chaos +1");
     await click("Send test message");
     await screen(r => r?.messages === 2, "named viewer");
+    await click("Live");
+    await screen((r,s) => r?.id === id && s.texts.includes("Open overlay"), "operate live without replacing the private copy");
+    await click("Ready");
+    await screen((r,s) => r?.id === id && s.texts.includes("Stop live goof"), "Stop remains available in Ready");
+    await click("Rehearse");
+    await screen((r,s) => r?.id === id && r.messages === 2 && s.texts.includes("Send example"), "return to the private copy");
     const state = (await preview()).initialState;
     assert(state.meter === 2 && state.history.some(h => h.author === "Pip"), "named chat reaches only rehearsal");
     await click("Reset the meter");
@@ -112,6 +129,33 @@ export default async function run() {
     await screen(r => r?.changes.includes("Simulated obs.stream.stop"), "stream stop is simulated");
     assertEqual((await d.rpc("instances.get", { instanceId: "live-stop" })).state.chats, 0, "live automation received no rehearsal chat");
     assertEqual((await d.rpc("instances.list")).instances.length, 2, "practice never creates a durable instance");
+    await click("End rehearsal");
+    await screen(r => !r, "stop automation practice");
+    await d.rpc("instances.event", { instanceId: "live-meter", event: { type: "chat", user: "Pip", text: "!chaos +1" } });
+    const saved = () => d.rpc("instances.get", { instanceId: "live-meter" });
+    assertEqual((await saved()).state.meter, 1, "live progress before Stop");
+    await open("Live meter");
+    await click("Stop live goof");
+    await screen((r,s) => r && s.texts.includes("Stopped"), "Stop leaves the private runner available");
+    await click("Live");
+    await screen((r,s) => r && s.texts.includes("Resume"), "stopped instance can resume");
+    await click("Resume");
+    await screen((r,s) => !r && s.texts.includes("Stop live goof"), "Resume ends practice");
+    assertEqual((await saved()).state.meter, 1, "Resume keeps previously saved live progress");
+    await screen((_,s) => !s.pending.includes("stop:live-meter"), "Stop unlocked");
+    await click("Stop live goof");
+    await screen((_,s) => s.texts.includes("Start fresh") && !s.pending.includes("start:chat-chaos-meter"), "fresh start available");
+    await click("Start fresh");
+    await click("Cancel");
+    assertEqual((await saved()).state.meter, 1, "cancel keeps progress");
+    await click("Start fresh");
+    const prompt = await screen((_,s) => s.confirm?.label === "Start fresh", "confirm replacing progress");
+    const dialog = prompt.elements.find(e => e.role === "alertdialog");
+    const accept = prompt.elements.find(e => e.role === "button" && e.name === "Start fresh" && e.path.startsWith(dialog.path + "/"));
+    await d.rpc("ui.click", {target:"path:" + accept.path});
+    await screen((_,s) => s.texts.includes("Stop live goof"), "start with initial state");
+    assertEqual((await saved()).state.meter, 0, "fresh start uses approved initial state");
+    assertEqual((await d.rpc("instances.list")).instances.length, 2, "starting fresh keeps the same instance");
   } finally {
     await d.close();
   }

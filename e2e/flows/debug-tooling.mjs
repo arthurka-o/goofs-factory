@@ -125,7 +125,7 @@ async function caseUiScenarios() {
   const creation = runDebug(["ui", "--script", "ui-creation-review"], { timeout: 180000 });
   assert(creation.status === 0, "debug ui runs the creation review scenario: " + creation.stderr);
   const creationReport = parseJson(creation.stdout, "debug ui creation");
-  assert(creationReport.ok === true && creationReport.reads.goofId === "chats-raise-the-score" && creationReport.reads.screen === "Goof Studio", "debug ui creation scenario reviews, builds, revises and answers");
+  assert(creationReport.ok === true && creationReport.reads.goofId === "chats-raise-the-score" && creationReport.reads.screen === "Workbench", "debug ui creation scenario reviews, builds, revises and answers");
 }
 
 async function caseValidate() {
@@ -176,7 +176,7 @@ async function caseOverlayAndAudio() {
     const report = parseJson(overlay.stdout, "debug overlay");
     assert(report.ok === true && report.ready === true && report.httpStatus === 200, "debug overlay reports a ready overlay page");
     assert(report.errors.length === 0 && report.overlayError === null, "debug overlay reports no console or page errors");
-    assert(Array.isArray(report.health) && report.health.some((event) => event.kind === "scene"), "debug overlay reports health events");
+    assert(Array.isArray(report.health) && !report.health.some(event => event.kind === "scene"), "a DOM audio overlay leaves the scene backend idle");
     assert(report.config && report.config.instanceId === "ac" && report.config.audioEnabled === true, "debug overlay reports the redacted boot config summary");
     assert(Array.isArray(report.config.audioCues) && report.config.audioCues.includes("chime"), "debug overlay config lists the allowlisted cues");
     assert(Array.isArray(report.config.assets) && report.config.assets.some((asset) => asset.id === "chime" && asset.hasSha256 && asset.hasUrl), "debug overlay config summarises staged assets");
@@ -232,12 +232,9 @@ async function caseLiveSmokeAttach() {
   let desktop = null;
   try {
     desktop = await startDesktop({ profile });
-    const fixtureDest = join(desktop.profile, "workspace", "goofs", "audio-cue");
-    mkdirSync(fixtureDest, { recursive: true });
-    cpSync(join(repoRoot, "e2e", "fixtures", "audio-cue"), fixtureDest, { recursive: true });
-    const validation = await desktop.rpc("goofs.validate", { goofId: "audio-cue" });
+    const validation = await desktop.rpc("goofs.validate", { goofId: "rps-battle-royale" });
     assert(validation.ok === true, "the live-smoke fixture validates");
-    const instance = await desktop.rpc("instances.create", { goofId: "audio-cue", id: "live-ac" });
+    const instance = await desktop.rpc("instances.create", { goofId: "rps-battle-royale", id: "live-ac" });
     await desktop.rpc("instances.start", { instanceId: "live-ac" });
     const live = runDebug(["live-smoke", "--profile", profile, "--instance", "live-ac", "--scenario", "live-scene-health"], { timeout: 150000 });
     assert(live.status === 0, "debug live-smoke attaches to a running profile: " + live.stderr + live.stdout.slice(-800));
