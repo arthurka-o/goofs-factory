@@ -76,16 +76,22 @@ rules below for lifecycle and safety. Judge the rendered workflow, not just pass
   stable across tabs and suspend them during typing and dialogs.
   Bind every action to its session or instance ID. Reject stale actions after switching
   targets. Verify that pressing Clear in rehearsal leaves a running copy and its arming intact.
-- [ ] **4. Rebuild Rehearse.** Put the audience preview beside scrolling chat with colored names,
+  Verify with `node e2e/run.mjs panel-composition`. Check image-backed actions and keyboard focus
+  in the desktop before closing this step.
+- [x] **4. Rebuild Rehearse.** Put the audience preview beside scrolling chat with colored names,
   badges, a composer and adjustable chatter. Pair named takes with Auto, Step, Next and Reset.
   Keep preview, input and response visible together, with the shared controls below.
   Show simulated effects in plain language; give nonvisual goofs an activity feed as their stage.
-  Exercise the [participation cases](#participation-and-rehearsal).
+  Exercise the [participation cases](#participation-and-rehearsal) with `node e2e/run.mjs rehearsal`.
+  Use the Linux trial in step 1 for the inline preview; check the pop-out and activity feed separately.
 - [ ] **5. Finish Ready and Live.** In Ready, configure relevant settings, assets and voice roles
   before starting. Show viewer instructions, placement and actionable readiness checks.
   Show only relevant setup: a soundboard can run without Twitch, a nonvisual tool without OBS
   placement. In Live, prioritize controls, optional chat, pop-out preview and explicit one-shot OBS arming.
   Show current inputs and decisions for automations. Expose relevant actions in the palette.
+  Run `node e2e/run.mjs <flow>` for `studio-setup`, `rune-ui` and `live-integrations`. Extend
+  [assignments](../apps/desktop/src/instances/setup.rs) beyond package options to imported media and
+  installed voices. Check actual speech and give automations explicit feedback beyond counters.
 - [ ] **6. Prove a small panel language.** Compose inputs, actions, displays and layouts with
   state bindings and bounded repetition. Build Bingo, a soundboard and a player list from
   these primitives. Use one typed asset picker for images and audio. Put assignment in Ready
