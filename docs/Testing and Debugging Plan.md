@@ -99,6 +99,13 @@ stage durations include waits. Check invalid, absent and measured-zero cache rep
   publishing. Rehearse a staged release and rollback with limited publishing permissions.
 - At release hardening, schedule the long runner soak in [nightly.yml](../.github/workflows/nightly.yml).
 
+## Development iteration baseline
+
+Compare [launcher](../scripts/launch-desktop.sh) and [native window](../apps/desktop/src/rune_ui/launch.rs)
+events by `runId` in `$XDG_STATE_HOME/goofs-factory-iterations.jsonl` (default: `~/.local/state`).
+Use [desktop-launcher](../e2e/flows/desktop-launcher.mjs) for stage boundaries. Compare like events
+across stacks; keep reopens, failed builds and missing presentation timestamps separate.
+
 ## Deferred tooling
 
 - Seeded fixture worlds, reusable UI stories, semantic input and before/after comparisons.
