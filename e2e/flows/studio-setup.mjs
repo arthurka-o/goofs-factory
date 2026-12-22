@@ -35,7 +35,7 @@ export default async function run() {
     writeFileSync(join(dir, "panel.tsx"), `import { ui } from "@goofs/goof-sdk";
 export default function Panel() {
   return <ui.screen title="Audio Matrix">
-    <ui.button label="Play clip" action="action.play" variant="primary-tile" />
+    <ui.button label="Play clip" action="action.play" variant="primary-tile" image="sun" />
     <ui.text bind="state.phase" />
   </ui.screen>;
 }`);
@@ -99,6 +99,7 @@ export default function Panel() {
     const chosen = c => c?.cue === "long" && c.portrait === "moon" && c.host === "River" && c.looping;
     const rehearsal = await screen("private copy uses assignments", s => chosen(s.rehearsal?.controls));
     const privateBoot = await config(rehearsal.rehearsal.id, key);
+    assertEqual(privateBoot.audioEnabled, false, "private pads rehearse silently");
     assert((await bytes(privateBoot.assets.long)).equals(wave), "rehearsal uses copied sound");
     assert((await bytes(privateBoot.assets.moon)).subarray(1,4).toString() === "PNG", "rehearsal uses copied image");
     assert(!JSON.stringify(privateBoot).includes("celebration"), "file names stay private");
@@ -131,7 +132,12 @@ export default function Panel() {
     });
     assertEqual(dimensions.join("x"), "1x1", "the browser decodes the assigned PNG");
     await click("Configured pads");
-    await click("Play clip");
+    const pads = await screen("live pad shortcut", s => button(s, "Play clip") &&
+      s.panelShortcuts?.some(item => item.action === "action.play"));
+    const shortcut = pads.panelShortcuts.find(item => item.action === "action.play");
+    assertEqual(shortcut.spec, rehearsal.panelShortcuts.find(item => item.action === "action.play")?.spec,
+      "the assigned pad keeps its shortcut from rehearsal to live");
+    await d.rpc("ui.key", { key: shortcut.spec });
     await page.waitForFunction(() => window.__GOOFS_OVERLAY__.getAudioEvents().some(
       e => e.type === "play" && e.cue === "long" && e.ok && e.code === "played"
     ), null, { timeout: 8000 });
