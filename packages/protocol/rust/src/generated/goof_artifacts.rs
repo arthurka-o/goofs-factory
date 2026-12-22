@@ -4,8 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::{
-    ContractError, check_array_len, check_integer, check_json_envelope, check_number,
-    check_record_len, check_string,
+    ContractError, check_array_len, check_integer, check_json_envelope, check_literal_integer,
+    check_number, check_record_len, check_string,
 };
 
 use crate::generated::host_surface::{
@@ -934,6 +934,7 @@ impl GoofFingerprints {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct GoofManifest {
+    pub goof_api: i64,
     pub id: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -965,6 +966,7 @@ pub struct GoofManifest {
 
 impl GoofManifest {
     pub fn validate(&self) -> Result<(), ContractError> {
+        check_literal_integer(&self.goof_api, "goofApi", 1)?;
         check_string(&self.id, "id", 1, 64)?;
         check_string(&self.name, "name", 1, 128)?;
         if let Some(value) = &self.description {

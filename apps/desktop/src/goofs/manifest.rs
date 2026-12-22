@@ -58,6 +58,8 @@ pub struct AuthoringExtension {
 /// The authoring manifest, in the shape the harness reads.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AuthoringManifest {
+    #[serde(rename = "goofApi")]
+    pub goof_api: i64,
     pub id: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -154,6 +156,16 @@ pub struct ManifestInputs {
     pub extension_dependencies: Vec<ExtensionDependency>,
 }
 
+pub(super) fn check_goof_api(api: i64) -> GoofResult<()> {
+    if api != goofs_protocol::GOOF_API {
+        let message = format!(
+            "This goof requires Goof API {api}. Open it in a compatible version of Goofs Factory."
+        );
+        return Err(GoofError::new("unsupported_goof_api", message).with_path("goofApi"));
+    }
+    Ok(())
+}
+
 impl AuthoringManifest {
     /// Reads `goof.json`, or the generated manifest when no authoring file exists.
     pub fn read(dir: &Path) -> GoofResult<Self> {
@@ -181,6 +193,7 @@ impl AuthoringManifest {
     /// Derives an authoring manifest from a generated one.
     pub fn from_generated(generated: &GoofManifest) -> Self {
         Self {
+            goof_api: generated.goof_api,
             id: generated.id.clone(),
             name: generated.name.clone(),
             description: generated.description.clone(),
@@ -288,6 +301,7 @@ impl AuthoringManifest {
 
     /// Checks the manifest against the contract bounds and the harness rules.
     pub fn validate(&self) -> GoofResult<()> {
+        check_goof_api(self.goof_api)?;
         if !is_goof_id(&self.id) {
             return Err(GoofError::new(
                 "invalid_id",
@@ -513,6 +527,7 @@ impl GoofRecord {
         serde_json::json!({
             "id": self.id,
             "manifestId": self.authoring.id,
+            "goofApi": self.authoring.goof_api,
             "name": self.authoring.name,
             "description": self.authoring.description,
             "version": self.version(),
@@ -551,6 +566,7 @@ pub fn build_generated(
 ) -> GoofResult<GoofManifest> {
     let files = authoring.files();
     let manifest = GoofManifest {
+        goof_api: authoring.goof_api,
         id: authoring.id.clone(),
         name: authoring.name.clone(),
         description: authoring.description.clone(),

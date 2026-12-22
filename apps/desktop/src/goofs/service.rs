@@ -219,7 +219,13 @@ impl GoofService {
         let paths = core.paths().clone();
         let builtin = resolve_builtin(None, &paths.resources);
         let workspace = Workspace::open(&paths.workspace, builtin)?;
-        let refreshed = workspace.refresh_curated_copies()?;
+        let refreshed = if (core.mode().test_mode || cfg!(debug_assertions))
+            && std::env::var("GOOFS_REFRESH_CURATED").as_deref() == Ok("1")
+        {
+            workspace.refresh_curated_copies()?
+        } else {
+            Vec::new()
+        };
         let storage = core.storage().clone();
         let extensions = ExtensionStore::new(
             workspace.layout().extensions.clone(),
@@ -612,6 +618,12 @@ impl GoofService {
             .inner
             .locks
             .try_acquire(&format!("goof:{}", record.id))?;
+        if (record.generated.is_some() || record.generated_error.is_some()) && record.stale() {
+            return Err(GoofError::new(
+                "tree_changed",
+                "Review the changed goof before renaming it.",
+            ));
+        }
         let previous_tree = record.tree_sha256.clone();
         AuthoringManifest::set_name(&record.path, &name)?;
         let (tree, _) = fsutil::tree_sha256_of(&record.path, tree_skip())?;
@@ -2081,6 +2093,11 @@ impl GoofService {
             }
         });
         match loaded {
+            Err(error) if error.tag == "unsupported_goof_api" => {
+                set_status("blocked", &mut status);
+                reasons.retain(|reason| reason != &error.tag);
+                reasons.push(error.message.into());
+            }
             Err(error) => {
                 set_status("needs_regeneration", &mut status);
                 reasons.push(format!("load_failed: {}", error.tag));

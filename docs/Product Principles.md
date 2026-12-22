@@ -16,6 +16,26 @@ for inspiration. Help streamers create original bits with their own assets and b
 - Prefer a browser source for audience graphics. Request OBS control only for actions that
   need to change OBS itself.
 
+## Updating the app and updating a goof
+
+Treat these as separate decisions. Keep an installed goof and its saved runs on the
+streamer's chosen source when the app or example catalog changes. Offer a goof revision
+separately, with private rehearsal before switching.
+
+The [Goof API](../packages/protocol/src/metadata.ts) is experimental during stealth.
+Declare stability explicitly before promising support. Version the contract that goofs
+observe, independently of app releases and individual goof revisions: events, logic and
+effects, controls, rendering, state and permissions. Prefer additive changes and small
+adapters within a supported generation. Keep the current host permission gate authoritative.
+
+**Public release target:** check the library before a breaking upgrade. Rebuild derived
+files locally, then prefer deterministic migrations. Retiring an API in a major release
+may require AI assistance. Show cost and ask first. Verify the proposed revision against
+the original scenarios, review new permissions separately and retain the working version
+until acceptance. Treat saved progress as a separate decision from source repair.
+
+See [upgrade checks](Testing%20and%20Debugging%20Plan.md#goof-upgrades) for coverage and gaps.
+
 ## Configuration is a public interface
 
 Let each goof expose only what the streamer should be able to change. A goof can have

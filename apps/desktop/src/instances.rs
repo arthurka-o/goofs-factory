@@ -1027,17 +1027,21 @@ impl InstanceManager {
         }
         validate_controls(&defs, &controls)?;
         let name = param_str(params, &["name"]).unwrap_or_else(|| record.authoring.name.clone());
-        let goof_dir = self.goofs.workspace().goof_dir(&goof_id)?;
-
-        // Persist the generated manifest and accepted contract so readiness sees the checked goof.
-        if !record.read_only
-            && let Some(manifest) = &report.manifest
-        {
-            let manifest_path = goof_dir.join(crate::goofs::manifest::GENERATED_FILE);
-            if let Ok(bytes) = serde_json::to_vec_pretty(manifest) {
-                let _ = std::fs::write(&manifest_path, bytes);
-            }
+        // Saved runs must keep their checked source when an app update replaces the bundled examples.
+        let record = self.goofs.prepare_edit(&goof_id)?;
+        if record.tree_sha256 != report.tree_sha256 {
+            return Err(GoofError::new(
+                "tree_changed",
+                "The goof changed during validation. Try again.",
+            ));
         }
+        let manifest = report.manifest.as_ref().ok_or_else(|| {
+            GoofError::new("validation_failed", "The checked manifest is missing.")
+        })?;
+        crate::goofs::fsutil::write_atomic(
+            &record.path.join(crate::goofs::manifest::GENERATED_FILE),
+            &serde_json::to_vec_pretty(manifest)?,
+        )?;
         if let Some(contract) = &report.report.state_contract {
             let accepted = AcceptedContract {
                 contract: contract.clone(),
@@ -1045,7 +1049,7 @@ impl InstanceManager {
                 tree_sha256: report.tree_sha256.clone(),
                 accepted_at: now_ms(),
             };
-            let _ = record_accepted_contract(self.core.storage(), &goof_id, &accepted);
+            record_accepted_contract(self.core.storage(), &goof_id, &accepted)?;
         }
 
         let (view_hash, boot_assets, audio_cues) =
@@ -1090,7 +1094,7 @@ impl InstanceManager {
             updated_at: now,
         };
         self.core.storage().upsert_instance(&record_row)?;
-        let _ = self.goofs.pin_instance(&instance_id);
+        self.goofs.pin_instance(&instance_id)?;
         let _ = capability;
         Ok(self.info(&record_row))
     }

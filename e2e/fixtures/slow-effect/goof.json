@@ -1,4 +1,5 @@
 {
+  "goofApi": 1,
   "id": "slow-effect",
   "name": "Slow Effect",
   "description": "Calls a slow LLM effect while chat events must keep flowing.",

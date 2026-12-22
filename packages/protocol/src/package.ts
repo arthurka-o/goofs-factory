@@ -12,7 +12,7 @@ import {
   TimestampMs,
 } from "./bounded.ts"
 import { SignatureStatus } from "./common.ts"
-import { ExtensionDependency, GoofProvenance, GoofScenario, StateContract } from "./goof.ts"
+import { GoofApi, ExtensionDependency, GoofProvenance, GoofScenario, StateContract } from "./goof.ts"
 import { IntegrationId, PermissionGrant, UsedSurfaceFingerprint } from "./host.ts"
 
 /** One file inside a `.goof` package. */
@@ -25,6 +25,7 @@ export const GoofPackageFile = Schema.Struct({
 /** The manifest stored as `manifest.json` inside a `.goof` package. */
 export const GoofPackageManifest = Schema.Struct({
   format: Schema.Literal("goof"),
+  goofApi: GoofApi,
   id: Identifier(),
   name: BoundedString(128),
   description: Optional(Text()),

@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { PANEL_NODE_KINDS } from "./metadata.ts"
+import { GOOF_API, PANEL_NODE_KINDS } from "./metadata.ts"
 import {
   BoundedArray,
   BoundedInt,
@@ -325,8 +325,11 @@ export const GoofFingerprints = Schema.Struct({
   viewBundleSha256: Optional(Sha256()),
 }).annotate({ identifier: "GoofFingerprints" })
 
+export const GoofApi = Schema.Literal(GOOF_API)
+
 /** Manifest of a goof workspace. */
 export const GoofManifest = Schema.Struct({
+  goofApi: GoofApi,
   id: Identifier(),
   name: BoundedString(128),
   description: Optional(Text()),

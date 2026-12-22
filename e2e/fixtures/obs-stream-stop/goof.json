@@ -1,4 +1,5 @@
 {
+  "goofApi": 1,
   "id": "obs-stream-stop",
   "name": "OBS Stream Stop",
   "description": "Stops the active OBS stream when a synthetic chat matches its secret code.",

@@ -1,4 +1,5 @@
 {
+  "goofApi": 1,
   "id": "audio-cue",
   "name": "Audio Cue",
   "description": "Plays a manifest audio cue through the overlay shell.",

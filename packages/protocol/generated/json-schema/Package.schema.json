@@ -340,6 +340,10 @@
           "type": "string",
           "const": "goof"
         },
+        "goofApi": {
+          "type": "number",
+          "const": 1
+        },
         "id": {
           "type": "string",
           "maxLength": 64,
@@ -438,6 +442,7 @@
       },
       "required": [
         "format",
+        "goofApi",
         "id",
         "name",
         "license",
@@ -453,7 +458,7 @@
         "extensionDependencies"
       ],
       "additionalProperties": false,
-      "maxProperties": 18
+      "maxProperties": 19
     },
     "GoofPackageTest": {
       "type": "object",

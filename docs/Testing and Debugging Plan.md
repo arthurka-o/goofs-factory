@@ -5,6 +5,20 @@ Use [Goofs QA](../.opencode/skills/goofs-qa/SKILL.md) for reproduction and
 [the CLI](../scripts/debug.mjs) and diagnostic retention in [the writer](../apps/diagnostics.rs).
 Retire each target below when an executable scenario proves it.
 
+## Goof upgrades
+
+Run `node e2e/run.mjs curated-refresh` for [saved runs across bundle changes](../e2e/flows/curated-refresh.mjs)
+and `node e2e/run.mjs goofs-sharing` for [package and state boundaries](../e2e/flows/goofs-sharing.mjs).
+Use the explicit refresh path in the first flow only with disposable copies.
+Trace [source validation](../apps/desktop/src/goofs/manifest.rs), [import](../apps/desktop/src/goofs/package.rs),
+[readiness](../apps/desktop/src/goofs/service.rs) and [start](../apps/desktop/src/instances.rs).
+
+Before declaring a stable API, freeze a release-built package and a synthetic stopped run
+per supported generation. Exercise them under the candidate app with the original scenarios,
+settings and media. Compare observable effects, panel, overlay and resumed state. Keep those
+fixtures independent of the candidate compiler. Exercise declined upgrades, interrupted
+activation, permission changes and rollback against the [release policy](Product%20Principles.md#updating-the-app-and-updating-a-goof).
+
 ## Offline QA
 
 Extend the [case runner](../scripts/debug/qa/run.mjs) and [launcher](../e2e/lib/desktop.mjs).

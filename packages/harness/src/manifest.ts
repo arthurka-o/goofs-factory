@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 
 import { diagnostic, type Diagnostic } from "./diagnostics";
 import { SidecarError } from "./errors";
-import { HOST_ACTIONS } from "./metadata.generated";
+import { GOOF_API, HOST_ACTIONS } from "./metadata.generated";
 import { fileExists, isInside, readText } from "./paths";
 
 export const INTEGRATION_IDS = ["twitch", "tts", "llm", "obs", "host", "audio", "scene", "workspace"] as const;
@@ -19,6 +19,7 @@ export interface PermissionRequest {
 }
 
 export interface GoofManifest {
+  goofApi: typeof GOOF_API;
   id: string;
   name: string;
   description?: string;
@@ -90,7 +91,12 @@ export function parseManifest(raw: string, path: string): { manifest?: GoofManif
     return { diagnostics };
   }
   const record = parsed as Record<string, unknown>;
+  if (record["goofApi"] !== GOOF_API) {
+    diagnostics.push(diagnostic("unsupported_goof_api", "Expected Goof API " + GOOF_API, { path }));
+    return { diagnostics };
+  }
   const manifest: GoofManifest = {
+    goofApi: record["goofApi"],
     id: typeof record["id"] === "string" ? record["id"] : "",
     name: typeof record["name"] === "string" ? record["name"] : "",
   };

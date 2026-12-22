@@ -33,6 +33,7 @@ export default async function run() {
     const dir = join(d.profile, "workspace", "goofs", GOOF_ID);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "goof.json"), JSON.stringify({
+      goofApi: 1,
       id: GOOF_ID,
       name: "Trigger Contract",
       description: "Validates editable action trigger expansion.",

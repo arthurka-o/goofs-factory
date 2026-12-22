@@ -1,6 +1,8 @@
 //! Canonical host surface, panel and component metadata generated into TS, prompts and Rust.
 //! Hand edits belong here; consumers import generated derivatives.
 
+export const GOOF_API = 1
+
 export interface HostBindingMeta {
   readonly id: string
   readonly integration: string

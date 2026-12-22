@@ -56,6 +56,8 @@ export const HOST_BINDINGS: readonly HostBindingMeta[] = [
   { id: "controls.update", integration: "host", action: "controls.update", resource: "controls", outward: false, surface: true },
 ]
 
+export const GOOF_API = 1
+
 export const HOST_ACTIONS = [
   "chat.send",
   "twitch.chat.read",

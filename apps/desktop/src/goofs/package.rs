@@ -153,6 +153,7 @@ fn is_asset(relative: &str) -> bool {
 /// Checks a package manifest, validating the state schema with the schema bounds rather than
 /// the runtime JSON-value bounds.
 pub fn validate_package_manifest(manifest: &GoofPackageManifest) -> GoofResult<()> {
+    super::manifest::check_goof_api(manifest.goof_api)?;
     let mut probe = manifest.clone();
     probe.state_contract.schema = serde_json::json!({"type": "object"});
     probe.validate()?;
@@ -261,6 +262,7 @@ pub fn export(input: ExportInput<'_>) -> GoofResult<ExportResult> {
     };
     let manifest = GoofPackageManifest {
         format: "goof".to_string(),
+        goof_api: record.authoring.goof_api,
         id: record.authoring.id.clone(),
         name: record.authoring.name.clone(),
         description: record.authoring.description.clone(),
@@ -462,6 +464,13 @@ pub fn unpack(bytes: &[u8], limits: &ImportLimits) -> GoofResult<UnpackedPackage
             GoofError::new("invalid_package", error.to_string()).with_path("goof.json")
         })?;
     authoring.validate()?;
+    if authoring.goof_api != manifest.goof_api {
+        return Err(GoofError::new(
+            "invalid_package",
+            "goof.json and manifest.json require different Goof APIs",
+        )
+        .with_path("goofApi"));
+    }
     if authoring.id != manifest.id {
         return Err(GoofError::new(
             "invalid_package",

@@ -1,4 +1,5 @@
 {
+  "goofApi": 1,
   "id": "sub-goal-tracker",
   "name": "Sub Goal Tracker",
   "description": "Subs, gifts, cheers, follows and raids fill a goal on the overlay, and every goal the room clears gets confetti.",

@@ -1,7 +1,7 @@
 import { existsSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startDesktop, repoRoot } from "../lib/desktop.mjs";
-import { assert, tempDir, waitFor } from "../lib/util.mjs";
+import { assert, expectRpcError, tempDir, waitFor } from "../lib/util.mjs";
 
 export default async function run() {
   const curated = tempDir("goofs-e2e-curated-src-");
@@ -20,6 +20,7 @@ export default async function run() {
       const goof = listed.goofs.find((item) => item.id === id);
       assert(goof && goof.origin === "builtin" && goof.readOnly === true, "curated goof " + id + " starts read-only");
       builtinDigest[id] = goof.treeSha256;
+      if (id === "tomato-throw") continue;
       const edited = await desktop.rpc("goofs.edit", { goofId: id });
       assert(edited.origin === "workspace" && edited.lineage?.kind === "curated", "editing " + id + " creates a curated copy");
     }
@@ -43,6 +44,27 @@ export default async function run() {
       writeFileSync(sourcePath, readFileSync(sourcePath, "utf8") + "\n// curated refresh " + id + "\n");
     }
     desktop = await startDesktop({ profile, env });
+    const installed = (await desktop.rpc("goofs.list")).goofs.find(g => g.id === "tomato-throw");
+    assert(installed.origin === "workspace" && installed.treeSha256 === builtinDigest["tomato-throw"],
+      "the first saved run pins its bundled source across application updates");
+    const path = join(profile, "workspace", "goofs", "tomato-throw");
+    const src = join(path, "goof.json");
+    const original = readFileSync(src, "utf8");
+    const checked = JSON.parse(readFileSync(join(path, "manifest.json"), "utf8"));
+    assert(checked.goofApi === 1 && checked.fingerprints.treeSha256 === installed.treeSha256,
+      "the original API and manifest still match the installed source");
+    await desktop.rpc("instances.start", saved);
+    assert((await desktop.rpc("instances.get", saved)).state.hits === 1, "Resume keeps progress on the pinned version");
+    await desktop.rpc("instances.stop", saved);
+    writeFileSync(src, JSON.stringify({ ...JSON.parse(original), goofApi: 999 }));
+    await expectRpcError(desktop.rpc("goofs.validate", { goofId: "tomato-throw" }), "unsupported_goof_api");
+    assert((await desktop.rpc("goofs.readiness", saved)).status === "blocked", "a future API blocks rather than regenerates");
+    writeFileSync(src, original + "\n");
+    await expectRpcError(desktop.rpc("goofs.rename", { goofId: "tomato-throw", name: "Changed" }), "tree_changed");
+    writeFileSync(src, original);
+    await desktop.close({ keepProfile: true });
+
+    desktop = await startDesktop({ profile, env: { ...env, GOOFS_REFRESH_CURATED: "1" } });
     const refreshed = await desktop.rpc("goofs.list");
     const chat = refreshed.goofs.find((item) => item.id === "chat-chaos-meter");
     assert(chat.origin === "workspace" && chat.treeSha256 !== builtinDigest["chat-chaos-meter"], "an unmodified curated copy refreshes from the new builtin");

@@ -2141,6 +2141,10 @@
       "GoofManifest": {
         "type": "object",
         "properties": {
+          "goofApi": {
+            "type": "number",
+            "const": 1
+          },
           "id": {
             "type": "string",
             "maxLength": 64,
@@ -2253,6 +2257,7 @@
           }
         },
         "required": [
+          "goofApi",
           "id",
           "name",
           "version",
@@ -2268,7 +2273,7 @@
           "scenarios"
         ],
         "additionalProperties": false,
-        "maxProperties": 20
+        "maxProperties": 21
       },
       "GoofPackageFile": {
         "type": "object",
@@ -2303,6 +2308,10 @@
           "format": {
             "type": "string",
             "const": "goof"
+          },
+          "goofApi": {
+            "type": "number",
+            "const": 1
           },
           "id": {
             "type": "string",
@@ -2402,6 +2411,7 @@
         },
         "required": [
           "format",
+          "goofApi",
           "id",
           "name",
           "license",
@@ -2417,7 +2427,7 @@
           "extensionDependencies"
         ],
         "additionalProperties": false,
-        "maxProperties": 18
+        "maxProperties": 19
       },
       "GoofPackageTest": {
         "type": "object",

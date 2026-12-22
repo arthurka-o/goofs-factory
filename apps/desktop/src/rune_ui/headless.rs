@@ -523,6 +523,7 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
         "goofs": ui.snapshot.goofs.iter().map(|goof| json!({
             "id": goof.id,
             "name": goof.name,
+            "version": goof.version,
             "origin": goof.origin,
             "readOnly": goof.read_only,
             "visual": goof.visual,
