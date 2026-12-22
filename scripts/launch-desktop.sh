@@ -51,6 +51,15 @@ fi
 
 restart="$HOME/.config/goofs-factory/restart-server.sh"
 build=(cargo build -p goofs-desktop)
+preview="$ROOT/target/debug/goofs-preview"
+local_preview="$HOME/.local/lib/goofs-factory-dev/goofs-preview"
+if [[ ! -e "$preview" && ! -L "$preview" && -x "$local_preview" ]]; then
+  mkdir -p "$ROOT/target/debug"
+  ln -s "$local_preview" "$preview"
+fi
+if [[ -x "$preview" ]]; then
+  build+=(--features goofs-desktop/embedded-preview)
+fi
 if [[ -x "$restart" ]]; then
   build+=(-p goofs-server)
 fi
