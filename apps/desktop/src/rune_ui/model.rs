@@ -346,6 +346,7 @@ pub enum BetaStep {
 pub struct TwitchRow {
     pub beta: BetaStep,
     pub beta_error: Option<&'static str>,
+    pub(crate) daily_tokens: Option<crate::integrations::server::DailyTokens>,
     pub identity: String,
     pub connected: bool,
     pub scopes: Vec<String>,
@@ -647,6 +648,7 @@ pub struct Snapshot {
 pub struct Probe {
     pub beta: BetaStep,
     pub beta_error: Option<&'static str>,
+    pub(crate) daily_tokens: Option<crate::integrations::server::DailyTokens>,
     pub obs_online: bool,
     pub obs_scenes: Vec<String>,
     pub obs_current_scene: Option<String>,
@@ -1140,6 +1142,7 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
     let twitch = TwitchRow {
         beta: probe.beta,
         beta_error: probe.beta_error,
+        daily_tokens: probe.daily_tokens,
         connected: probe.twitch_connected,
         scopes: token
             .as_ref()

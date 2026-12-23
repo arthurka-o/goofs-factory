@@ -20,6 +20,9 @@ pub(super) struct Device {
 
 impl Worker {
     fn beta_step(&mut self, step: BetaStep, error: Option<&'static str>) -> Vec<Notice> {
+        if step != BetaStep::Ready {
+            self.probe.daily_tokens = None;
+        }
         self.probe.beta = step;
         self.probe.beta_error = error;
         if step != BetaStep::Device {

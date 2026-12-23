@@ -345,7 +345,11 @@ async fn fake_llm(State(state): State<Arc<AppState>>, req: Request) -> Response 
         let arguments = json!({"path":"logic.ts","content":content});
         let call = json!({"id":"fixture_call","type":"function","function":{"name":"fixture_write","arguments":arguments.to_string()}});
         if request.messages.len() == 1 {
-            return Json(json!({"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[call]},"finish_reason":"tool_calls"}]})).into_response();
+            let mut response = json!({"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[call]},"finish_reason":"tool_calls"}]});
+            if state.config.opencode_go {
+                response["usage"] = json!({"prompt_tokens": 80, "completion_tokens": 40, "prompt_tokens_details": {"cached_tokens": 60}});
+            }
+            return Json(response).into_response();
         }
         if request.messages.len() != 3
             || messages[1]["role"] != "assistant"

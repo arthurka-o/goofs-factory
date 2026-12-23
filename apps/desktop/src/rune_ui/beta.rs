@@ -28,6 +28,103 @@ fn logout(state: &mut Ui) {
     state.dispatch("beta-logout", Command::BetaLogout);
 }
 
+fn count(value: u64) -> String {
+    if value < 1000 {
+        return value.to_string();
+    }
+    format!("{} {:03}", count(value / 1000), value % 1000)
+}
+
+fn meter(pal: &Pal, label: &str, used: u64, limit: u64) -> El {
+    let fraction = used.min(limit) as f32 / limit.max(1) as f32;
+    let mut bar = row().w_full().h(5.).fill(pal.border_muted).radius(3.);
+    if fraction > 0. {
+        bar = bar.child(
+            el().grow(fraction)
+                .h(5.)
+                .fill(if used >= limit {
+                    pal.warning_fg
+                } else {
+                    pal.accent
+                })
+                .radius(3.),
+        );
+    }
+    if fraction < 1. {
+        bar = bar.child(el().grow(1. - fraction));
+    }
+    col()
+        .gap(6.)
+        .w_full()
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .child(text(tr(label)).font(UI).color(pal.text))
+                .child(el().grow(1.))
+                .child(
+                    text(format!("{} / {}", count(used), count(limit)))
+                        .font(UI)
+                        .color(pal.text_muted),
+                ),
+        )
+        .child(bar)
+}
+
+fn usage(state: &Ui, pal: &Pal) -> El {
+    let pending = state.is_pending("beta-usage");
+    let mut out = col().w_full().gap(12.).child(
+        row()
+            .w_full()
+            .items_center()
+            .child(text(tr("Daily tokens")).font(H3).color(pal.text))
+            .child(el().grow(1.))
+            .child(
+                neutral_button_state(pal, tr("Refresh usage"), pending).on_press(|s: &mut Ui| {
+                    s.dispatch("beta-usage", Command::BetaUsage);
+                }),
+            ),
+    );
+    let now = crate::storage::now_ms();
+    if let Some(tokens) = state
+        .snapshot
+        .integrations
+        .twitch
+        .daily_tokens
+        .filter(|t| t.resets_at_ms > now)
+    {
+        let mins = (tokens.resets_at_ms - now + 59_999) / 60_000;
+        out = out
+            .child(meter(pal, "Your usage", tokens.used, tokens.limit))
+            .child(meter(
+                pal,
+                "All beta users",
+                tokens.shared_used,
+                tokens.shared_limit,
+            ))
+            .child(
+                text(i18n::message(
+                    "Resets in {}h {}m at midnight UTC. Includes pending requests.",
+                    &[&(mins / 60), &(mins % 60)],
+                ))
+                .wrap()
+                .font(UI)
+                .color(pal.text_muted),
+            );
+    } else {
+        out = out.child(
+            text(tr(if pending {
+                "Checking usage…"
+            } else {
+                "Usage unavailable. Refresh to try again."
+            }))
+            .font(UI)
+            .color(pal.text_muted),
+        );
+    }
+    out
+}
+
 pub(super) fn account(state: &Ui, pal: &Pal) -> El {
     let integrations = &state.snapshot.integrations;
     card(pal)
@@ -42,6 +139,7 @@ pub(super) fn account(state: &Ui, pal: &Pal) -> El {
                 .font(UI)
                 .color(pal.success_fg),
         )
+        .child(usage(state, pal))
         .child(
             row().child(
                 neutral_button_state(pal, tr("Sign out"), state.is_pending("beta-logout"))

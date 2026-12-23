@@ -163,6 +163,17 @@ pub struct UpdateInstallState {
     pub previous: Option<Box<UpdateInstallState>>,
 }
 
+#[cfg(feature = "rune-ui")]
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DailyTokens {
+    pub used: u64,
+    pub limit: u64,
+    pub shared_used: u64,
+    pub shared_limit: u64,
+    pub resets_at_ms: i64,
+}
+
 /// The account view reported to the UI and RPC callers.
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -639,7 +650,15 @@ impl ServerClient {
         }
     }
 
-    fn fetch_account(&self) -> Result<AccountStatus, ServerError> {
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn daily_tokens(&self) -> Option<DailyTokens> {
+        beta_url()?;
+        self.ensure_session().ok()?;
+        let body = self.account_get("/v1/account?dailyTokens=true").ok()?;
+        serde_json::from_value(body.get("dailyTokens")?.clone()).ok()
+    }
+
+    fn account_get(&self, path: &str) -> Result<Value, ServerError> {
         let token = self
             .secrets
             .get(&Self::session_key())
@@ -648,9 +667,9 @@ impl ServerClient {
             .filter(|value| !value.is_empty())
             .ok_or(ServerError::Unauthorized)?;
         let base = self.base_url()?;
-        let url = join_url(&base, "/v1/auth/session");
+        let url = join_url(&base, path);
         let http = self.http.clone().map_err(ServerError::Transport)?;
-        let value = run_blocking(async move {
+        run_blocking(async move {
             let response = http
                 .get(&url)
                 .bearer_auth(token)
@@ -667,7 +686,11 @@ impl ServerClient {
             }
             Ok::<_, ServerError>(body)
         })
-        .map_err(ServerError::Transport)??;
+        .map_err(ServerError::Transport)?
+    }
+
+    fn fetch_account(&self) -> Result<AccountStatus, ServerError> {
+        let value = self.account_get("/v1/auth/session")?;
         let session = value
             .get("accountId")
             .and_then(Value::as_str)

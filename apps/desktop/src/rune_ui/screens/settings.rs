@@ -140,7 +140,7 @@ fn rail(state: &Ui, pal: &Pal) -> El {
             nav_row(pal, page.label(), state.settings_page == page, None, None).on_press(
                 move |s: &mut Ui| {
                     s.tts_catalog_open = false;
-                    s.settings_page = page;
+                    s.goto_settings(page);
                 },
             ),
         );
@@ -156,7 +156,7 @@ fn rail(state: &Ui, pal: &Pal) -> El {
             nav_row(pal, page.label(), state.settings_page == page, None, None).on_press(
                 move |s: &mut Ui| {
                     s.tts_catalog_open = false;
-                    s.settings_page = page;
+                    s.goto_settings(page);
                 },
             ),
         );
@@ -181,7 +181,7 @@ fn rail(state: &Ui, pal: &Pal) -> El {
             nav_row(pal, page.label(), state.settings_page == page, None, None).on_press(
                 move |s: &mut Ui| {
                     s.tts_catalog_open = false;
-                    s.settings_page = page;
+                    s.goto_settings(page);
                 },
             ),
         );
@@ -234,7 +234,7 @@ fn settings_tabs(state: &Ui, pal: &Pal) -> El {
                 .clickable(pal, page.label())
                 .on_press(move |s: &mut Ui| {
                     s.tts_catalog_open = false;
-                    s.settings_page = page;
+                    s.goto_settings(page);
                 }),
         );
     }

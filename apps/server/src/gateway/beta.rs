@@ -9,9 +9,57 @@ const SHARED_LIMIT: i64 = 3 * USER_LIMIT;
 const INPUT_PRICE: i64 = 30;
 const OUTPUT_PRICE: i64 = 120;
 
-pub(super) fn account(id: &str) -> bool {
+pub(crate) fn account(id: &str) -> bool {
     id.strip_prefix("twitch:")
         .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+}
+
+const DAY_MS: i64 = 86_400_000;
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DailyTokens {
+    used: i64,
+    limit: i64,
+    shared_used: i64,
+    shared_limit: i64,
+    resets_at_ms: i64,
+}
+
+pub(crate) async fn daily_tokens(
+    client: &impl tokio_postgres::GenericClient,
+    id: &str,
+    now: i64,
+) -> Result<DailyTokens, ApiError> {
+    let start = now - now.rem_euclid(DAY_MS);
+    let end = start + DAY_MS;
+    // A settlement replaces its reservation on the UTC day the call started, even across midnight.
+    let row = client
+        .query_one(
+            "WITH charges AS (
+            SELECT r.account_id, coalesce(s.units, r.units) AS tokens
+            FROM usage_ledger r LEFT JOIN usage_ledger s
+              ON s.reservation_id = r.reservation_id AND s.kind = 'settle'
+            WHERE r.kind = 'reserve' AND r.operation = 'llm.complete'
+              AND r.account_id ~ '^twitch:[0-9]+$'
+              AND r.created_at_ms >= $1 AND r.created_at_ms < $2
+         )
+         SELECT coalesce(sum(tokens) FILTER (WHERE account_id = $3),0)::bigint,
+                coalesce(sum(tokens),0)::bigint,
+                coalesce((SELECT token_limit FROM beta_daily_overrides WHERE account_id = $3),
+                         (SELECT user_limit FROM beta_daily_limits)),
+                (SELECT shared_limit FROM beta_daily_limits)
+         FROM charges",
+            &[&start, &end, &id],
+        )
+        .await?;
+    Ok(DailyTokens {
+        used: row.get(0),
+        shared_used: row.get(1),
+        limit: row.try_get(2)?,
+        shared_limit: row.try_get(3)?,
+        resets_at_ms: end,
+    })
 }
 
 pub(super) struct Spend {
@@ -93,13 +141,18 @@ pub(super) async fn reserve(
         return Ok(ReserveOutcome::Duplicate { reservation_id: row.get(0) });
     }
     let now = now_ms();
+    let daily = daily_tokens(&tx, id, now).await?;
+    let units = input + output;
+    if units > daily.limit - daily.used || units > daily.shared_limit - daily.shared_used {
+        return Ok(ReserveOutcome::DailyLimit);
+    }
     let used = spend(&tx, &state.config, id, now).await?;
     if amount > USER_LIMIT - used.user || amount > SHARED_LIMIT - used.shared {
         return Ok(ReserveOutcome::OverQuota);
     }
     let reservation = Reservation {
         id: new_id(),
-        units: input + output,
+        units,
     };
     insert_entry(
         &tx,

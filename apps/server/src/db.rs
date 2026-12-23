@@ -218,6 +218,18 @@ CREATE TABLE IF NOT EXISTS beta_invites (
   CHECK ((account_id IS NULL) = (twitch_login IS NULL))
 );
 
+CREATE TABLE IF NOT EXISTS beta_daily_limits (
+  singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+  user_limit BIGINT NOT NULL DEFAULT 2000000 CHECK (user_limit BETWEEN 0 AND 9007199254740991),
+  shared_limit BIGINT NOT NULL DEFAULT 8000000 CHECK (shared_limit BETWEEN 0 AND 9007199254740991)
+);
+INSERT INTO beta_daily_limits DEFAULT VALUES ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS beta_daily_overrides (
+  account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+  token_limit BIGINT NOT NULL CHECK (token_limit BETWEEN 0 AND 9007199254740991)
+);
+
 CREATE TABLE IF NOT EXISTS auth_codes (
   code_hash TEXT PRIMARY KEY,
   account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -268,6 +280,8 @@ CREATE TABLE IF NOT EXISTS usage_ledger (
   reason TEXT,
   created_at_ms BIGINT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS usage_ledger_llm_day_idx
+  ON usage_ledger (created_at_ms) WHERE kind = 'reserve' AND operation = 'llm.complete';
 CREATE UNIQUE INDEX IF NOT EXISTS usage_ledger_settle_once
   ON usage_ledger (reservation_id) WHERE kind = 'settle';
 CREATE UNIQUE INDEX IF NOT EXISTS usage_ledger_refund_once

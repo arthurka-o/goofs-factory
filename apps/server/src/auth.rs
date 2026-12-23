@@ -502,9 +502,29 @@ pub async fn session(State(state): State<Arc<AppState>>, headers: HeaderMap) -> 
 }
 
 /// `GET /v1/account`: the account behind the bearer session.
-pub async fn account(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+pub async fn account(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    RawQuery(raw): RawQuery,
+) -> Response {
     let outcome = async {
         let session = require_session(&state, &headers).await?;
+        if form_pairs(raw.as_deref().unwrap_or_default().as_bytes())
+            .any(|(key, value)| key == "dailyTokens" && value == "true")
+        {
+            if !crate::gateway::beta::account(&session.account_id) {
+                return Err(ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    ProtocolErrorTag::Forbidden,
+                    "beta account required",
+                ));
+            }
+            let conn = state.db.conn().await?;
+            let tokens =
+                crate::gateway::beta::daily_tokens(conn.client(), &session.account_id, now_ms())
+                    .await?;
+            return Ok(Json(serde_json::json!({ "dailyTokens": tokens })).into_response());
+        }
         let body = AccountResponse {
             account_id: session.account_id.clone(),
             email: session.email.clone(),
