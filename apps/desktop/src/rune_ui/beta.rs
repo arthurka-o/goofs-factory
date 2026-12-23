@@ -180,7 +180,7 @@ pub(super) fn view(state: &Ui, pal: &Pal, width: f32) -> El {
         BetaStep::Checking | BetaStep::Ready => ("Checking beta access…", ""),
         BetaStep::Connect => (
             "Closed beta",
-            "Connect the Twitch account you stream with. Goofs Factory verifies your Twitch token and saves your Twitch ID and login to track beta access and usage.",
+            "Connect your streaming account. We verify your Twitch token and save your Twitch ID and login to track beta access and usage. Crash and error reports are on by default. Turn them off in Settings → General.",
         ),
         BetaStep::Browser => (
             "Finish signing in on Twitch",
