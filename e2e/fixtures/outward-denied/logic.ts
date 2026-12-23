@@ -23,6 +23,29 @@ export default defineGoof<State>({
         await ctx.setState({ ...state });
         continue;
       }
+      if (event.name === "twitch.redemption" || event.name === "twitch.poll" || event.name === "twitch.prediction") {
+        const kind = event.name === "twitch.poll" ? "poll" : event.name === "twitch.prediction" ? "prediction" : "redemption";
+        const recent = await ctx.twitch.events.read(kind);
+        const latest = recent[recent.length - 1];
+        state.observed = latest?.id ?? "";
+        state.result = JSON.stringify({ event: event.payload, latest }).slice(0, 2000);
+        await ctx.setState({ ...state });
+        continue;
+      }
+      if (event.name === "simulate-prediction") {
+        const created = await ctx.twitch.prediction.manage({ question: "Winner?", outcomes: ["Red", "Blue"] });
+        const predictionId = created.id;
+        const winningOutcomeId = created.outcomes?.[1]?.id;
+        if (!predictionId || !winningOutcomeId) continue;
+        const locked = await ctx.twitch.prediction.manage({ action: "lock", predictionId });
+        const resolved = await ctx.twitch.prediction.manage({ action: "resolve", predictionId, winningOutcomeId });
+        const history = await ctx.twitch.prediction.manage({ action: "read" });
+        if (locked.id === predictionId && resolved.id === predictionId && resolved.winningOutcomeId === winningOutcomeId
+            && JSON.stringify(history.predictions).includes(winningOutcomeId)) {
+          await ctx.setState({ mode: locked.state + ":" + resolved.status });
+        }
+        continue;
+      }
       if (event.name === "twitch-op") {
         const payload = (event.payload ?? {}) as { op?: string; args?: JsonValue };
         const op = String(payload.op ?? "");

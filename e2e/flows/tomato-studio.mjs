@@ -267,8 +267,9 @@ export default async function run() {
     await screen("cooldown and threshold applied", s => s.rehearsal?.changes.includes("hits: 3"));
     await click("+ Event");
     await click("Channel Points");
+    await set("practice.detail", "Splat Pack | aim left");
     await click("Send event");
-    await screen("new reward count", s => s.rehearsal?.changes.includes("hits: 5"));
+    await screen("reward with viewer text keeps its configured ID", s => s.rehearsal?.changes.includes("hits: 5"));
     const copy = join(d.profile,"workspace/goofs/tomato-throw");
     cpSync(join(repoRoot,"goofs/tomato-throw"), copy, { recursive:true });
     const manifest = validation.manifest;

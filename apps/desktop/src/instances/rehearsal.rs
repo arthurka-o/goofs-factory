@@ -249,6 +249,21 @@ fn parse_count(detail: &str, what: &str, max: i64) -> GoofResult<i64> {
     Ok(value)
 }
 
+fn configured_reward_id(view: &View, title: &str) -> Option<String> {
+    view.defs["controls"].as_array()?.iter().find_map(|def| {
+        if def["group"] != "ready.trigger" || !def["reward"].is_string() {
+            return None;
+        }
+        let binding = def["bindingId"].as_str()?;
+        if view.controls[format!("{binding}_reward_title")] != title {
+            return None;
+        }
+        view.controls[format!("{binding}_reward_id")]
+            .as_str()
+            .map(str::to_owned)
+    })
+}
+
 fn simulate_event(
     view: &View,
     user: &str,
@@ -259,6 +274,11 @@ fn simulate_event(
     let wire = canonical_event_kind(kind)?;
     let (friendly, default_detail) = event_meta(wire);
     let actor = viewer_name(user);
+    let (detail, input) = if wire == "redemption" && configured_reward_id(view, detail).is_none() {
+        detail.split_once(" | ").unwrap_or((detail, ""))
+    } else {
+        (detail, "")
+    };
     let detail = if detail.trim().is_empty() {
         default_detail.to_string()
     } else {
@@ -304,25 +324,12 @@ fn simulate_event(
         "redemption" => (
             TwitchEvent::Redemption {
                 channel,
+                redemption_id: uuid::Uuid::new_v4().to_string(),
+                user_id: format!("sim:{}", actor.to_lowercase()),
+                user_input: input.to_string(),
                 user: actor.clone(),
                 reward: detail.clone(),
-                reward_id: view.defs["controls"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .find_map(|def| {
-                        if def["group"] != "ready.trigger" || !def["reward"].is_string() {
-                            return None;
-                        }
-                        let binding = def["bindingId"].as_str()?;
-                        if view.controls[format!("{binding}_reward_title")] != detail {
-                            return None;
-                        }
-                        view.controls[format!("{binding}_reward_id")]
-                            .as_str()
-                            .map(str::to_owned)
-                    })
-                    .unwrap_or_default(),
+                reward_id: configured_reward_id(view, &detail).unwrap_or_default(),
             },
             actor.clone(),
             0,
@@ -351,26 +358,21 @@ fn simulate_event(
                 total,
             )
         }
-        "poll" => (
-            TwitchEvent::Poll {
-                channel,
-                title: detail.clone(),
-                status: "begin".into(),
-                choices: vec!["Rock".into(), "Paper".into()],
-            },
-            String::new(),
-            0,
-        ),
-        "prediction" => (
-            TwitchEvent::Prediction {
-                channel,
-                title: detail.clone(),
-                status: "begin".into(),
-                outcomes: vec!["Red".into(), "Blue".into()],
-            },
-            String::new(),
-            0,
-        ),
+        "poll" | "prediction" => {
+            let poll = wire == "poll";
+            let mut data = if poll {
+                json!({"choices":[{"id":"rock","title":"Rock"},{"id":"paper","title":"Paper"}]})
+            } else {
+                json!({"outcomes":[{"id":"red","title":"Red"},{"id":"blue","title":"Blue"}]})
+            };
+            data["title"] = json!(detail);
+            data["id"] = json!(uuid::Uuid::new_v4().to_string());
+            (
+                crate::integrations::twitch::activity_event(channel, poll, "begin", &data, None),
+                String::new(),
+                0,
+            )
+        }
         _ => return Err(error("Unsupported Twitch event.")),
     };
     let mut payload = serde_json::to_value(&event)
@@ -378,7 +380,11 @@ fn simulate_event(
     if let Some(object) = payload.as_object_mut() {
         object.insert("userName".into(), json!(event_user));
         object.insert("amount".into(), json!(amount));
-        object.insert("id".into(), json!(uuid::Uuid::new_v4().to_string()));
+        let id = object
+            .get("redemptionId")
+            .cloned()
+            .unwrap_or_else(|| json!(uuid::Uuid::new_v4().to_string()));
+        object.insert("id".into(), id);
         object.insert("atMs".into(), json!(at_ms));
     }
     let actor = if event_user.is_empty() {
@@ -892,7 +898,9 @@ impl Rehearsal {
                     HostEvent::Twitch { kind, payload } => {
                         let (actor, summary, _) = live_feed::twitch_entry(kind, payload);
                         if let Some(obj) = payload.as_object_mut() {
-                            obj.insert("id".into(), json!(fresh));
+                            if kind != "redemption" || !obj.contains_key("redemptionId") {
+                                obj.insert("id".into(), json!(fresh));
+                            }
                             obj.insert("atMs".into(), json!(self.view.clock + 1000));
                         }
                         (actor, summary)

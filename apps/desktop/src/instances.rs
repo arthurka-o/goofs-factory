@@ -2456,19 +2456,23 @@ impl InstanceManager {
         }))
     }
 
-    /// Pushes a Twitch event into every running instance; chat arrives as a chat event.
+    /// Delivers chat separately from activity covered by twitch.events.read.
     pub fn deliver_twitch_event(&self, kind: &str, payload: Value) -> Value {
-        let ids: Vec<String> = {
-            let map = self.lock();
-            map.iter()
-                .filter(|(_, active)| active.status == "running")
-                .map(|(id, _)| id.clone())
-                .collect()
-        };
         let chat_kind = matches!(
             kind.to_ascii_lowercase().as_str(),
             "chat" | "chatmessage" | "message"
         );
+        let ids: Vec<String> = {
+            let map = self.lock();
+            map.iter()
+                .filter(|(_, active)| {
+                    active.status == "running"
+                        && (chat_kind
+                            || active.grants.covers("twitch.events.read", "twitch/events"))
+                })
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
         let mut updated = Vec::new();
         for id in ids {
             let event = if chat_kind {

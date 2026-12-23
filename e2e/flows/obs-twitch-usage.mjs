@@ -228,7 +228,11 @@ export default async function run() {
       return state.chatCount === 2 ? state : null;
     }, { timeout: 3000, interval: 40, label: "the second chat event" });
     assert(freshChatState.lastChatAt >= afterFirstChat + 30, "a chat event is stamped when it arrives, not at the previous event time");
-    const pointsEvent = await desktop.rpc("twitch.emit", { kind: "points", user: "viewer", reward: "Hydrate", points: 250 });
+    const pointsEvent = await desktop.rpc("twitch.emit", { kind: "points", user: "viewer", reward: "Hydrate", points: 250,
+      userInput: "More ice", userId: "viewer-2", redemptionId: "redeem-2" });
+    assert(!pointsEvent.instances.includes("chat-listener"), "events require twitch.events.read");
+    assertEqual([pointsEvent.payload.userInput, pointsEvent.payload.userId, pointsEvent.payload.id],
+      ["More ice", "viewer-2", "redeem-2"], "test redemptions preserve text and IDs");
     assert(pointsEvent.kind === "Redemption" && pointsEvent.event.kind === "Redemption" && pointsEvent.event.reward === "Hydrate" && pointsEvent.event.points === 250, "twitch.emit points maps to a redemption event with reward and points");
     assert(pointsEvent.payload.kind.toLowerCase() === "redemption" && pointsEvent.payload.points === 250 && pointsEvent.payload.reward === "Hydrate", "twitch.emit points payload carries the reward and points");
     const sgState = await desktop.rpc("instances.state", { instanceId: "sg" });

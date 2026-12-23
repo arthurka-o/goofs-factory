@@ -8,6 +8,44 @@ import { startFakeObs, startFakeTwitch } from "../lib/fake-services.mjs";
 import { assert, assertEqual, waitFor } from "../lib/util.mjs";
 import { WsClient } from "../lib/ws.mjs";
 
+async function checkTwitchActivity(desktop, twitch) {
+  const receive = async (type, event, id, messageId = id) => {
+    assert(twitch.subscriptions.some(s => s.type === type && s.version === "1"), "subscribed to " + type);
+    twitch.emitNotification(type, { broadcaster_user_name: "streamer", ...event }, messageId);
+    const result = await waitFor(async () => {
+      const { state } = await desktop.rpc("instances.state", { instanceId: "live-obs" });
+      return state.observed === id ? JSON.parse(state.result) : null;
+    }, { timeout: 8000, label: type + " in logic and events.read" });
+    assertEqual(result.latest.payload, result.event, "event history matches direct delivery for " + type);
+    return result;
+  };
+  const { event, latest } = await receive("channel.channel_points_custom_reward_redemption.add", {
+    id: "redeem-input", user_name: "Ada", user_id: "u-12", user_input: "  Blue 💙  ",
+    reward: { id: "r-8", title: "Colour" },
+  }, "redeem-input", "message-input");
+  assertEqual([event.userInput, event.userId, latest.userId, event.rewardId, event.redemptionId],
+    ["  Blue 💙  ", "u-12", "u-12", "r-8", "redeem-input"], "viewer text and identity survive EventSub");
+  for (const phase of ["begin", "progress", "end"]) {
+    const votes = phase === "begin" ? 0 : phase === "progress" ? 4 : 7;
+    const { event: poll } = await receive("channel.poll." + phase, {
+      id: "p1", title: "Choice?", status: phase === "end" ? "completed" : undefined,
+      choices: [{ id: "a", title: "A", votes, channel_points_votes: votes ? 2 : 0 }, { id: "b", title: "B", votes }],
+    }, "poll-" + phase);
+    assertEqual([poll.status, poll.pollId, poll.choices, poll.totalVotes, poll.choiceResults[0].channelPointsVotes, poll.endStatus],
+      [phase, "p1", ["A", "B"], votes * 2, votes ? 2 : 0, phase === "end" ? "completed" : null], "poll totals and tied result");
+  }
+  for (const phase of ["begin", "progress", "lock", "end"]) {
+    const winner = phase === "end" ? "blue" : null;
+    const { event: prediction } = await receive("channel.prediction." + phase, {
+      id: "p2", title: "Winner?", status: winner ? "resolved" : undefined, winning_outcome_id: winner,
+      outcomes: [{ id: "red", title: "Red" }, { id: "blue", title: "Blue", users: 3, channel_points: 500 }],
+    }, "prediction-" + phase);
+    const blue = prediction.outcomeResults[1];
+    assertEqual([prediction.status, prediction.predictionId, blue.id, blue.users, blue.channelPoints, prediction.winningOutcomeId],
+      [phase, "p2", "blue", 3, 500, winner], "prediction outcome and winner");
+  }
+}
+
 async function checkRewardPicker(desktop, twitch) {
   const calls = () => twitch.requests.filter(r => r.path.startsWith("/helix/channel_points/"));
   const before = calls().length;
@@ -462,13 +500,27 @@ export default async function run() {
       { action: "obs.scene.switch", resource: "obs/scene/*", effect: "allow" },
       { action: "obs.state.read", resource: "obs", effect: "allow" },
       { action: "twitch.chat.read", resource: "twitch/chat", effect: "allow" },
+      { action: "twitch.events.read", resource: "twitch/events", effect: "allow" },
       { action: "twitch.poll.manage", resource: "twitch/poll", effect: "allow" },
       { action: "twitch.prediction.manage", resource: "twitch/prediction", effect: "allow" },
       { action: "twitch.points.manage", resource: "twitch/points", effect: "allow" },
     ];
     writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+    const steps = [
+      { event: { type: "custom", name: "simulate-prediction", payload: {} }, expect: [{ path: "mode", equals: "locked:RESOLVED" }] },
+      { event: { type: "custom", name: "twitch.redemption", payload: {
+        redemptionId: "practice-1", userId: "viewer-1", userName: "Ada", userInput: "blue", rewardId: "r1", reward: "Colour",
+      } }, expect: [{ path: "observed", equals: "practice-1" }] },
+    ];
+    writeFileSync(join(fixtureDest, "logic.test.ts"), "export const scenarios = " + JSON.stringify([{ id: "activity", steps }]) + ";");
     const validation = await desktop.rpc("goofs.validate", { goofId: "outward-denied" });
-    assert(validation.ok === true, "the live OBS fixture validates");
+    assert(validation.ok === true, "the live OBS fixture validates: " + JSON.stringify(validation.errors ?? []));
+    const simulation = await desktop.rpc("runner.scenario", { goofId: "outward-denied" });
+    assert(simulation.ok && simulation.results.length === 1,
+      "offline activity scenario passes: " + JSON.stringify(simulation.results[0]?.failures));
+    const practice = simulation.results[0].finalState;
+    assertEqual([practice.mode, JSON.parse(practice.result).latest.payload.userInput],
+      ["locked:RESOLVED", "blue"], "offline prediction lifecycle and redemption input");
     await desktop.rpc("instances.create", { goofId: "outward-denied", id: "live-obs" });
     await desktop.rpc("instances.start", { instanceId: "live-obs" });
     const journalBefore = (await desktop.rpc("obs.status", {})).journal.length;
@@ -696,6 +748,7 @@ export default async function run() {
       assert(!state.state.denied, "twitch op " + op + " succeeded: " + state.state.error);
       return JSON.parse(state.state.result);
     };
+    await checkTwitchActivity(desktop, twitch);
     const chatHistory = await runTwitchOp("chat.read", { limit: 20 });
     assert(chatHistory.messages.some((message) => message.author === "viewer" && message.body === "!hello"), "live Twitch chat history cache serves EventSub chat messages");
     const createdPoll = await runTwitchOp("poll.manage", { action: "create", title: "Choice?", options: ["A", "B"], durationSeconds: 60 });
