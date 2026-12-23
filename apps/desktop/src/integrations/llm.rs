@@ -913,6 +913,12 @@ impl LlmService {
         self.check_gateway_url(&managed.base_url)?;
         let token = self.secret(&managed.session_secret_key)?;
         let payload = gateway_request(&self.config.model, request, messages, request_id)?;
+        let conversation = self
+            .context
+            .session_id
+            .as_deref()
+            .or(self.context.job_id.as_deref())
+            .and_then(|id| safe_diagnostic_token(id, 128));
         let versioned = !request.tools.is_empty() || messages.iter().any(uses_tool_fields);
         let route = if versioned {
             "v2/gateway/llm/complete"
@@ -924,10 +930,11 @@ impl LlmService {
         let model = self.config.model.clone();
         let estimated = request.estimate();
         run_blocking(async move {
-            let response = client
-                .post(&url)
-                .bearer_auth(token.as_str())
-                .json(&payload)
+            let mut call = client.post(&url).bearer_auth(token.as_str()).json(&payload);
+            if let Some(id) = conversation {
+                call = call.header("x-goofs-conversation", id);
+            }
+            let response = call
                 .send()
                 .await
                 .map_err(|error| LlmError::Transport(transport_message(&error)))?;

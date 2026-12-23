@@ -84,7 +84,7 @@ export default async function run() {
         GOOFS_DIAGNOSTICS: "1",
       },
     });
-    const base = server.base;
+    let base = server.base;
     const pubKey = publicKeyFromSeed(seedHex);
 
     const request = async (method, path, options = {}) => {
@@ -233,13 +233,13 @@ export default async function run() {
     assertEqual(replayRow.cachedInputTokens, undefined, "a replay repeats no provider cache figure");
     const ledgerCountAfterReplay = ledger.body.entries.length;
 
-    const nativeCall = (key, history, path = "/v2/gateway/llm/complete") => request("POST", path, {
-      headers: liveAuth,
+    const nativeCall = (key, history, path = "/v2/gateway/llm/complete", headers = liveAuth, prompt = llmBody.input.messages) => request("POST", path, {
+      headers,
       body: {
         ...llmBody, model: path.startsWith("/v2/") ? "DeepSeek-Flash" : llmBody.model,
         requestId: "req-native-" + key, idempotencyKey: "idem-native-" + key,
         input: {
-          ...llmBody.input, messages: [...llmBody.input.messages, ...history],
+          ...llmBody.input, messages: [...prompt, ...history],
           tools: [{ name: "fixture_write", parameters: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } } } }],
         },
       },
@@ -652,6 +652,30 @@ export default async function run() {
     assertEqual(recoveredSession.status, 200, "the refreshed session token answers after purge");
 
     await waitFor(() => server.proc.exitCode === null, { timeout: 1000, label: "server still running" });
+    await server.stop();
+    server = await startServer({
+      databaseUrl: postgres.url(databaseName), signingKeyHex: seedHex, createDatabase: false,
+      env: {
+        LLM_PROVIDER: "opencode-go", OPENCODE_GO_KEY_FILE: "/unused/in/test-mode",
+        LLM_API_KEY: "unrelated-provider", LLM_MODEL: "fake-llm-fail", LLM_REASONING_EFFORT: "high",
+        TTS_BASE_URL: "http://127.0.0.1:" + ttsVendorPort,
+      },
+    });
+    base = server.base;
+    const go = (await authorize("state-go")).token;
+    const conversation = "agent-session-42";
+    const goHeaders = { authorization: "Bearer " + go.sessionToken, "x-goofs-conversation": conversation };
+    const tag = createHash("sha256").update(go.accountId + "\n" + conversation).digest("hex");
+    const goCall = (key, history) => nativeCall(key, history, "/v2/gateway/llm/complete", goHeaders, [{ role: "user", content: tag }]);
+    const goFirst = await goCall("go-first", []);
+    assertEqual(goFirst.status, 200, "Go overrides the default provider and sends an account-scoped conversation tag");
+    assertEqual(goFirst.body.output.toolCalls, calls, "Go preserves native calls");
+    const goNext = await goCall("go-next", [assistant, result]);
+    assertEqual(goNext.body.output.text, "paired", "Go keeps the conversation across tool turns");
+    const speech = await request("POST", "/v1/gateway/tts/speak", {
+      headers: goHeaders, body: { ...ttsBody, requestId: "req-go-tts", idempotencyKey: "idem-go-tts" },
+    });
+    assertEqual(speech.status, 200, "Go leaves speech routing independent");
   } finally {
     if (server) await server.stop();
     postgres.stop();

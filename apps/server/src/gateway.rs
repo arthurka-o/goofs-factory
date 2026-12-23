@@ -293,7 +293,9 @@ fn safe_model(value: &str) -> bool {
 }
 
 fn effective_effort<'a>(config: &'a Config, model: Option<&str>, native: bool) -> &'a str {
-    if native && model.is_some_and(|model| model.eq_ignore_ascii_case("DeepSeek-Flash")) {
+    if config.opencode_go
+        || native && model.is_some_and(|model| model.eq_ignore_ascii_case("DeepSeek-Flash"))
+    {
         "none"
     } else {
         config.llm_reasoning_effort.as_deref().unwrap_or("default")
@@ -1317,13 +1319,20 @@ async fn run(
     }
     let in_flight = InFlightGuard {
         runtime: state.gateway.clone(),
-        key: key.clone(),
+        key,
     };
+    let conversation = headers
+        .get("x-goofs-conversation")
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| !s.is_empty() && s.len() <= 128)
+        .unwrap_or(&request.request_id);
+    let session_tag =
+        crate::crypto::sha256_hex(format!("{}\n{conversation}", session.account_id).as_bytes());
     execute(
         state,
         &session.account_id,
         request,
-        key,
+        session_tag,
         ctx,
         in_flight,
         concurrency,
@@ -1335,7 +1344,7 @@ async fn execute(
     state: &Arc<AppState>,
     account_id: &str,
     request: GatewayRequest,
-    key: String,
+    session_tag: String,
     ctx: DiagCtx,
     in_flight: InFlightGuard,
     concurrency: ConcurrencyGuard,
@@ -1403,7 +1412,7 @@ async fn execute(
     tokio::spawn(async move {
         let mut cancel_rx = cancel_rx;
         let outcome = tokio::select! {
-            result = call_upstream(&task_state, &request, native) => Outcome::Finished(result),
+            result = call_upstream(&task_state, &request, native, &session_tag) => Outcome::Finished(result),
             _ = result_tx.closed() => Outcome::ClientGone,
             signal = cancel_rx.changed() => if signal.is_ok() { Outcome::Cancelled } else { Outcome::ClientGone },
         };
@@ -1418,6 +1427,7 @@ async fn execute(
         .await;
         lock(&task_state.gateway.cancel).remove(&cancel_key);
         drop(reservation_guard);
+        let key = in_flight.key.clone();
         drop(in_flight);
         if let Ok(result) = &response {
             task_state.gateway.remember(key, result);
@@ -2439,6 +2449,7 @@ async fn call_upstream(
     state: &AppState,
     request: &GatewayRequest,
     native: bool,
+    session_tag: &str,
 ) -> Result<UpstreamOutput, UpstreamError> {
     match &request.input {
         GatewayInput::LlmComplete { messages, tools } => {
@@ -2448,6 +2459,7 @@ async fn call_upstream(
                 messages,
                 tools.as_deref().unwrap_or_default(),
                 native,
+                session_tag,
             )
             .await
         }
@@ -2463,6 +2475,7 @@ async fn call_llm(
     messages: &[GatewayMessage],
     tools: &[GatewayTool],
     native: bool,
+    session_tag: &str,
 ) -> Result<UpstreamOutput, UpstreamError> {
     let vendor = &state.config.llm;
     let url = vendor_url(vendor, state, "/test/upstream/llm", "/v1/chat/completions")?;
@@ -2477,7 +2490,9 @@ async fn call_llm(
         "stream": false,
     });
     // DeepSeek-Flash defaults to thinking, but v2 cannot replay reasoning across tool turns.
-    if native && request.model.eq_ignore_ascii_case("DeepSeek-Flash") {
+    if state.config.opencode_go {
+        body["thinking"] = json!({"type": "disabled"});
+    } else if native && request.model.eq_ignore_ascii_case("DeepSeek-Flash") {
         body["reasoning_effort"] = serde_json::json!("none");
     } else if let Some(effort) = &state.config.llm_reasoning_effort {
         body["reasoning_effort"] = serde_json::Value::String(effort.clone());
@@ -2500,6 +2515,14 @@ async fn call_llm(
         );
     }
     let mut call = state.http.post(url).json(&body);
+    if state.config.opencode_go {
+        call = call
+            .header(
+                "user-agent",
+                concat!("goofs-server/", env!("CARGO_PKG_VERSION")),
+            )
+            .header("x-opencode-session", session_tag);
+    }
     if let Some(key) = &vendor.api_key {
         call = call.bearer_auth(key);
     }

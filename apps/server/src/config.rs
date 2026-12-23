@@ -7,6 +7,8 @@ use std::time::Duration;
 use thiserror::Error;
 use url::Url;
 
+pub const GO_MODEL: &str = "deepseek-v4.1-flash";
+const GO_BASE: &str = "https://opencode.ai/inference/go/openai/v1";
 const DEFAULT_BIND: &str = "127.0.0.1:8787";
 const DEFAULT_DATABASE_URL: &str = "postgres://postgres@127.0.0.1:5432/goofs_factory";
 /// Stripe's real API. A different base URL means a test or fake Stripe.
@@ -86,6 +88,7 @@ pub struct Config {
     pub signing_key_path: Option<PathBuf>,
     pub library_dir: Option<PathBuf>,
     pub library_release_id: Option<String>,
+    pub opencode_go: bool,
     pub llm: VendorConfig,
     pub tts: VendorConfig,
     pub fake_upstream: bool,
@@ -208,6 +211,49 @@ impl Config {
             })?,
             None => test_mode,
         };
+        let opencode_go = match optional("LLM_PROVIDER", "").as_deref() {
+            None | Some("default") => false,
+            Some("opencode-go") => true,
+            _ => {
+                return Err(ConfigError::Invalid {
+                    name: "LLM_PROVIDER",
+                    reason: "default or opencode-go".into(),
+                });
+            }
+        };
+        // Go has a dedicated credential and a pinned origin. Keep the default provider available for rollback.
+        let (base_url, api_key, models, llm_model) = if opencode_go {
+            let (base, key) = if test_mode && fake_upstream {
+                (None, None)
+            } else {
+                let invalid = || ConfigError::Invalid {
+                    name: "OPENCODE_GO_KEY_FILE",
+                    reason: "a readable file with one API key".into(),
+                };
+                let path = optional("OPENCODE_GO_KEY_FILE", "").ok_or_else(invalid)?;
+                let secret = std::fs::read_to_string(path).map_err(|_| invalid())?;
+                let key = secret.trim();
+                if key.is_empty() || !key.bytes().all(|b| b.is_ascii_graphic()) {
+                    return Err(invalid());
+                }
+                (Some(GO_BASE.to_string()), Some(key.to_string()))
+            };
+            (
+                base,
+                key,
+                vec![GO_MODEL.to_string()],
+                Some(GO_MODEL.to_string()),
+            )
+        } else {
+            (
+                optional("LLM_BASE_URL", "")
+                    .map(|value| normalize_url("LLM_BASE_URL", &value))
+                    .transpose()?,
+                optional("LLM_API_KEY", ""),
+                model_list(env("GATEWAY_LLM_MODELS"), test_mode, TEST_LLM_MODELS)?,
+                optional("LLM_MODEL", ""),
+            )
+        };
         let spend_limit_cents = integer("SPEND_LIMIT_CENTS", 0, 100_000_000, 1000)?;
 
         Ok(Self {
@@ -229,12 +275,11 @@ impl Config {
             signing_key_path: optional("SIGNING_KEY_PATH", "--signing-key").map(PathBuf::from),
             library_dir: optional("LIBRARY_DIR", "--library-dir").map(PathBuf::from),
             library_release_id: optional("LIBRARY_RELEASE_ID", ""),
+            opencode_go,
             llm: VendorConfig {
-                base_url: optional("LLM_BASE_URL", "")
-                    .map(|value| normalize_url("LLM_BASE_URL", &value))
-                    .transpose()?,
-                api_key: optional("LLM_API_KEY", ""),
-                models: model_list(env("GATEWAY_LLM_MODELS"), test_mode, TEST_LLM_MODELS)?,
+                base_url,
+                api_key,
+                models,
                 price_micro_cents_per_unit: integer(
                     "LLM_PRICE_MICROCENTS_PER_UNIT",
                     0,
@@ -260,7 +305,7 @@ impl Config {
                 integer("GATEWAY_FAKE_DELAY_MS", 0, 600_000, 1500)? as u64
             ),
             llm_max_output_tokens: integer("LLM_MAX_OUTPUT_TOKENS", 1, 1_000_000, 4096)?,
-            llm_model: optional("LLM_MODEL", ""),
+            llm_model,
             llm_reasoning_effort: optional("LLM_REASONING_EFFORT", "")
                 .map(|value| {
                     let lower = value.to_ascii_lowercase();
@@ -322,7 +367,7 @@ impl Config {
         "goofs-server [--bind ADDR] [--database-url URL] [--public-url URL] [--kill-switch]\n\
          \x20            [--test-mode] [--create-database] [--signing-key PATH] [--library-dir DIR]\n\
          \x20            [--print-ready] [--version] [--help]\n\n\
-         Flags override the environment. Every setting and its default is listed in README.md.\n"
+         Flags override the environment. LLM_PROVIDER=opencode-go reads OPENCODE_GO_KEY_FILE; default uses LLM_BASE_URL.\n"
     }
 }
 
