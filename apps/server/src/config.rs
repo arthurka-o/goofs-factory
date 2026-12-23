@@ -88,6 +88,9 @@ pub struct Config {
     pub signing_key_path: Option<PathBuf>,
     pub library_dir: Option<PathBuf>,
     pub library_release_id: Option<String>,
+    pub beta_inference_enabled: bool,
+    pub beta_billing_day: i64,
+    pub beta_billing_second_utc: i64,
     pub opencode_go: bool,
     pub llm: VendorConfig,
     pub tts: VendorConfig,
@@ -275,6 +278,10 @@ impl Config {
             signing_key_path: optional("SIGNING_KEY_PATH", "--signing-key").map(PathBuf::from),
             library_dir: optional("LIBRARY_DIR", "--library-dir").map(PathBuf::from),
             library_release_id: optional("LIBRARY_RELEASE_ID", ""),
+            beta_inference_enabled: env("BETA_INFERENCE_ENABLED").as_deref() == Some("true")
+                && opencode_go,
+            beta_billing_day: integer("BETA_BILLING_DAY", 1, 31, 30)?,
+            beta_billing_second_utc: integer("BETA_BILLING_SECOND_UTC", 0, 86399, 43910)?,
             opencode_go,
             llm: VendorConfig {
                 base_url,
