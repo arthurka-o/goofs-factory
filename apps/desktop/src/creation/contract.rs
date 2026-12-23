@@ -61,6 +61,14 @@ pub struct ContractItem {
     pub status: ContractItemStatus,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct VisualChange {
+    /// Concrete streamer-facing art direction for this build.
+    pub direction: String,
+    /// Broad redesigns should change the composition; targeted edits can retain it.
+    pub redesign: bool,
+}
+
 /// A revisioned contract of one creation job or goof.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,6 +84,8 @@ pub struct Contract {
     /// Whether the goof draws viewer-facing graphics; absent on legacy contracts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub viewer_overlay: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visual_change: Option<VisualChange>,
     pub items: Vec<ContractItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_at: Option<i64>,
@@ -262,6 +272,7 @@ impl Contract {
             description,
             platforms,
             viewer_overlay: None,
+            visual_change: None,
             items: Vec::new(),
             approved_at: None,
             acceptance_digest: None,

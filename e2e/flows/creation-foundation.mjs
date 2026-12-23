@@ -148,7 +148,7 @@ export default async function run() {
     const interrupted = await desktop.rpc("creation.get", { jobId: restartJob.id });
     assert(interrupted.stage === "interrupted", "an active job is marked interrupted after a restart");
     const resumed = await desktop.rpc("creation.resume", { jobId: restartJob.id });
-    assert(resumed.stage === "interpreting" && !resumed.result, "an interrupted job resumes at its saved stage");
+    assertEqual([resumed.stage, resumed.result], [restartJob.stage, restartJob.result], "resuming restores the saved stage and draft metadata");
     const restored = await desktop.rpc("creation.get", { jobId: started.id });
     assert(restored.stage === "interrupted" && restored.contract.acceptanceDigest, "a contract and frozen acceptance survive a restart");
     assert(restored.contract.viewerOverlay === false, "the approved viewer setting survives edits and restart");

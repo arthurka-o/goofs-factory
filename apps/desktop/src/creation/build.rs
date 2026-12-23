@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::contract::fingerprint_bytes;
-use crate::goofs::candidate::StageOptions;
+use crate::goofs::candidate::{CandidateReport, StageOptions};
 use crate::goofs::error::{GoofError, GoofResult};
 use crate::goofs::fsutil;
 use crate::goofs::hooks::PreviewCapture;
@@ -37,6 +37,17 @@ pub fn system_prompt(revision: bool, view_sdk: &str) -> String {
 }
 
 fn overlay_brief(contract: &Contract) -> String {
+    if let Some(change) = &contract.visual_change {
+        let scope = if change.redesign {
+            "Redesign the composition. Read the current view, identify the main viewer cue and rebuild its shape, hierarchy and supporting details around the approved motif. Make the difference obvious at stream scale across relevant states; a palette swap alone is insufficient."
+        } else {
+            "Apply the precise requested edit and retain the surrounding composition."
+        };
+        return format!(
+            "Approved art direction: {}\n{scope} Preserve transparency, participation instructions, timing, privacy and every existing interaction unless explicitly changed below. For styling alone edit the viewer presentation only.",
+            change.direction
+        );
+    }
     match contract.viewer_overlay {
         Some(false) => {
             format!("No viewer graphics. Put controls and status in the streamer panel only. Keep the entire view module exactly:\n{EMPTY_VIEW}")
@@ -236,13 +247,73 @@ fn review_overlay(
     Ok(None)
 }
 
+fn review_change(
+    base: &CandidateReport,
+    next: &CandidateReport,
+    redesign: bool,
+) -> Option<&'static str> {
+    if base.checks.view_bundle.as_ref()?.digest == next.checks.view_bundle.as_ref()?.digest {
+        return Some(
+            "The compiled view is unchanged. Implement the approved direction in the viewer component.",
+        );
+    }
+    let states = &next.preview.as_ref()?.states;
+    let mut visible = false;
+    let mut changed = false;
+    let mut measured = false;
+    let mut reshaped = false;
+    for old in &base.preview.as_ref()?.states {
+        let Some(new) = states
+            .iter()
+            .find(|state| state.label == old.label && state.source == old.source)
+        else {
+            continue;
+        };
+        if old.overlay.as_ref()?.visible_pixels == 0 {
+            if new.overlay.as_ref()?.visible_pixels > 0 {
+                return Some(
+                    "A hidden state now draws graphics. Preserve the existing visibility conditions.",
+                );
+            }
+            continue;
+        }
+        visible = true;
+        if new.overlay.as_ref()?.visible_pixels == 0 {
+            return Some(
+                "A previously visible preview became empty. Restore its content and visibility conditions.",
+            );
+        }
+        if old.screenshot != new.screenshot {
+            changed = true;
+            if redesign
+                && let Some((different, total)) = crate::goofs::preview::changed_edges(old, new)
+            {
+                measured = true;
+                // Ignore small accent edits when the brief calls for a new composition.
+                reshaped |= different * 10 >= total && different > 0;
+            }
+        }
+    }
+    if redesign && visible && !changed {
+        return Some(
+            "The visible previews still look identical. Apply the approved direction to the rendered states.",
+        );
+    }
+    if measured && !reshaped {
+        return Some(
+            "The preview retains nearly all original edges. Recompose the focal graphic, type scale and spacing around the approved motif; preserve behaviour.",
+        );
+    }
+    None
+}
+
 /// Verifies one candidate against the frozen acceptance and the contract items.
 pub fn verify_candidate(
     goofs: &GoofService,
     candidate_id: &str,
     contract: &Contract,
 ) -> GoofResult<VerifyReport> {
-    verify_candidate_for(goofs, candidate_id, contract, None)
+    verify_candidate_for(goofs, candidate_id, contract, None, None)
 }
 
 /// Verifies a candidate, guarding unchanged scenarios when revising a target goof.
@@ -251,6 +322,7 @@ pub fn verify_candidate_for(
     candidate_id: &str,
     contract: &Contract,
     base_contract: Option<&Contract>,
+    visual_base: Option<&CandidateReport>,
 ) -> GoofResult<VerifyReport> {
     let candidate = goofs.candidate(candidate_id)?;
     let source = read_acceptance(&candidate.source)?;
@@ -416,7 +488,16 @@ pub fn verify_candidate_for(
                 preview,
                 contract.viewer_overlay != Some(false),
                 &checked.source,
-            );
+            )
+            .map(|failure| {
+                failure.or_else(|| {
+                    review_change(
+                        visual_base?,
+                        report,
+                        contract.visual_change.as_ref()?.redesign,
+                    )
+                })
+            });
             let mut frames = preview
                 .into_iter()
                 .flat_map(|capture| &capture.states)

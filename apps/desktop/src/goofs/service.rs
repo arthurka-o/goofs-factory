@@ -455,7 +455,12 @@ impl GoofService {
         })
     }
 
-    fn check_scratch(&self, record: &GoofRecord, studio_only: bool) -> GoofResult<Candidate> {
+    fn check_scratch(
+        &self,
+        record: &GoofRecord,
+        studio_only: bool,
+        seed: u64,
+    ) -> GoofResult<Candidate> {
         let candidate = self
             .inner
             .candidates
@@ -474,6 +479,7 @@ impl GoofService {
         }
         let options = StageOptions {
             studio_only,
+            seed,
             base_contract: accepted_contract(self.inner.records_storage(), &record.id)?
                 .map(|accepted| accepted.contract),
             ..StageOptions::default()
@@ -520,7 +526,7 @@ impl GoofService {
         record: &GoofRecord,
         read: impl FnOnce(&Candidate) -> GoofResult<T>,
     ) -> GoofResult<T> {
-        let candidate = self.check_scratch(record, true)?;
+        let candidate = self.check_scratch(record, true, 0)?;
         let result = (|| {
             if candidate.status != CandidateStatus::Ready
                 || candidate.report.tree_sha256 != record.tree_sha256
@@ -539,9 +545,17 @@ impl GoofService {
 
     /// Validates a goof without touching it.
     pub fn validate(&self, goof_id: &str) -> GoofResult<ValidationReport> {
+        self.validate_with_seed(goof_id, 0)
+    }
+
+    pub(crate) fn validate_with_seed(
+        &self,
+        goof_id: &str,
+        seed: u64,
+    ) -> GoofResult<ValidationReport> {
         self.runtime_consent(goof_id)?;
         let record = self.record(goof_id)?;
-        let candidate = self.check_scratch(&record, false)?;
+        let candidate = self.check_scratch(&record, false, seed)?;
         let mut report_data = candidate.report.clone();
         let mut status = candidate.status;
         let manifest = match self.generated_manifest(&candidate) {
@@ -722,7 +736,7 @@ impl GoofService {
     /// Exports a goof as a deterministic `.goof` archive.
     pub fn export(&self, goof_id: &str, out: Option<&Path>) -> GoofResult<ExportResult> {
         let record = self.record(goof_id)?;
-        let candidate = self.check_scratch(&record, false)?;
+        let candidate = self.check_scratch(&record, false, 0)?;
         let result = (|| -> GoofResult<ExportResult> {
             let report = &candidate.report;
             let contract = report.state_contract.clone().ok_or_else(|| {

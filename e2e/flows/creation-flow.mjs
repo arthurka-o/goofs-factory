@@ -744,7 +744,7 @@ async function caseBuildRepairAndDeniedTestWrite() {
       const session = await desktop.rpc("agent.session.get", { sessionId: done.result.sessionId });
       assert(session.kind === "build", "the build ran in a build-kind session");
       assert(
-        session.messages.some((message) => message.role === "tool" && message.content.includes("acceptance test path is locked")),
+        session.messages.some((message) => message.role === "tool" && message.content.includes("logic.test.ts is locked")),
         "writing the acceptance test file is denied in the build session"
       );
       assert(
@@ -1294,6 +1294,71 @@ async function caseNonRetryableFailure() {
 }
 
 
+async function caseVisualRevision() {
+  const direction = "Frame the score as a racing bib with a slanted stripe, oversized digits and a compact chat label.";
+  const view = (body) => ({
+    tool: "write_file", path: "view.tsx",
+    content: `export default function View({ state }: { state: { score: number } }) { return ${body}; }\n`,
+  });
+  const original = '<div style={{ color: "#ffffff" }}>Chat {state.score}</div>';
+  const redesigned = `<div style={{ position: "absolute", bottom: 60, left: 60, background: "#18243d",
+    borderLeft: "14px solid #ff9040", transform: "skewX(-8deg)", padding: "12px 32px", color: "#ffffff" }}>
+    <div style={{ fontSize: 24, letterSpacing: 4 }}>CHAT</div>
+    <strong style={{ fontSize: 80 }}>{state.score}</strong>
+  </div>`;
+  const finish = { tool: "finish", summary: "Score overlay ready", caveats: [] };
+  const logic = { tool: "write_file", path: "logic.ts", content: FIXED_LOGIC };
+  await withDesktop(
+    {
+      interpret: [
+        { ...contractAnswer(), viewerOverlay: true },
+        { outcome: "delta", viewerOverlay: true },
+        { expectPrompt: ["previous answer was rejected", "use visualChange for styling"], outcome: "delta", visualChange: { direction, redesign: true } },
+        { outcome: "delta", visualChange: { direction: "Change just the stripe to lime.", redesign: false } },
+      ],
+      acceptance: [{ source: TWO_CHAT_TEST }],
+    },
+    [
+      { tool_calls: [logic, view(original), finish] },
+      { tool_calls: [{ ...logic, content: FIXED_LOGIC.replace('"counting"', '"idle"') }, finish] },
+      { tool_calls: [view(original.replace("#ffffff", "#00ffff")), finish] },
+      { tool_calls: [view(redesigned), finish] },
+      { tool_calls: [view(redesigned.replace("#ff9040", "#bfff40")), finish] },
+    ],
+    async (desktop, profile) => {
+      async function approve(job) {
+        const ready = await waitStage(desktop, job.id, "awaiting_contract");
+        await desktop.rpc("creation.approve", { jobId: job.id });
+        const done = await waitStage(desktop, job.id, ["done", "failed"], 90000);
+        assert(done.stage === "done", "visual build delivers: " + JSON.stringify(done.error));
+        return { ready, done };
+      }
+      const initial = await approve(await desktop.rpc("creation.start", { description: "Put a chat counter on stream." }));
+      const goofId = initial.done.result.goofId;
+      const dir = join(profile, "workspace", "goofs", goofId);
+      const before = readFileSync(join(dir, "logic.ts"), "utf8");
+      const { ready, done } = await approve(await desktop.rpc("creation.revise", { goofId, message: "Give the counter a fresh look." }));
+      assert(ready.contract.revision === initial.done.contract.revision + 1 && !ready.contract.approvedAt,
+        "an unchanged visibility flag requires a corrected proposal and fresh approval");
+      assert(ready.result.review.some(m => m.text === direction), "approval includes the actual design proposal");
+      assertEqual(done.contract.items, initial.done.contract.items, "styling keeps every approved item");
+      assert(done.contract.acceptanceDigest === initial.done.contract.acceptanceDigest, "styling reuses the frozen scenarios");
+      assert(readFileSync(join(dir, "logic.ts"), "utf8") === before, "a passing but unrelated state change stays locked");
+      const session = await desktop.rpc("agent.session.get", { sessionId: done.result.sessionId });
+      assert(session.messages.some(m => m.role === "tool" && m.content.includes("logic.ts is locked")), "the builder sees which file is protected");
+      assert(session.messages.some(m => m.role === "user" && m.content.includes(direction)), "builder receives the approved direction");
+      const { events } = await desktop.rpc("creation.events", { jobId: done.id });
+      const rounds = events.filter(e => e.kind === "verification").map(e => e.payload);
+      assert(events.some(e => e.kind === "acceptance_reused") && rounds.length === 3 && rounds.every(r => r.testsOk)
+        && rounds[0].failures.some(f => f.includes("compiled view")) && rounds[1].failures.some(f => f.includes("original edges"))
+        && rounds[2].ok, "visible redesign repairs no-op and palette-only attempts: " + JSON.stringify(rounds));
+      const detail = await approve(await desktop.rpc("creation.revise", { goofId, message: "Only change the stripe to lime." }));
+      assert(detail.done.contract.acceptanceDigest === done.contract.acceptanceDigest &&
+        readFileSync(join(dir, "view.tsx"), "utf8").includes("#bfff40"), "a targeted color change passes without a redesign");
+    }
+  );
+}
+
 async function caseOverlayReview() {
   const view = (body) => {
     const props = body.startsWith("state.") ? "{ state }: { state: { score: number } }" : "";
@@ -1684,12 +1749,13 @@ async function caseCreationUi() {
         "naming the draft needs no separate model call"
       );
       await desktop.rpc("ui.click", { target: "Open goof" });
-      const studio = await waitUi(
+      await waitUi(
         (snap) => snap.screen === "Goof Studio" && snap.focus.goofId === "chats-raise-the-score",
         "open created goof",
         15000
       );
-      assert(studio.texts.includes("Ask for a change"), "the studio shows the change card");
+      await desktop.rpc("ui.click", { target: "role:button:Configure" });
+      const studio = await waitUi(snap => snap.texts.includes("Ask for a change"), "Configure offers revisions", 5000);
       assert(
         !studio.texts.includes("A new panel version is ready") &&
           !studio.texts.includes("This goof includes a control panel"),
@@ -1900,6 +1966,7 @@ export default async function run() {
   await caseModelRetryAndLength();
   await caseNonRetryableFailure();
   await caseOverlayReview();
+  await caseVisualRevision();
   await caseManualBingoControl();
   await caseCreationNarrowLayout();
   await caseCreationUi();

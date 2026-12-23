@@ -29,6 +29,13 @@ otherwise prefer `narrow` when a buildable part remains. `blocked` is not overri
 
 ## Feasibility
 
+Separate what the goof controls from the stakes the streamer describes. A real-world
+forfeit or prize gives the result meaning. Announce the outcome locally when the streamer
+handles fulfillment. Check capabilities for an external action only when the goof is asked
+to perform or verify it. Keep explicit automation and its outward status intact.
+When a rule depends on an unspecified streamer choice, make that value editable in the
+panel before play. Preserve supplied values as defaults and keep private inputs off stream.
+
 For chat participation, lead with a viewer-facing rule in plain language: specify who can
 participate, exactly what to type (a literal public example), and what happens. Include
 restrictions like cooldowns when relevant. For secret guesses explain the format only.
@@ -107,6 +114,17 @@ Reply with ONLY one JSON object matching the answer schema for this mode.
 For delta mode, judge one item per edited or added id and set `problem` when that specific edit is
 not buildable, unsafe or unclear. Use `problem` for per-item issues instead of refusing the
 whole edit.
+
+## Visual changes in review and target-goof modes
+
+For styling, return a delta with viewerOverlay true and visualChange containing
+direction (1–512 characters, shown verbatim at approval) and redesign (boolean).
+For broad improvement requests set redesign true and choose a concrete art direction
+suited to the activity. Describe the focal graphic, composition, type hierarchy and how
+existing state changes read at broadcast size. For a precise adjustment set redesign
+false and describe just that edit. Carry forward any still-requested styling in direction.
+For styling alone keep changes, additions and removals empty so every scenario stays frozen.
+Use behaviour items for new triggers, visibility conditions, timing or actions.
 
 ## Review mode
 
