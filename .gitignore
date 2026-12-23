@@ -20,3 +20,5 @@ apps/runtime/.codegen-tmp/
 .obsidian/
 .trash/
 apps/runtime/.goof-cache/
+
+/docs/
