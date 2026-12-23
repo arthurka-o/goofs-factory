@@ -1,7 +1,8 @@
 {
   "Checking beta access…": "Проверяем доступ к бета-версии…",
   "Closed beta": "Закрытая бета-версия",
-  "Connect the Twitch account you stream with. We’ll check your access and ask for an invite code if needed.": "Подключите аккаунт Twitch, с которого ведёте трансляции. Мы проверим доступ и при необходимости попросим код приглашения.",
+  "Beta access verified": "Доступ к бета-версии подтверждён",
+  "Connect the Twitch account you stream with. Goofs Factory verifies your Twitch token and saves your Twitch ID and login to track beta access and usage.": "Подключите аккаунт Twitch, с которого ведёте трансляции. Goofs Factory проверит токен Twitch и сохранит ваш ID и логин для проверки доступа и учёта расхода лимита.",
   "Confirm on Twitch": "Подтвердите вход в Twitch",
   "Enter this code at twitch.tv/activate. This window will continue automatically.": "Введите этот код на twitch.tv/activate. Вход завершится автоматически.",
   "Enter your invite code": "Введите код приглашения",

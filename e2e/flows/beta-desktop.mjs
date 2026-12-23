@@ -2,9 +2,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { startServer } from "../lib/server.mjs";
+import { startPostgres } from "../lib/postgres.mjs";
 import { startDesktop } from "../lib/desktop.mjs";
 import { startFakeTwitch } from "../lib/fake-services.mjs";
-import { assert, assertEqual, assertFieldCentered, waitFor } from "../lib/util.mjs";
+import { assert, assertEqual, assertFieldCentered, freePort, sha256Hex, waitFor } from "../lib/util.mjs";
 
 export default async function run() {
   const profile = mkdtempSync(join(tmpdir(), "goofs-beta-"));
@@ -56,17 +58,17 @@ export default async function run() {
     }
     reply(404);
   });
-  let desktop;
+  let desktop, backend, pg;
   try {
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
     const env = {
-      GOOFS_FILE_SECRETS: "1", GOOFS_TEST_BETA_PORT: String(server.address().port),
+      GOOFS_WORKSPACE: join(profile, "workspace"), GOOFS_FILE_SECRETS: "1", GOOFS_TEST_BETA_PORT: String(server.address().port),
       GOOFS_SERVER_URL: "http://127.0.0.1:1", GOOFS_TEST_LLM_ROUTES: "",
       GOOFS_TWITCH_CLIENT_ID: twitch.clientId, GOOFS_TWITCH_OAUTH_URL: twitch.oauthUrl,
       GOOFS_TWITCH_HELIX_URL: twitch.helixUrl, GOOFS_TWITCH_EVENTSUB_URL: twitch.eventSubUrl,
     };
     const start = async () => {
-      desktop = await startDesktop({ profile, testMode: false, env });
+      desktop = await startDesktop({ profile, testMode: false, port: await freePort(), env });
       await desktop.rpc("ui.start");
     };
     const screen = (label, condition) => waitFor(async () => {
@@ -120,8 +122,34 @@ export default async function run() {
     await click("Connect Twitch");
     await ready();
     assertEqual(checks, 3, "returning Twitch account signs in without a second invite");
+    await desktop.close({ keepProfile: true });
+    desktop = null;
+    pg = await startPostgres();
+    backend = await startServer({
+      databaseUrl: pg.url("beta_connected"),
+      env: {
+        BETA_TWITCH_CLIENT_ID: twitch.clientId, TEST_TWITCH_PORT: new URL(twitch.oauthUrl).port,
+        GATEWAY_FAKE_UPSTREAM: "true", LLM_PROVIDER: "opencode-go", BETA_INFERENCE_ENABLED: "true",
+      },
+    });
+    const seed = await fetch(backend.base + "/test/beta/invites", {
+      method: "POST", headers: { "content-type": "application/json", "x-test-key": backend.testControlKey },
+      body: JSON.stringify({ seed: sha256Hex("betaconnected") }),
+    });
+    assertEqual(seed.status, 200, "seed integration invite");
+    env.GOOFS_TEST_BETA_PORT = new URL(backend.base).port;
+    await start();
+    await text("Enter your invite code");
+    await enter("BetaConnected");
+    await click("Redeem code");
+    await ready();
+    const completion = await desktop.rpc("llm.complete", { prompt: "hello managed beta" });
+    assert(completion.mode === "managed" && completion.text.includes("deepseek-v4.1-flash"),
+      "the real beta server accepts the desktop session and serves the metered fake provider");
   } finally {
     await desktop?.close();
+    await backend?.stop();
+    pg?.stop();
     await twitch.close();
     server.close();
     rmSync(profile, { recursive: true, force: true });

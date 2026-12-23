@@ -439,6 +439,9 @@ export async function startFakeTwitch(options = {}) {
         res.writeHead(status, { "content-type": "application/json" });
         res.end(JSON.stringify(value));
       };
+      if (path === "/oauth2/validate" && req.headers.authorization === "Bearer device-token") {
+        return json(200, { client_id: clientId, user_id: userId, login: userName, expires_in: 3600 });
+      }
       if (path === "/oauth2/token") {
         if (body?.grant_type === "refresh_token") {
           return json(200, {

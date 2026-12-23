@@ -225,7 +225,7 @@ impl ServerAuthorization {
 pub struct ServerClient {
     storage: Storage,
     secrets: Arc<dyn SecretStore>,
-    http: reqwest::Client,
+    http: Result<reqwest::Client, String>,
     resources: std::path::PathBuf,
 }
 
@@ -244,12 +244,7 @@ impl ServerClient {
         secrets: Arc<dyn SecretStore>,
         resources: std::path::PathBuf,
     ) -> Self {
-        let http = http_client(Duration::from_secs(15)).unwrap_or_else(|_| {
-            if beta_url().is_some() {
-                panic!("could not initialize beta HTTP client");
-            }
-            reqwest::Client::new()
-        });
+        let http = http_client(Duration::from_secs(15));
         Self {
             storage,
             secrets,
@@ -356,7 +351,7 @@ impl ServerClient {
     pub(crate) fn exchange_beta(&self, access: String, invite: String) -> Result<(), BetaError> {
         let base = beta_url().ok_or(BetaError::Unavailable)?;
         let _guard = SESSION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let http = self.http.clone();
+        let http = self.http.clone().map_err(|_| BetaError::Unavailable)?;
         let token = run_blocking(async move {
             let mut body = json!({});
             if !invite.trim().is_empty() {
@@ -472,7 +467,7 @@ impl ServerClient {
             super::support::encode_query(&state),
         );
         let url = format!("{}/v1/auth/authorize?{query}", base);
-        let http = self.http.clone();
+        let http = self.http.clone().map_err(ServerError::Transport)?;
         let answer = run_blocking(async move {
             let response = http
                 .get(&url)
@@ -531,7 +526,7 @@ impl ServerClient {
     ) -> Result<AccountStatus, ServerError> {
         let base = self.base_url()?;
         let url = join_url(&base, "/v1/auth/token");
-        let http = self.http.clone();
+        let http = self.http.clone().map_err(ServerError::Transport)?;
         let body = json!({
             "code": code,
             "codeVerifier": verifier,
@@ -573,7 +568,7 @@ impl ServerClient {
             .ok_or_else(|| ServerError::NotConfigured("no refresh token is stored".to_string()))?;
         let base = self.base_url()?;
         let url = join_url(&base, "/v1/auth/refresh");
-        let http = self.http.clone();
+        let http = self.http.clone().map_err(ServerError::Transport)?;
         let body = json!({ "refreshToken": refresh_token });
         let outcome = run_blocking(async move {
             let response = http
@@ -654,7 +649,7 @@ impl ServerClient {
             .ok_or(ServerError::Unauthorized)?;
         let base = self.base_url()?;
         let url = join_url(&base, "/v1/auth/session");
-        let http = self.http.clone();
+        let http = self.http.clone().map_err(ServerError::Transport)?;
         let value = run_blocking(async move {
             let response = http
                 .get(&url)
@@ -714,9 +709,9 @@ impl ServerClient {
         }
         if let Some(token) = token
             && let Ok(base) = self.base_url()
+            && let Ok(http) = self.http.clone()
         {
             let url = join_url(&base, "/v1/auth/logout");
-            let http = self.http.clone();
             let _ = run_blocking(async move {
                 let _ = http.post(&url).bearer_auth(token).send().await;
             });
@@ -752,7 +747,7 @@ impl ServerClient {
     pub fn library_index(&self) -> Result<Value, ServerError> {
         let base = self.base_url()?;
         let url = join_url(&base, "/v1/library");
-        let http = self.http.clone();
+        let http = self.http.clone().map_err(ServerError::Transport)?;
         let value = run_blocking(async move {
             let response = http
                 .get(&url)
@@ -781,7 +776,7 @@ impl ServerClient {
     /// Downloads one server artifact, enforcing the size, https/loopback and byte limits.
     pub fn download(&self, url: &str, max_bytes: u64) -> Result<Vec<u8>, ServerError> {
         validate_artifact_url(url)?;
-        let http = self.http.clone();
+        let http = self.http.clone().map_err(ServerError::Transport)?;
         let url = url.to_string();
         let limit = max_bytes.clamp(1, MAX_ARTIFACT_BYTES);
         run_blocking(async move {
@@ -972,7 +967,7 @@ impl ServerClient {
             "arch": update_arch(),
             "channel": channel,
         });
-        let http = self.http.clone();
+        let http = self.http.clone().map_err(ServerError::Transport)?;
         let manifest = run_blocking(async move {
             let response = http
                 .post(&url)

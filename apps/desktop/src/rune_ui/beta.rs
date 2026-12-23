@@ -37,7 +37,7 @@ pub(super) fn account(state: &Ui, pal: &Pal) -> El {
                 .color(pal.text_muted),
         )
         .child(
-            text(tr("Managed gateway ready"))
+            text(tr("Beta access verified"))
                 .font(UI)
                 .color(pal.success_fg),
         )
@@ -72,7 +72,7 @@ pub(super) fn view(state: &Ui, pal: &Pal, width: f32) -> El {
         BetaStep::Checking | BetaStep::Ready => ("Checking beta access…", ""),
         BetaStep::Connect => (
             "Closed beta",
-            "Connect the Twitch account you stream with. We’ll check your access and ask for an invite code if needed.",
+            "Connect the Twitch account you stream with. Goofs Factory verifies your Twitch token and saves your Twitch ID and login to track beta access and usage.",
         ),
         BetaStep::Device => (
             "Confirm on Twitch",
