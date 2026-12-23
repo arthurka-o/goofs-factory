@@ -203,6 +203,7 @@ export default function View({ state }: { state: State }) {
 const GOOF_JSON =
   JSON.stringify(
     {
+      goofApi: 1,
       id: GOOF_ID,
       name: "Phrase Revision",
       description: "Reveals a secret phrase with a five-second countdown and stops the stream once when live mode is on.",

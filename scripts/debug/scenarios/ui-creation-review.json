@@ -99,9 +99,13 @@
           "goofId": "chats-raise-the-score"
         },
         "texts": [
-          "Ask for a change"
+          "Configure"
         ]
       }
+    },
+    {
+      "op": "click",
+      "target": "role:button:Configure"
     },
     {
       "op": "click",

@@ -791,6 +791,14 @@ async function caseValidationFeedbackAndMetrics() {
       const done = await waitStage(desktop, started.id, "done");
       const trace = await desktop.rpc("creation.trace", { jobId: started.id });
       const events = trace.events;
+      const suite = join(desktop.profile, "benchmark.json");
+      writeFileSync(suite, JSON.stringify([{
+        id: "scripted-repair", prompt: "chats raise the score", jobId: started.id,
+        checks: [{ expect: "Each chat message adds one point", pass: null }],
+      }]));
+      const { report } = await runCreation(["suite", suite], { profile: desktop.profile });
+      assert(report.completed === 1 && report.runs[0].failedVerifications === 1, "suite records repaired builds");
+      assert(report.unreviewedCompleted === 1 && report.behaviorPassed === 0, "building alone cannot pass a behavior check");
       const failedVerification = events.filter((event) => event.kind === "verification" && !event.payload.ok);
       assert(failedVerification.length === 1, "the malformed initialState fails one verifier round");
       assert(
@@ -1689,7 +1697,8 @@ async function caseCreationUi() {
         "open created goof",
         15000
       );
-      assert(studio.texts.includes("Ask for a change"), "the studio shows the change card");
+      await desktop.rpc("ui.click", { target: "role:button:Configure" });
+      await waitUi(snap => snap.texts.includes("Ask for a change") && snap.texts.includes("Rename"), "Studio configuration actions", 5000);
       assert(
         !studio.texts.includes("A new panel version is ready") &&
           !studio.texts.includes("This goof includes a control panel"),
@@ -1706,7 +1715,7 @@ async function caseCreationUi() {
         "goof renamed",
         10000
       );
-      assert(renamed.texts.includes("Score Keeper"), "the studio header shows the new goof name");
+      assert(renamed.texts.includes("Configure Score Keeper"), "the studio header shows the new goof name");
       const renamedManifest = JSON.parse(readFileSync(join(desktop.profile, "workspace", "goofs", "chats-raise-the-score", "goof.json"), "utf8"));
       assert(renamedManifest.name === "Score Keeper", "renaming the goof updates goof.json");
       const invalidRename = await desktop.rpc("goofs.rename", { goofId: "chats-raise-the-score", name: "   " }).then(() => null, (error) => error);
