@@ -1,5 +1,7 @@
 //! The `goofs-factory` binary.
 
+#![cfg_attr(beta_windows, windows_subsystem = "windows")]
+
 use std::process::ExitCode;
 
 use goofs_desktop::Cli;
