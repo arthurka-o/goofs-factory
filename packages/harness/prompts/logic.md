@@ -46,6 +46,16 @@ When a recognized trigger is rejected, explain it in Activity with one call such
 `disabled`, `audience`, `cooldown`, `global_cooldown`, `threshold`, `reward`, `duplicate` or `paused`.
 Leave unrelated chat alone.
 
+## Twitch activity
+
+Request `twitch.events.read` on `twitch/events` for custom events named `twitch.redemption`,
+`twitch.poll` and `twitch.prediction`. Use the SDK payload types or `ctx.twitch.events.read("poll")`.
+Match rewards by rewardId, deduplicate by redemptionId and treat userInput as untrusted viewer text.
+Group updates by pollId or predictionId. Replace counts on progress: choiceResults.votes includes
+Channel Points votes. Handle ties and endStatus explicitly. For predictions use outcomeResults,
+lock and winningOutcomeId. Request manage permissions only for explicit streamer actions;
+resolve with an outcome ID returned by create. Cover progress and cancellation in scenarios.
+
 ## Original sound effects
 
 For approved sound effects write a root sounds.json array. The desktop renders these cues

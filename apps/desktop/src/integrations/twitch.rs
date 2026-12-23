@@ -174,9 +174,18 @@ impl TwitchEventKind {
             TwitchEventKind::StreamOffline => vec!["stream.offline"],
             TwitchEventKind::Follow => vec!["channel.follow"],
             TwitchEventKind::Gift => vec!["channel.subscription.gift"],
-            TwitchEventKind::Poll => vec!["channel.poll.begin", "channel.poll.end"],
+            TwitchEventKind::Poll => vec![
+                "channel.poll.begin",
+                "channel.poll.progress",
+                "channel.poll.end",
+            ],
             TwitchEventKind::Prediction => {
-                vec!["channel.prediction.begin", "channel.prediction.end"]
+                vec![
+                    "channel.prediction.begin",
+                    "channel.prediction.progress",
+                    "channel.prediction.lock",
+                    "channel.prediction.end",
+                ]
             }
         }
     }
@@ -295,6 +304,12 @@ pub enum TwitchEvent {
         message: String,
     },
     Redemption {
+        #[serde(rename = "redemptionId")]
+        redemption_id: String,
+        #[serde(rename = "userId")]
+        user_id: String,
+        #[serde(rename = "userInput")]
+        user_input: String,
         channel: String,
         user: String,
         reward: String,
@@ -319,16 +334,36 @@ pub enum TwitchEvent {
         anonymous: bool,
     },
     Poll {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
         channel: String,
         title: String,
         status: String,
         choices: Vec<String>,
+        #[serde(rename = "pollId")]
+        poll_id: String,
+        #[serde(rename = "choiceResults")]
+        choice_results: Vec<Value>,
+        #[serde(rename = "totalVotes")]
+        total_votes: u64,
+        #[serde(rename = "endStatus")]
+        end_status: Option<String>,
     },
     Prediction {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
         channel: String,
         title: String,
         status: String,
         outcomes: Vec<String>,
+        #[serde(rename = "predictionId")]
+        prediction_id: String,
+        #[serde(rename = "outcomeResults")]
+        outcome_results: Vec<Value>,
+        #[serde(rename = "winningOutcomeId")]
+        winning_outcome_id: Option<String>,
+        #[serde(rename = "endStatus")]
+        end_status: Option<String>,
     },
 }
 
@@ -2021,6 +2056,15 @@ fn normalize_event_parts(
         }
         "channel.channel_points_custom_reward_redemption.add" => Some(TwitchEvent::Redemption {
             channel,
+            redemption_id: event
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .or(event_id)
+                .unwrap_or_default()
+                .to_owned(),
+            user_id: string_field(event, "user_id"),
+            user_input: string_field(event, "user_input"),
             user: first_non_empty(event, &["user_name", "user_login"]),
             reward: event
                 .get("reward")
@@ -2037,45 +2081,105 @@ fn normalize_event_parts(
             channel,
             user: first_non_empty(event, &["user_name", "user_login"]),
         }),
-        "channel.poll.begin" | "channel.poll.end" => Some(TwitchEvent::Poll {
-            channel,
-            title: string_field(event, "title"),
-            status: if subscription_type.ends_with("begin") {
-                "begin".to_string()
-            } else {
-                "end".to_string()
-            },
-            choices: event
-                .get("choices")
-                .and_then(|choices| choices.as_array())
-                .map(|choices| {
-                    choices
-                        .iter()
-                        .map(|choice| string_field(choice, "title"))
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default(),
-        }),
-        "channel.prediction.begin" | "channel.prediction.end" => Some(TwitchEvent::Prediction {
-            channel,
-            title: string_field(event, "title"),
-            status: if subscription_type.ends_with("begin") {
-                "begin".to_string()
-            } else {
-                "end".to_string()
-            },
-            outcomes: event
-                .get("outcomes")
-                .and_then(|outcomes| outcomes.as_array())
-                .map(|outcomes| {
-                    outcomes
-                        .iter()
-                        .map(|outcome| string_field(outcome, "title"))
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default(),
-        }),
+        "channel.poll.begin"
+        | "channel.poll.progress"
+        | "channel.poll.end"
+        | "channel.prediction.begin"
+        | "channel.prediction.progress"
+        | "channel.prediction.lock"
+        | "channel.prediction.end" => {
+            let phase = subscription_type.rsplit('.').next()?;
+            Some(activity_event(
+                channel,
+                subscription_type.starts_with("channel.poll."),
+                phase,
+                event,
+                event_id,
+            ))
+        }
         _ => None,
+    }
+}
+
+pub(crate) fn activity_event(
+    channel: String,
+    poll: bool,
+    phase: &str,
+    event: &Value,
+    message_id: Option<&str>,
+) -> TwitchEvent {
+    let title = string_field(event, "title");
+    let status = phase.to_owned();
+    let end_status = (phase == "end")
+        .then(|| first_non_empty(event, &["endStatus", "status"]))
+        .filter(|s| !s.is_empty() && s != "end");
+    let key = if poll { "choices" } else { "outcomes" };
+    let entries = event
+        .get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    let mut titles = Vec::new();
+    let mut results = Vec::new();
+    let mut total_votes = 0u64;
+    for entry in entries {
+        let title = entry
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| string_field(entry, "title"));
+        let id = string_field(entry, "id");
+        let count = |key: &str, alias: &str| {
+            entry
+                .get(key)
+                .or_else(|| entry.get(alias))
+                .and_then(Value::as_u64)
+                .unwrap_or_default()
+        };
+        let result = if poll {
+            let votes = entry["votes"].as_u64().unwrap_or_default();
+            total_votes = total_votes.saturating_add(votes);
+            json!({
+                "title": title, "id": id, "votes": votes,
+                "channelPointsVotes": count("channel_points_votes", "channelPointsVotes"),
+            })
+        } else {
+            json!({
+                "title": title, "id": id, "color": string_field(entry, "color"),
+                "users": entry["users"].as_u64().unwrap_or_default(),
+                "channelPoints": count("channel_points", "channelPoints"),
+            })
+        };
+        results.push(result);
+        titles.push(title);
+    }
+    let id = message_id.map(str::to_owned);
+    if poll {
+        TwitchEvent::Poll {
+            channel,
+            title,
+            status,
+            choices: titles,
+            choice_results: results,
+            total_votes,
+            end_status,
+            poll_id: first_non_empty(event, &["pollId", "id"]),
+            id,
+        }
+    } else {
+        let winning_outcome_id = (phase == "end")
+            .then(|| first_non_empty(event, &["winning_outcome_id", "winningOutcomeId"]))
+            .filter(|s| !s.is_empty());
+        TwitchEvent::Prediction {
+            channel,
+            title,
+            status,
+            outcomes: titles,
+            outcome_results: results,
+            winning_outcome_id,
+            end_status,
+            prediction_id: first_non_empty(event, &["predictionId", "id"]),
+            id,
+        }
     }
 }
 
@@ -2458,6 +2562,9 @@ pub fn deterministic_event(kind: TwitchEventKind) -> TwitchEvent {
         TwitchEventKind::Redemption => TwitchEvent::Redemption {
             channel: "goofs".to_string(),
             user: "viewer".to_string(),
+            redemption_id: String::new(),
+            user_id: "sim:viewer".into(),
+            user_input: String::new(),
             reward: "Hydrate".to_string(),
             reward_id: String::new(),
         },
@@ -2478,17 +2585,19 @@ pub fn deterministic_event(kind: TwitchEventKind) -> TwitchEvent {
             tier: "1000".to_string(),
             anonymous: false,
         },
-        TwitchEventKind::Poll => TwitchEvent::Poll {
-            channel: "goofs".to_string(),
-            title: "Which goof?".to_string(),
-            status: "begin".to_string(),
-            choices: vec!["Rock".to_string(), "Paper".to_string()],
-        },
-        TwitchEventKind::Prediction => TwitchEvent::Prediction {
-            channel: "goofs".to_string(),
-            title: "Who wins?".to_string(),
-            status: "begin".to_string(),
-            outcomes: vec!["Red".to_string(), "Blue".to_string()],
-        },
+        TwitchEventKind::Poll => activity_event(
+            "goofs".into(),
+            true,
+            "begin",
+            &json!({"id":"sim-poll","title":"Which goof?","choices":["Rock","Paper"]}),
+            None,
+        ),
+        TwitchEventKind::Prediction => activity_event(
+            "goofs".into(),
+            false,
+            "begin",
+            &json!({"id":"sim-prediction","title":"Who wins?","outcomes":["Red","Blue"]}),
+            None,
+        ),
     }
 }

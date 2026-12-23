@@ -94,6 +94,8 @@ pub struct TestHost {
     calls: Mutex<Vec<RecordedCall>>,
     counters: Mutex<BTreeMap<String, u64>>,
     events: Mutex<std::collections::VecDeque<Value>>,
+    polls: Mutex<Vec<Value>>,
+    predictions: Mutex<Vec<Value>>,
 }
 
 impl TestHost {
@@ -105,16 +107,23 @@ impl TestHost {
             calls: Mutex::new(Vec::new()),
             counters: Mutex::new(BTreeMap::new()),
             events: Mutex::default(),
+            polls: Mutex::default(),
+            predictions: Mutex::default(),
         }
     }
 
-    #[cfg(feature = "rune-ui")]
     pub(crate) fn remember_twitch(&self, kind: &str, payload: &Value) {
         let mut events = self.events.lock().unwrap_or_else(|e| e.into_inner());
         if events.len() >= 40 {
             events.pop_front();
         }
-        events.push_back(json!({"kind":kind,"id":payload["id"],"userName":payload["userName"],"amount":payload["amount"],"atMs":payload["atMs"],"payload":payload}));
+        let mut event = json!({"kind": kind, "payload": payload});
+        for key in ["id", "userId", "userName", "amount", "atMs"] {
+            if let Some(value) = payload.get(key) {
+                event[key] = value.clone();
+            }
+        }
+        events.push_back(event);
     }
 
     #[cfg(feature = "rune-ui")]
@@ -205,6 +214,11 @@ impl SimulationHost for TestHost {
                 "code": "played",
                 "cue": asset,
             }),
+            HostEffect::Twitch { binding, args }
+                if binding == "twitch.poll.manage" || binding == "twitch.prediction.manage" =>
+            {
+                return self.manage_activity(binding, args);
+            }
             HostEffect::Twitch { binding, args } => self.simulate_twitch(binding, args),
             HostEffect::SetState { .. }
             | HostEffect::Emit { .. }
@@ -222,6 +236,96 @@ impl SimulationHost for TestHost {
 }
 
 impl TestHost {
+    fn manage_activity(&self, binding: &str, args: &Value) -> Result<Value, SimulationError> {
+        let poll = binding == "twitch.poll.manage";
+        let mut records = if poll { &self.polls } else { &self.predictions }
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let invalid = |message: &str| SimulationError::new("invalid_request", message);
+        let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
+        let action = text("action").to_ascii_lowercase();
+        if matches!(action.as_str(), "read" | "list") {
+            return Ok(if poll {
+                json!({"polls":*records})
+            } else {
+                json!({"predictions":*records})
+            });
+        }
+        let id = text(if poll { "pollId" } else { "predictionId" });
+        if id.is_empty() && matches!(action.as_str(), "" | "create") {
+            let title = if poll || !text("title").is_empty() {
+                text("title")
+            } else {
+                text("question")
+            };
+            let names = args[if poll { "options" } else { "outcomes" }]
+                .as_array()
+                .ok_or_else(|| invalid("missing choices"))?;
+            if title.trim().is_empty()
+                || names.len() < 2
+                || names
+                    .iter()
+                    .any(|name| name.as_str().is_none_or(|s| s.trim().is_empty()))
+            {
+                return Err(invalid("a title and at least two choices are required"));
+            }
+            let id = self.next_id(if poll { "poll" } else { "prediction" });
+            let choices: Vec<_> = names
+                .iter()
+                .enumerate()
+                .map(|(i, name)| json!({"id":format!("{id}-{}",i+1),"title":name}))
+                .collect();
+            let mut record = json!({"id":id,"title":title,"status":"ACTIVE"});
+            record[if poll { "choices" } else { "outcomes" }] = json!(choices);
+            records.push(record);
+            let mut result = json!({"id":id,"state":"open","status":"ACTIVE"});
+            if !poll {
+                result["outcomes"] = json!(choices);
+            }
+            return Ok(result);
+        }
+        let record = records
+            .iter_mut()
+            .find(|r| r["id"] == id)
+            .ok_or_else(|| invalid("unknown poll or prediction id"))?;
+        let status = text("status").to_ascii_lowercase();
+        let op = if status.is_empty() {
+            action.as_str()
+        } else {
+            status.as_str()
+        };
+        let (status, state) = match (poll, op) {
+            (true, "archive" | "archived") => ("ARCHIVED", "archived"),
+            (true, "" | "end" | "terminate" | "terminated") => ("TERMINATED", "closed"),
+            (false, "lock" | "locked") => ("LOCKED", "locked"),
+            (false, "cancel" | "canceled" | "cancelled") => ("CANCELED", "closed"),
+            (false, "" | "end" | "resolve" | "resolved") => ("RESOLVED", "closed"),
+            _ => return Err(invalid("unknown activity action")),
+        };
+        if record["status"] != "ACTIVE"
+            && !(record["status"] == "LOCKED" && status != "LOCKED"
+                || record["status"] == "TERMINATED" && status == "ARCHIVED")
+        {
+            return Err(invalid("invalid activity transition"));
+        }
+        let mut result = json!({"id":id,"status":status,"state":state});
+        if status == "RESOLVED" {
+            let winner = text("winningOutcomeId");
+            if !record["outcomes"]
+                .as_array()
+                .is_some_and(|items| items.iter().any(|item| item["id"] == winner))
+            {
+                return Err(invalid(
+                    "winningOutcomeId must identify a prediction outcome",
+                ));
+            }
+            record["winning_outcome_id"] = json!(winner);
+            result["winningOutcomeId"] = json!(winner);
+        }
+        record["status"] = json!(status);
+        Ok(result)
+    }
+
     fn simulate_twitch(&self, binding: &str, args: &Value) -> Value {
         match binding {
             "twitch.chat.read" => {
@@ -272,14 +376,6 @@ impl TestHost {
                         .collect(),
                 )
             }
-            "twitch.poll.manage" => json!({
-                "id": self.next_id("poll"),
-                "state": "open",
-            }),
-            "twitch.prediction.manage" => json!({
-                "id": self.next_id("prediction"),
-                "state": "open",
-            }),
             "twitch.points.manage" => json!({
                 "granted": true,
                 "balance": 0,
@@ -376,6 +472,9 @@ impl ScenarioRunner {
             if let Some(event) = &step.event {
                 match host_event_from_sdk(event, clock) {
                     Ok(host_event) => {
+                        if let HostEvent::Twitch { kind, payload } = &host_event {
+                            host.remember_twitch(kind, payload);
+                        }
                         if let Err(error) = runner.push_event(host_event) {
                             failures.push(format!("step {index}: {}", error.tag()));
                             break;
@@ -600,6 +699,31 @@ pub fn host_event_from_sdk(value: &Value, at_ms: i64) -> Result<HostEvent, Scena
                 "generation": value.get("generation").cloned().unwrap_or(json!(0)),
             }),
         }),
+        "custom"
+            if value["name"]
+                .as_str()
+                .is_some_and(|name| name.starts_with("twitch.")) =>
+        {
+            let kind = value["name"]
+                .as_str()
+                .unwrap_or_default()
+                .trim_start_matches("twitch.")
+                .to_owned();
+            let mut payload = value["payload"].clone();
+            if let Some(fields) = payload.as_object_mut() {
+                fields.entry("atMs").or_insert(json!(at_ms));
+                fields
+                    .entry("id")
+                    .or_insert_with(|| json!(format!("sim-{kind}-{at_ms}")));
+                if kind == "redemption" {
+                    let id = fields.get("redemptionId").unwrap_or(&fields["id"]).clone();
+                    fields.insert("id".into(), id.clone());
+                    fields.insert("redemptionId".into(), id);
+                    fields.entry("userInput").or_insert(json!(""));
+                }
+            }
+            Ok(HostEvent::Twitch { kind, payload })
+        }
         "custom" => Ok(HostEvent::Custom {
             name: value
                 .get("name")

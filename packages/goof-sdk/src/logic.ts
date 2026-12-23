@@ -183,7 +183,57 @@ export type TwitchEventKind =
   | "raid"
   | "redemption"
   | "cheer"
-  | "follow";
+  | "follow"
+  | "gift"
+  | "stream.online"
+  | "stream.offline"
+  | "poll"
+  | "prediction";
+
+export type TwitchRedemptionPayload = {
+  readonly id: string;
+  readonly redemptionId: string;
+  readonly userId: string;
+  readonly userName: string;
+  readonly userInput: string;
+  readonly rewardId: string;
+  readonly reward: string;
+  readonly atMs: number;
+};
+
+export type TwitchPollPayload = {
+  readonly id: string;
+  readonly pollId: string;
+  readonly title: string;
+  readonly status: "begin" | "progress" | "end";
+  readonly endStatus: string | null;
+  readonly choices: string[];
+  readonly choiceResults: {
+    id: string; title: string; votes: number; channelPointsVotes: number;
+  }[];
+  readonly totalVotes: number;
+  readonly atMs: number;
+};
+
+export type TwitchPredictionPayload = {
+  readonly id: string;
+  readonly predictionId: string;
+  readonly title: string;
+  readonly status: "begin" | "progress" | "lock" | "end";
+  readonly endStatus: string | null;
+  readonly outcomes: string[];
+  readonly outcomeResults: {
+    id: string; title: string; users: number; channelPoints: number; color: string;
+  }[];
+  readonly winningOutcomeId: string | null;
+  readonly atMs: number;
+};
+
+type TwitchActivity = {
+  redemption: TwitchRedemptionPayload;
+  poll: TwitchPollPayload;
+  prediction: TwitchPredictionPayload;
+};
 
 export interface TwitchEvent {
   readonly id: string;
@@ -206,7 +256,7 @@ export interface TwitchPollInput {
 
 export interface TwitchPollResult {
   readonly id?: string;
-  readonly state: "open" | "closed" | "archived";
+  readonly state?: "open" | "closed" | "archived";
   readonly status?: string;
   readonly polls?: readonly JsonValue[];
 }
@@ -224,10 +274,10 @@ export interface TwitchPredictionInput {
 
 export interface TwitchPredictionResult {
   readonly id?: string;
-  readonly state: "open" | "locked" | "closed";
+  readonly state?: "open" | "locked" | "closed";
   readonly status?: string;
-  readonly winningOutcomeId?: string;
-  readonly outcomes?: readonly JsonValue[];
+  readonly winningOutcomeId?: string | null;
+  readonly outcomes?: readonly { id: string; title: string }[];
   readonly predictions?: readonly JsonValue[];
 }
 
@@ -388,6 +438,10 @@ export interface TwitchBindings {
     read(): Promise<TwitchStreamState>;
   };
   readonly events: {
+    read<K extends keyof TwitchActivity>(kind: K): Promise<readonly (TwitchEvent & {
+      readonly kind: K;
+      readonly payload: TwitchActivity[K];
+    })[]>;
     read(kind?: TwitchEventKind): Promise<readonly TwitchEvent[]>;
   };
   readonly poll: {

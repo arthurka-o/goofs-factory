@@ -2000,7 +2000,10 @@ impl TwitchRuntime {
         let helix = service.helix();
         match binding {
             "twitch.events.read" => {
-                let kind = args.get("kind").and_then(Value::as_str);
+                let kind = args
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .or_else(|| args.as_str());
                 Ok(self.recent_events(kind))
             }
             "twitch.chat.send" | "chat.send" => {
@@ -2621,52 +2624,42 @@ impl TwitchRuntime {
                     *from = value.to_string();
                 }
             }
-            TwitchEvent::Poll {
-                title,
-                status,
-                choices,
-                ..
-            } => {
-                if let Some(value) = params.get("title").and_then(Value::as_str) {
-                    *title = value.to_string();
+            TwitchEvent::Poll { .. } | TwitchEvent::Prediction { .. } => {
+                let mut data = serde_json::to_value(&event).unwrap_or_default();
+                if let Some(fields) = params.as_object() {
+                    for (key, value) in fields {
+                        data[key] = value.clone();
+                    }
                 }
-                if let Some(value) = params.get("status").and_then(Value::as_str) {
-                    *status = value.to_string();
-                }
-                if let Some(values) = params.get("choices").and_then(Value::as_array) {
-                    *choices = values
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect();
-                }
-            }
-            TwitchEvent::Prediction {
-                title,
-                status,
-                outcomes,
-                ..
-            } => {
-                if let Some(value) = params.get("title").and_then(Value::as_str) {
-                    *title = value.to_string();
-                }
-                if let Some(value) = params.get("status").and_then(Value::as_str) {
-                    *status = value.to_string();
-                }
-                if let Some(values) = params.get("outcomes").and_then(Value::as_array) {
-                    *outcomes = values
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect();
-                }
+                event = crate::integrations::twitch::activity_event(
+                    "goofs".into(),
+                    kind == TwitchEventKind::Poll,
+                    data["status"].as_str().unwrap_or("begin"),
+                    &data,
+                    params.get("id").and_then(Value::as_str),
+                );
             }
             TwitchEvent::StreamOnline { .. } | TwitchEvent::StreamOffline { .. } => {}
         }
         if let TwitchEvent::Redemption {
-            reward, reward_id, ..
+            reward,
+            reward_id,
+            redemption_id,
+            user_id,
+            user_input,
+            user,
+            ..
         } = &mut event
         {
+            *redemption_id = param_text(params, &["redemptionId", "id"])
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            *user_id = param_text(params, &["userId"])
+                .unwrap_or_else(|| format!("sim:{}", user.to_lowercase()));
+            *user_input = params
+                .get("userInput")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .into();
             if let Some(value) = params
                 .get("reward")
                 .or_else(|| params.get("title"))
@@ -2754,7 +2747,12 @@ fn twitch_event_parts(event: &TwitchEvent) -> (String, Value, Value) {
     let mut payload = serde_json::to_value(event).unwrap_or(Value::Null);
     let at_ms = now_ms();
     let id = match event {
-        TwitchEvent::ChatMessage { id: Some(id), .. } if !id.is_empty() => id.to_string(),
+        TwitchEvent::ChatMessage { id: Some(id), .. }
+        | TwitchEvent::Poll { id: Some(id), .. }
+        | TwitchEvent::Prediction { id: Some(id), .. }
+        | TwitchEvent::Redemption {
+            redemption_id: id, ..
+        } if !id.is_empty() => id.to_string(),
         _ => format!("twitch-{}", uuid::Uuid::new_v4()),
     };
     let user = match event {
@@ -2779,7 +2777,7 @@ fn twitch_event_parts(event: &TwitchEvent) -> (String, Value, Value) {
         object.insert("id".to_string(), json!(id));
         object.insert("atMs".to_string(), json!(at_ms));
     }
-    let normalized = json!({
+    let mut normalized = json!({
         "id": id,
         "kind": short,
         "userName": user,
@@ -2787,6 +2785,9 @@ fn twitch_event_parts(event: &TwitchEvent) -> (String, Value, Value) {
         "atMs": at_ms,
         "payload": payload,
     });
+    if let Some(user_id) = payload.get("userId") {
+        normalized["userId"] = user_id.clone();
+    }
     (short, payload, normalized)
 }
 
@@ -2986,7 +2987,6 @@ impl DesktopServices {
         let instances_sink = instances.clone();
         let twitch_sink: TwitchEventSink = Arc::new(move |event| {
             let (short, payload, normalized) = twitch_event_parts(&event);
-            let _ = instances_sink.deliver_twitch_event(&short, payload);
             let mut guard = recent_sink
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -2995,6 +2995,8 @@ impl DesktopServices {
                 let excess = guard.len() - 128;
                 guard.drain(0..excess);
             }
+            drop(guard);
+            let _ = instances_sink.deliver_twitch_event(&short, payload);
         });
         let twitch = Arc::new(TwitchRuntime::new(&core, Some(twitch_sink), recent)?);
         let server = ServerClient::new(
@@ -4556,13 +4558,11 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
                     object.insert(key.clone(), value.clone());
                 }
             }
-            let mut payload = event_value.clone();
-            if let Some(object) = payload.as_object_mut() {
-                let user_name = object.get("user").cloned().unwrap_or(Value::Null);
-                object.entry("userName".to_string()).or_insert(user_name);
-                object
-                    .entry("kind".to_string())
-                    .or_insert_with(|| Value::String(short.clone()));
+            let (_, mut payload, _) = twitch_event_parts(&event);
+            if let Some(extra) = extra.as_object() {
+                for (key, value) in extra {
+                    payload[key] = value.clone();
+                }
             }
             let delivered = instances.deliver_twitch_event(&short, payload.clone());
             Ok(json!({
