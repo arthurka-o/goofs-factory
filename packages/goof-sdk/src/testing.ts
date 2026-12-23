@@ -1,88 +1,83 @@
-import type { ControlDescriptor, ControlValue } from "./controls";
-import type { Viewer } from "./viewer";
-import type { PickedId, TwitchTestStepsFor } from "./twitch";
+import type { JsonValue } from "./json.js";
+import type { GoofEvent } from "./logic.js";
 
-/**
- * A test drives a goof from outside, as the streamer and chat do: press a control, post a message, read published state.
- * It never imports `logic.ts` or calls into the goof directly.
- */
-export interface GoofTestCase<TState = unknown, TPicked extends PickedId = never> {
-  /** What is being asserted, in a sentence. Shown as-is when the test fails. */
-  name: string;
-  /** `demonstrates` is ignored by `runGoofTests`: it only labels which approved scenario a case demonstrates, and does not affect whether the case passes. */
-  demonstrates?: number;
-  run(test: GoofTest<TState> & TwitchTestStepsFor<TPicked>): void | Promise<void>;
+/** One assertion on a state path. */
+export interface Expectation {
+  readonly path: string;
+  readonly equals?: JsonValue;
+  readonly exists?: boolean;
+  readonly gt?: number;
+  readonly lt?: number;
 }
 
-/** One line the goof asked the platform to speak. */
-export interface SpokenLine {
-  text: string;
-  /** The speaker name from `SpeakOptions.as`, or `"default"` when it named none. */
-  as: string;
+export interface ScenarioStep {
+  /** Advances the simulated clock to this time, running every timer deadline in order first. */
+  readonly atMs?: number;
+  readonly event?: GoofEvent;
+  readonly expect?: readonly Expectation[];
 }
 
-export interface PlayedClip {
-  controlId: string;
-  gain?: number;
-  loop?: boolean;
+/** An approved scenario with a stable id. */
+export interface Scenario {
+  readonly id: string;
+  readonly description?: string;
+  readonly seed?: number;
+  readonly steps: readonly ScenarioStep[];
 }
 
-/** Every action is async and settles before it resolves: after `await test.say(...)`, any handler it triggered has finished and its published state is readable. */
-export interface GoofTest<TState = unknown> {
-  /** The state as last published — what the overlay would render right now. */
-  state(): TState;
+export interface ScenarioSuite {
+  readonly id: string;
+  readonly scenarios: readonly Scenario[];
+}
 
-  /** What the goof currently declares for the panel. Re-declaring at runtime is normal. */
-  controls(): ControlDescriptor[];
+export interface ScenarioResult {
+  readonly scenarioId: string;
+  readonly ok: boolean;
+  readonly failures: readonly string[];
+}
 
-  /**
-   * `value` matches the control's kind: `null` for a button, the new setting for a toggle or select, the cell id for a grid press.
-   * Returns whether any handler was listening.
-   */
-  press(controlId: string, value?: ControlValue): Promise<boolean>;
+/** The simulated host supplies bindings, a seeded clock and random source, and runs timers as the clock advances. */
+export interface TestHost {
+  readonly seed: number;
+  readonly startAtMs: number;
+  readonly maxSteps: number;
+}
 
-  /**
-   * Messages with the same `from` are one viewer: the same user id and display name every time.
-   * Chat is filtered before the goof sees it, so anything posted here is what the goof receives.
-   */
-  say(text: string, from?: string): Promise<void>;
+export interface RecordedBindingCall {
+  readonly binding: string;
+  readonly args: JsonValue;
+  readonly atMs: number;
+}
 
-  /** Every line spoken so far, oldest first. A goof that says nothing returns an empty list. */
-  spoken(): SpokenLine[];
+export interface TestRunReport {
+  readonly scenarioId: string;
+  readonly ok: boolean;
+  readonly failures: readonly string[];
+  readonly calls: readonly RecordedBindingCall[];
+  readonly finalState: JsonValue;
+}
 
-  /**
-   * A press on an `audio` control is not recorded here; that is the streamer playing.
-   * `goof.audio.play` is a no-op until the control has a clip; assign one with `press()` first.
-   */
-  played(): PlayedClip[];
+export function defineScenario(scenario: Scenario): Scenario {
+  return scenario;
+}
 
-  /** Control ids the goof called `goof.audio.stop` on, oldest first. */
-  audioStopped(): string[];
+export function defineScenarios(suite: ScenarioSuite): ScenarioSuite {
+  return suite;
+}
 
-  /** The opt-in pools, by the command that joins them. */
-  pool(): Record<string, Viewer[]>;
+/** Builds an expectation on a state path. */
+export function expectState(path: string, equals: JsonValue): Expectation {
+  return { path, equals };
+}
 
-  /** Anything the goof wrote through `goof.log`, including warnings the platform raised at it. */
-  logs(): { level: string; message: string }[];
+export function expectGreaterThan(path: string, gt: number): Expectation {
+  return { path, gt };
+}
 
-  /** `random(values)` pins what `goof.random()` returns, in order, cycling past the end of the list. Pin values whenever the outcome under test depends on the draw. */
-  random(values: number[]): void;
+export function expectLessThan(path: string, lt: number): Expectation {
+  return { path, lt };
+}
 
-  /**
-   * `advance` moves `goof.now()` and fires timers due in the window, settling their work before resolving.
-   * `Date` and `setImmediate` read real time; use `goof.now()` and `setTimeout` instead.
-   */
-  advance(ms: number): Promise<void>;
-
-  /** A test never reaches a real model: an unpinned `goof.llm` call gets a canned answer. Pin answers when the goof's behaviour depends on what came back. */
-  llm(answers: (string | object)[]): void;
-
-  /* Twitch steps (`setViewers`, `raid`, `sub`, …) exist only for goofs that picked Twitch; the neutral handle has none. */
-  beat(label: string): Promise<void>;
-
-  /** Fails the test with `message` when `condition` is false. */
-  assert(condition: boolean, message: string): void;
-
-  /** Fails unless `actual` deep-equals `expected`. Reports both when it does. */
-  assertEqual(actual: unknown, expected: unknown, message?: string): void;
+export function expectExists(path: string, exists: boolean): Expectation {
+  return { path, exists };
 }

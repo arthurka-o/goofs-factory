@@ -1,0 +1,17 @@
+{
+  "goofApi": 1,
+  "id": "outward-denied",
+  "name": "Outward Denied",
+  "description": "Attempts outward bindings without permissions to prove the host gate denies them.",
+  "version": "1.0.0",
+  "author": "E2E",
+  "license": "MIT",
+  "entry": "logic.ts",
+  "state": "state.ts",
+  "controls": "controls.ts",
+  "view": "view.tsx",
+  "panel": "panel.tsx",
+  "permissions": [],
+  "integrations": ["obs", "tts", "llm"],
+  "scenarios": ["logic.test.ts"]
+}

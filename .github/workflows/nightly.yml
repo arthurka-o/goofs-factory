@@ -1,0 +1,10 @@
+name: nightly
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  parked:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "nightly soak is parked until release hardening"

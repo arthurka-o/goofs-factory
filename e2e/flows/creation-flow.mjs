@@ -1,0 +1,1906 @@
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { runCreation } from "../../scripts/debug/creation.mjs";
+import { linkProfileResources, startDesktop } from "../lib/desktop.mjs";
+import { assert, assertEqual, assertNoOverflow, expectRpcError, sha256Hex, tempDir, waitFor } from "../lib/util.mjs";
+
+const PROMPT_ITEM = "When a viewer chats, the goof raises its score by one.";
+
+const TWO_CHAT_TEST = `export const scenarios = [
+  {
+    id: "item-1",
+    description: "Each chat message raises the score by one.",
+    seed: 1,
+    steps: [
+      {
+        atMs: 0,
+        event: { type: "chat", message: { id: "m1", author: "alice", body: "hello" } },
+        expect: [{ path: "score", equals: 1 }],
+      },
+      {
+        atMs: 100,
+        event: { type: "chat", message: { id: "m2", author: "bob", body: "yo" } },
+        expect: [{ path: "score", equals: 2 }],
+      },
+    ],
+  },
+];
+`;
+
+const FIXED_LOGIC = `import { defineGoof } from "@goofs/goof-sdk";
+import type { State } from "./state";
+
+export default defineGoof<State>({
+  name: "chat-score",
+  initialState: { score: 0, label: "idle", active: false },
+  async run(ctx) {
+    for (;;) {
+      const event = await ctx.nextEvent();
+      if (!event) break;
+      if (event.type === "chat") {
+        await ctx.setState({ score: ctx.state.score + 1, label: "counting", active: true });
+      }
+    }
+  },
+});
+`;
+
+
+const MALFORMED_LOGIC = `import { defineGoof } from "@goofs/goof-sdk";
+import type { State } from "./state";
+
+function initialActive(): boolean {
+  return false;
+}
+
+export default defineGoof<State>({
+  name: "chat-score",
+  initialState: { score: 0, label: "idle", active: initialActive() },
+  async run(ctx) {
+    for (;;) {
+      const event = await ctx.nextEvent();
+      if (!event) break;
+      if (event.type === "chat") {
+        await ctx.setState({ score: ctx.state.score + 1, label: "counting", active: true });
+      }
+    }
+  },
+});
+`;
+
+const ITEM1_BODY = `{
+    id: "item-1",
+    description: "Each chat message raises the score by one.",
+    seed: 1,
+    steps: [
+      {
+        atMs: 0,
+        event: { type: "chat", message: { id: "m1", author: "alice", body: "hello" } },
+        expect: [{ path: "score", equals: 1 }],
+      },
+      {
+        atMs: 100,
+        event: { type: "chat", message: { id: "m2", author: "bob", body: "yo" } },
+        expect: [{ path: "score", equals: 2 }],
+      },
+    ],
+  }`;
+
+const BASE_REVISION_TEST = `export const scenarios = [
+  ${ITEM1_BODY},
+  {
+    id: "item-2",
+    description: "A chat marks the goof active.",
+    steps: [
+      {
+        atMs: 0,
+        event: { type: "chat", message: { id: "msg", author: "bob", body: "hello" } },
+        expect: [{ path: "active", equals: true }],
+      },
+    ],
+  },
+  {
+    id: "item-3",
+    description: "A first chat raises the score to one.",
+    steps: [
+      {
+        atMs: 0,
+        event: { type: "chat", message: { id: "msg", author: "bob", body: "hello" } },
+        expect: [{ path: "score", equals: 1 }],
+      },
+    ],
+  },
+];
+`;
+
+const REVISION_PROPOSED = `export const scenarios = [
+  ${ITEM1_BODY},
+  {
+    id: "item-2",
+    description: "A hello chat sets the label to alive.",
+    steps: [
+      {
+        atMs: 0,
+        event: { type: "chat", message: { id: "msg", author: "bob", body: "hello" } },
+        expect: [{ path: "label", equals: "alive" }],
+      },
+    ],
+  },
+  {
+    id: "item-4",
+    description: "A reset chat clears the score.",
+    seed: 1,
+    steps: [
+      {
+        atMs: 0,
+        event: { type: "chat", message: { id: "m1", author: "alice", body: "hello" } },
+        expect: [{ path: "score", equals: 1 }],
+      },
+      {
+        atMs: 100,
+        event: { type: "chat", message: { id: "m2", author: "alice", body: "reset" } },
+        expect: [{ path: "score", equals: 0 }],
+      },
+    ],
+  },
+];
+`;
+
+const REVISION_TAMPERED_TEST = REVISION_PROPOSED.replace(
+  'expect: [{ path: "score", equals: 1 }]',
+  'expect: [{ path: "score", equals: 9 }]'
+);
+
+const REVISION_ALLOWED_TEST = REVISION_PROPOSED.replace(
+  'expect: [{ path: "label", equals: "alive" }]',
+  'expect: [{ path: "label", equals: "alive" }, { path: "active", equals: true }]'
+);
+
+const REVISION_BASE_LOGIC = `import { defineGoof } from "@goofs/goof-sdk";
+import type { State } from "./state";
+
+export default defineGoof<State>({
+  name: "chat-score",
+  initialState: { score: 0, label: "idle", active: false },
+  async run(ctx) {
+    for (;;) {
+      const event = await ctx.nextEvent();
+      if (!event) break;
+      if (event.type === "chat") {
+        await ctx.setState({ score: ctx.state.score + 1, label: "counting", active: true });
+      }
+    }
+  },
+});
+`;
+
+const REVISION_LOGIC = `import { defineGoof } from "@goofs/goof-sdk";
+import type { State } from "./state";
+
+export default defineGoof<State>({
+  name: "chat-score",
+  initialState: { score: 0, label: "idle", active: false },
+  async run(ctx) {
+    for (;;) {
+      const event = await ctx.nextEvent();
+      if (!event) break;
+      if (event.type === "chat") {
+        if (event.message.body === "reset") {
+          await ctx.setState({ score: 0, label: "idle", active: true });
+        } else {
+          await ctx.setState({ score: ctx.state.score + 1, label: "counting", active: true });
+        }
+        if (event.message.body === "hello") await ctx.setState({ active: true, label: "alive" });
+      }
+    }
+  },
+});
+`;
+
+
+const REVISION_UI_TEST = `export const scenarios = [
+  {
+    id: "item-1",
+    description: "Each chat raises the score by two.",
+    seed: 1,
+    steps: [
+      {
+        atMs: 0,
+        event: { type: "chat", message: { id: "m1", author: "alice", body: "hello" } },
+        expect: [{ path: "score", equals: 2 }],
+      },
+    ],
+  },
+];
+`;
+
+const REVISION_UI_LOGIC = `import { defineGoof } from "@goofs/goof-sdk";
+import type { State } from "./state";
+
+export default defineGoof<State>({
+  name: "chat-score",
+  initialState: { score: 0, label: "idle", active: false },
+  async run(ctx) {
+    for (;;) {
+      const event = await ctx.nextEvent();
+      if (!event) break;
+      if (event.type === "chat") {
+        await ctx.setState({ score: ctx.state.score + 2, label: "counting", active: true });
+      }
+    }
+  },
+});
+`;
+
+const BINGO_ITEM_TEXT = "Two chat suggestions wait until I pick the second for a square, mark it, then reset.";
+const BINGO_GOOF_ID = "pick-a-chat-bingo-square";
+const BINGO_TEST = `export const scenarios = [
+  {
+    id: "item-1",
+    description: "Chat suggestions stay unpicked until the host picks the second, marks it, and resets.",
+    seed: 1,
+    steps: [
+      {
+        atMs: 0,
+        event: { type: "chat", message: { id: "s1", author: "alice", body: "cat jumps" } },
+        expect: [
+          { path: "suggestions", equals: ["cat jumps"] },
+          { path: "selected", equals: "" },
+          { path: "marked", equals: false },
+        ],
+      },
+      {
+        atMs: 100,
+        event: { type: "chat", message: { id: "s2", author: "bob", body: "dog naps" } },
+        expect: [
+          { path: "suggestions", equals: ["cat jumps", "dog naps"] },
+          { path: "selected", equals: "" },
+          { path: "marked", equals: false },
+        ],
+      },
+      {
+        atMs: 200,
+        event: { type: "control", id: "pick", value: "second" },
+        expect: [
+          { path: "selected", equals: "dog naps" },
+          { path: "marked", equals: false },
+        ],
+      },
+      {
+        atMs: 300,
+        event: { type: "control", id: "mark", value: true },
+        expect: [
+          { path: "selected", equals: "dog naps" },
+          { path: "marked", equals: true },
+        ],
+      },
+      {
+        atMs: 400,
+        event: { type: "control", id: "reset", value: true },
+        expect: [
+          { path: "suggestions", equals: [] },
+          { path: "selected", equals: "" },
+          { path: "marked", equals: false },
+        ],
+      },
+    ],
+  },
+];
+`;
+
+const BINGO_STATE = `export type State = {
+  suggestions: string[];
+  selected: string;
+  marked: boolean;
+};
+
+export const stateContract = {
+  id: "pick-a-chat-bingo-square",
+  schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["suggestions", "selected", "marked"],
+    properties: {
+      suggestions: { type: "array", items: { type: "string", maxLength: 64 } },
+      selected: { type: "string", maxLength: 64 },
+      marked: { type: "boolean" },
+    },
+  },
+};
+`;
+
+const BINGO_CONTROLS = `export const controls = [
+  { id: "pick", label: "Pick suggestion", kind: "select", options: ["first", "second"], default: "first" },
+  { id: "mark", label: "Mark square", kind: "button" },
+  { id: "reset", label: "Reset board", kind: "button" },
+];
+`;
+
+const BINGO_LOGIC = `import { defineGoof } from "@goofs/goof-sdk";
+import type { State } from "./state";
+
+export default defineGoof<State>({
+  name: "chat-bingo",
+  initialState: { suggestions: [], selected: "", marked: false },
+  async run(ctx) {
+    for (;;) {
+      const event = await ctx.nextEvent();
+      if (!event) break;
+      if (event.type === "chat") {
+        const body = event.message.body.slice(0, 64);
+        const suggestions = [...ctx.state.suggestions, body].slice(-8);
+        await ctx.setState({ suggestions });
+      } else if (event.type === "control") {
+        if (event.id === "pick") {
+          const index = event.value === "second" ? 1 : event.value === "first" ? 0 : -1;
+          if (index >= 0) {
+            const suggestions = ctx.state.suggestions;
+            await ctx.setState({ selected: suggestions[index] ?? "" });
+          }
+        } else if (event.id === "mark") {
+          if (event.value === true && ctx.state.selected !== "") {
+            await ctx.setState({ marked: true });
+          }
+        } else if (event.id === "reset") {
+          await ctx.setState({ suggestions: [], selected: "", marked: false });
+        }
+      }
+    }
+  },
+});
+`;
+
+const BINGO_VIEW = `import { Stack, Text } from "@goofs/overlay-primitives";
+import type { State } from "./state";
+
+export default function View({ state }: { state: State }) {
+  return (
+    <Stack direction="column" gap="sm">
+      <Text>{state.selected || "waiting for a pick"}</Text>
+      <Text>{state.marked ? "marked" : "unmarked"}</Text>
+    </Stack>
+  );
+}
+`;
+
+const BINGO_PANEL = `import { ui } from "@goofs/goof-sdk/panel";
+
+export default function Panel() {
+  return (
+    <ui.screen title="Chat Bingo">
+      <ui.column gap="sm">
+        <ui.text id="selected" value="Selected square" bind="state.selected" />
+        <ui.text id="marked" value="Marked" bind="state.marked" />
+        <ui.row gap="sm">
+          <ui.button id="mark" label="Mark square" action="action.mark" />
+          <ui.button id="reset" label="Reset board" action="action.reset" />
+        </ui.row>
+      </ui.column>
+    </ui.screen>
+  );
+}
+`;
+
+const NARROW_REQUEST = "Read my chat out loud and describe what is on my screen while I stream";
+const NARROW_REASON =
+  "Reading your chat is something this goof can do safely, because it only uses messages that are already arriving for the stream. Looking at your screen is a different matter, since it would need a new screen-capture capability to inspect windows on your computer. This app does not grant that kind of access from a goof description alone, so I can only build the chat part right now.";
+const NARROW_DROPPED =
+  "watching my screen while I stream, keeping a running note of which window is visible, and using those notes to answer questions from chat";
+const NARROW_BUILDABLE =
+  "When a viewer sends a chat message, the goof reads it aloud in a natural voice and raises its score by one. It keeps the latest score and the most recent message in its panel so you can see what it heard.";
+const LAYOUT_TOLERANCE = 0.75;
+
+function narrowAnswer() {
+  return {
+    outcome: "narrow",
+    reason: NARROW_REASON,
+    dropped: NARROW_DROPPED,
+    buildable: NARROW_BUILDABLE,
+    items: [],
+  };
+}
+
+// Rune ElementInfo exports target as [x, y, width, height] and inset as [left, top, right, bottom].
+function elementTargetBounds(element) {
+  const [x, y, width, height] = element.target;
+  return { x0: x, y0: y, x1: x + width, y1: y + height };
+}
+
+function elementContentBounds(element) {
+  const target = elementTargetBounds(element);
+  const [left, top, right, bottom] = element.inset;
+  return {
+    x0: target.x0 + left,
+    y0: target.y0 + top,
+    x1: target.x1 - right,
+    y1: target.y1 - bottom,
+  };
+}
+
+function hasElementKey(snapshot, key) {
+  return Array.isArray(snapshot.elements) && snapshot.elements.some((element) => element.key === key);
+}
+
+function isElementWithin(snapshot, ancestor, element) {
+  const byIndex = new Map(snapshot.elements.map((row) => [row.index, row]));
+  let current = element;
+  const seen = new Set();
+  while (current) {
+    if (current.index === ancestor.index) return true;
+    if (seen.has(current.index)) return false;
+    seen.add(current.index);
+    if (current.parent === null || current.parent === undefined) return false;
+    current = byIndex.get(current.parent);
+  }
+  return false;
+}
+
+function narrowElement(snapshot, key) {
+  assert(Array.isArray(snapshot.elements), "the narrow outcome snapshot carries elements");
+  const element = snapshot.elements.find((row) => row.key === key);
+  assert(element, "the narrow outcome snapshot has element key " + key);
+  return element;
+}
+
+function cardElement(snapshot, card, key) {
+  const element = snapshot.elements.find(
+    (row) => row.key === key && isElementWithin(snapshot, card, row)
+  );
+  assert(element, "the narrow outcome card contains element key " + key);
+  return element;
+}
+
+function cardAction(snapshot, card, actionLabel) {
+  return snapshot.elements.find(
+    (element) =>
+      isElementWithin(snapshot, card, element) &&
+      element.role === "button" &&
+      (element.name === actionLabel || element.label === actionLabel)
+  );
+}
+
+function assertBoundsWithin(inner, outer, message) {
+  assert(
+    inner.x0 >= outer.x0 - LAYOUT_TOLERANCE &&
+      inner.y0 >= outer.y0 - LAYOUT_TOLERANCE &&
+      inner.x1 <= outer.x1 + LAYOUT_TOLERANCE &&
+      inner.y1 <= outer.y1 + LAYOUT_TOLERANCE,
+    message + " (inner " + JSON.stringify(inner) + ", outer " + JSON.stringify(outer) + ")"
+  );
+}
+
+function assertTextFitsCard(card, element, label, multiline) {
+  assert(element.wrap === true, label + " wraps its text");
+  assert(element.truncate === false, label + " is not truncated");
+  assert(element.textCut === false, label + " is not cut");
+  assert(!element.text.includes("\u2026") && !element.text.trim().endsWith("..."), label + " shows no ellipsis");
+  assert(
+    Array.isArray(element.textSize) &&
+      element.textSize.length === 2 &&
+      element.textSize.every(Number.isFinite) &&
+      element.textSize[0] > 0 &&
+      element.textSize[1] > 0,
+    label + " reports a laid-out textSize: " + JSON.stringify(element.textSize)
+  );
+  const [textWidth, textHeight] = element.textSize;
+  const content = elementContentBounds(element);
+  const cardContent = elementContentBounds(card);
+  const target = elementTargetBounds(element);
+  assert(
+    textWidth <= content.x1 - content.x0 + LAYOUT_TOLERANCE,
+    label + " text width " + textWidth + " fits its content width " + (content.x1 - content.x0)
+  );
+  assert(
+    textHeight <= content.y1 - content.y0 + LAYOUT_TOLERANCE,
+    label + " text height " + textHeight + " fits its content height " + (content.y1 - content.y0)
+  );
+  assertBoundsWithin(target, cardContent, label + " target fits inside card content bounds");
+  assertBoundsWithin(content, cardContent, label + " content fits inside card content bounds");
+  if (multiline) {
+    assert(textHeight > 24, label + " spans multiple lines at narrow width (height " + textHeight + ")");
+  }
+}
+
+function assertNarrowOutcomeCard(snapshot, label, narrowWidth) {
+  assert(snapshot.screen === "Workbench", label + " shows the Workbench");
+  const card = narrowElement(snapshot, "creation-narrow-card");
+  const reason = cardElement(snapshot, card, "creation-narrow-reason");
+  const dropped = cardElement(snapshot, card, "creation-narrow-dropped");
+  assert(reason.text === NARROW_REASON, label + " shows the full reason");
+  assert(dropped.text.includes(NARROW_DROPPED), label + " shows the full dropped clause");
+  assert(!dropped.text.includes("\u2026"), label + " dropped clause has no ellipsis");
+  const buildable = snapshot.elements.find(
+    (element) => element.text === NARROW_BUILDABLE && isElementWithin(snapshot, card, element)
+  );
+  assert(buildable, label + " shows the full buildable request inside the narrow card");
+  const cardTarget = elementTargetBounds(card);
+  assert(
+    cardTarget.x0 >= -LAYOUT_TOLERANCE && cardTarget.x1 <= snapshot.viewport.width + LAYOUT_TOLERANCE,
+    label + " card fits the viewport width"
+  );
+  if (narrowWidth) {
+    assert(snapshot.viewport.width < 760, label + " uses a supported narrow width");
+  }
+  assertTextFitsCard(card, reason, label + " reason", narrowWidth);
+  assertTextFitsCard(card, dropped, label + " dropped", narrowWidth);
+  assertTextFitsCard(card, buildable, label + " buildable", narrowWidth);
+  const cardContent = elementContentBounds(card);
+  for (const actionLabel of ["Cancel", "Use that instead"]) {
+    const action = cardAction(snapshot, card, actionLabel);
+    assert(action, label + " has the " + actionLabel + " action inside the card");
+    assert(action.focusable === true && action.disabled === false, label + " " + actionLabel + " is enabled and focusable");
+    const bounds = elementTargetBounds(action);
+    assertBoundsWithin(bounds, cardContent, label + " " + actionLabel + " fits inside card content bounds");
+    assert(
+      bounds.x0 >= -LAYOUT_TOLERANCE && bounds.x1 <= snapshot.viewport.width + LAYOUT_TOLERANCE,
+      label + " " + actionLabel + " fits the viewport width"
+    );
+    assert(
+      Array.isArray(action.visible) &&
+        action.visible.length === 4 &&
+        action.visible.every(Number.isFinite) &&
+        action.visible[2] >= -LAYOUT_TOLERANCE &&
+        action.visible[3] >= -LAYOUT_TOLERANCE,
+      label + " " + actionLabel + " reports its clipped visible area"
+    );
+  }
+  assertNoOverflow(snapshot, label, "creation-narrow-card");
+}
+
+function contractAnswer(items = [{ text: PROMPT_ITEM, outward: false }], name = "Score Counter") {
+  return { outcome: "contract", name, reason: "", items };
+}
+
+export function writeScripts(profile, creation, agent) {
+  const creationPath = join(profile, "creation-script.json");
+  const agentPath = join(profile, "agent-script.json");
+  if (creation) writeFileSync(creationPath, JSON.stringify(creation, null, 2));
+  if (agent) writeFileSync(agentPath, JSON.stringify(agent, null, 2));
+  return {
+    GOOFS_TEST_CREATION_SCRIPT: creationPath,
+    GOOFS_TEST_AGENT_SCRIPT: agentPath,
+  };
+}
+
+export function scoreBuildScripts(profile, delayMs) {
+  return writeScripts(profile, { interpret: [contractAnswer()], acceptance: [{ source: TWO_CHAT_TEST }] }, [{
+    delayMs,
+    tool_calls: [
+      { tool: "write_file", path: "logic.ts", content: FIXED_LOGIC },
+      { tool: "finish", summary: "built the counter", caveats: [] },
+    ],
+  }]);
+}
+
+async function waitStage(desktop, jobId, stages, timeout = 30000) {
+  const wanted = new Set(Array.isArray(stages) ? stages : [stages]);
+  return waitFor(async () => {
+    const job = await desktop.rpc("creation.get", { jobId });
+    return wanted.has(job.stage) ? job : null;
+  }, { timeout, label: "stage " + [...wanted].join("/") });
+}
+
+async function withDesktop(creation, agent, fn) {
+  const profile = tempDir("goofs-e2e-creation-flow-");
+  const env = writeScripts(profile, creation, agent);
+  const desktop = await startDesktop({ profile, env });
+  try {
+    return await fn(desktop, profile);
+  } finally {
+    if (desktop) await desktop.close();
+  }
+}
+
+async function caseInterpretAndEdits() {
+  await withDesktop(
+    {
+      interpret: [
+        {
+          outcome: "contract", items: [],
+        },
+        {
+          expectPrompt: ["previous answer was rejected"],
+          outcome: "narrow",
+          reason: "Reading chat is possible; reading the screen is not.",
+          dropped: "read my screen",
+          buildable: "When a viewer chats, read it aloud.",
+          items: [],
+        },
+        contractAnswer([
+          { text: PROMPT_ITEM, outward: false },
+          { text: "The goof remembers its score after a restart.", outward: false },
+        ]),
+        { outcome: "blocked", reason: "The request runs on the streamer's behalf without consent.", missing: "twitch.chat.send", items: [] },
+      ],
+      delta: [
+        {
+          outcome: "contract",
+          items: [
+            { id: "item-2", text: "The goof remembers its score after a restart.", outward: false, problem: "say what survives: score or history" },
+            { id: "item-3", text: "The goof posts a notice in chat.", outward: true, problem: "" },
+          ],
+        },
+        {
+          outcome: "contract",
+          items: [
+            { id: "item-2", text: "The goof remembers its score after a restart.", outward: true, problem: "" },
+            { id: "item-3", text: "The goof posts a notice in chat.", outward: false, problem: "" },
+          ],
+        },
+      ],
+    },
+    null,
+    async (desktop) => {
+      const started = await desktop.rpc("creation.start", { description: "Read chat aloud and read my screen" });
+      const parked = await waitStage(desktop, started.id, "blocked");
+      assert(parked.result.outcome === "narrow" && parked.result.buildable === "When a viewer chats, read it aloud.", "a narrow request parks with a buildable description");
+      const trace = await desktop.rpc("creation.events", { jobId: started.id });
+      assertEqual(trace.events.filter(e => e.kind === "interpret_rejected").length, 1, "invalid initial answer gets one correction before review");
+      const narrowed = await desktop.rpc("creation.narrow", { jobId: started.id });
+      assert(narrowed.stage === "interpreting" && narrowed.description === "When a viewer chats, read it aloud.", "choosing narrow rewrites the request and re-interprets");
+      const ready = await waitStage(desktop, started.id, "awaiting_contract");
+      assertEqual(ready.contract.items.map((item) => item.id), ["item-1", "item-2"], "interpret assigns stable item ids");
+      assert(ready.contract.name === "Score Counter", "interpret returns a short goof name");
+
+      const blockedEdit = await desktop.rpc("creation.edit", {
+        jobId: started.id,
+        items: [
+          { id: "item-1", text: PROMPT_ITEM, outward: false },
+          { id: "item-2", text: "The goof remembers its score after a restart.", outward: true },
+          { text: "The goof posts a notice in chat.", outward: true },
+        ],
+      });
+      assert(blockedEdit.problems.length === 1 && blockedEdit.problems[0].id === "item-2", "a parked delta returns per-item problems");
+      assert(blockedEdit.contract.revision === 1 && blockedEdit.changedIds.length === 0, "a parked edit does not bump the revision");
+      const afterParked = await desktop.rpc("creation.get", { jobId: started.id });
+      assert(afterParked.result.outcome === "parked" && afterParked.contract.revision === 1, "the job records the parked edit without saving it");
+
+      const cleanEdit = await desktop.rpc("creation.edit", {
+        jobId: started.id,
+        items: [
+          { id: "item-1", text: PROMPT_ITEM, outward: false },
+          { id: "item-2", text: "The goof remembers its score after a restart.", outward: true },
+          { text: "The goof posts a notice in chat.", outward: true },
+        ],
+      });
+      assert(cleanEdit.contract.revision === 2 && cleanEdit.changedIds.length === 1 && cleanEdit.addedIds.length === 1, "only changed and added ids are reported");
+      assert(cleanEdit.contract.items.find((item) => item.id === "item-2").outward === true, "delta validation updates outward for judged items");
+      assert(cleanEdit.contract.items.find((item) => item.id === "item-3").outward === false, "added item outward comes from delta validation");
+
+      const unchanged = await desktop.rpc("creation.edit", {
+        jobId: started.id,
+        items: cleanEdit.contract.items.filter((item) => item.status === "active").map((item) => ({
+          id: item.id,
+          text: item.text,
+          outward: item.outward,
+        })),
+      });
+      assert(unchanged.contract.revision === 2 && unchanged.changedIds.length === 0, "an unchanged edit never calls delta validation");
+
+      const blockedJob = await desktop.rpc("creation.start", { description: "Post a message on my behalf" });
+      const blocked = await waitStage(desktop, blockedJob.id, "blocked");
+      assert(blocked.result.outcome === "blocked" && blocked.result.missing === "twitch.chat.send", "a blocked request carries its missing capability");
+      const cancelled = await desktop.rpc("creation.cancel", { jobId: blockedJob.id });
+      assert(cancelled.stage === "cancelled", "a blocked job can be cancelled");
+    }
+  );
+}
+
+async function caseAcceptanceRetryFailure() {
+  await withDesktop(
+    {
+      interpret: [contractAnswer()],
+      acceptance: [
+        { source: "export const scenarios = [];" },
+        { source: "export const scenarios = [" },
+      ],
+    },
+    null,
+    async (desktop) => {
+      const started = await desktop.rpc("creation.start", { description: "chats raise the score" });
+      const ready = await waitStage(desktop, started.id, "awaiting_contract");
+      await desktop.rpc("creation.approve", { jobId: started.id });
+      const failed = await waitStage(desktop, started.id, "failed");
+      assert(failed.error && failed.error.tag === "acceptance_invalid", "two invalid acceptance answers fail with acceptance_invalid");
+      const listed = await desktop.rpc("goofs.list");
+      assert(!listed.goofs.some((goof) => goof.id === "chats-raise-the-score"), "an invalid acceptance never installs a goof");
+    }
+  );
+}
+
+async function caseBuildRepairAndDeniedTestWrite() {
+  await withDesktop(
+    {
+      interpret: [contractAnswer()],
+      acceptance: [{ source: TWO_CHAT_TEST }],
+    },
+    [
+      {
+        tool_calls: [
+          { tool: "write_file", path: "logic.test.ts", content: "export const scenarios = [];" },
+          { tool: "finish", summary: "first attempt", caveats: ["none"] },
+        ],
+      },
+      {
+        tool_calls: [
+          { tool: "write_file", path: "logic.ts", content: FIXED_LOGIC },
+          { tool: "finish", summary: "fixed the chat loop", caveats: ["kept starter view"] },
+        ],
+      },
+    ],
+    async (desktop, profile) => {
+      const started = await desktop.rpc("creation.start", { description: "chats raise the score" });
+      await waitStage(desktop, started.id, "awaiting_contract");
+      await desktop.rpc("creation.approve", { jobId: started.id });
+      const done = await waitStage(desktop, started.id, "done");
+      assert(done.result.summary === "fixed the chat loop", "delivery records the finish summary");
+      assertEqual(done.result.caveats, ["kept starter view"], "delivery records finish caveats");
+      assert(done.result.verification.ok === true && done.contract.acceptanceDigest, "delivery records the passing verifier and frozen digest");
+      const events = await desktop.rpc("creation.events", { jobId: started.id });
+      assert(events.events.some((event) => event.kind === "verifier_failed"), "the first attempt failed verification in the same session");
+      assert(events.events.some((event) => event.kind === "delivered"), "the build was delivered after the repair");
+
+      const session = await desktop.rpc("agent.session.get", { sessionId: done.result.sessionId });
+      assert(session.kind === "build", "the build ran in a build-kind session");
+      assert(
+        session.messages.some((message) => message.role === "tool" && message.content.includes("acceptance test path is locked")),
+        "writing the acceptance test file is denied in the build session"
+      );
+      assert(
+        session.messages.some((message) => message.role === "user" && message.content.includes("deterministic verifier did not accept")),
+        "verifier feedback is appended to the same build session"
+      );
+      assert(session.messages.filter((message) => message.role === "tool" && message.content.includes('"tool":"build.finish"')).length === 2, "one session carried both the first attempt and the repair");
+
+      const goofDir = join(profile, "workspace", "goofs", "chats-raise-the-score");
+      const manifest = JSON.parse(readFileSync(join(goofDir, "goof.json"), "utf8"));
+      assert(manifest.name === "Score Counter", "the starter goof.json uses the name generated by interpret");
+      assert(readFileSync(join(goofDir, "logic.test.ts"), "utf8") === TWO_CHAT_TEST.trim(), "the frozen acceptance test file was installed unchanged");
+      assert(readFileSync(join(goofDir, "logic.ts"), "utf8").includes("for (;;)"), "the repaired logic was installed");
+      const validation = await desktop.rpc("goofs.validate", { goofId: "chats-raise-the-score" });
+      assert(validation.ok === true, "the delivered goof validates");
+    }
+  );
+}
+
+async function caseValidationFeedbackAndMetrics() {
+  await withDesktop(
+    { interpret: [contractAnswer()], acceptance: [{ source: TWO_CHAT_TEST }] },
+    [
+      {
+        tool_calls: [
+          { tool: "write_file", path: "logic.ts", content: MALFORMED_LOGIC },
+          { tool: "validate_goof", goof_id: "chats-raise-the-score" },
+          { tool: "test_goof", goof_id: "chats-raise-the-score" },
+          { tool: "finish", summary: "first malformed attempt", caveats: [] },
+        ],
+      },
+      {
+        tool_calls: [
+          { tool: "write_file", path: "logic.ts", content: FIXED_LOGIC },
+          { tool: "validate_goof", goof_id: "chats-raise-the-score" },
+          { tool: "finish", summary: "fixed static initialState", caveats: [] },
+        ],
+      },
+    ],
+    async (desktop) => {
+      const started = await desktop.rpc("creation.start", { description: "chats raise the score" });
+      await waitStage(desktop, started.id, "awaiting_contract");
+      await desktop.rpc("creation.approve", { jobId: started.id });
+      const done = await waitStage(desktop, started.id, "done");
+      const trace = await desktop.rpc("creation.trace", { jobId: started.id });
+      const events = trace.events;
+      const failedVerification = events.filter((event) => event.kind === "verification" && !event.payload.ok);
+      assert(failedVerification.length === 1, "the malformed initialState fails one verifier round");
+      assert(
+        failedVerification[0].payload.failures.some((failure) => failure.includes("initial_state_not_static") && failure.includes("initialState.active") && failure.includes("function call")),
+        "the verifier error names the bad initialState path and call"
+      );
+      assert(events.some((event) => event.kind === "verification" && event.payload.ok), "the repaired build passes verification");
+      const modelCalls = events.filter((event) => event.kind === "model_call");
+      assert(modelCalls.some((event) => event.payload.stage === "interpret" && event.payload.inputTokens > 0 && event.payload.outputTokens > 0), "creation events record interpret model tokens");
+      assert(modelCalls.some((event) => event.payload.stage === "acceptance" && event.payload.inputTokens > 0 && event.payload.outputTokens > 0), "creation events record acceptance model tokens");
+      assert(modelCalls.every((event) => typeof event.payload.durationMs === "number" && event.payload.model), "creation model calls record model and duration");
+      const buildCalls = trace.agentSteps.filter((step) => step.kind === "model_call");
+      assert(buildCalls.length >= 2 && buildCalls.every((step) => typeof step.payload.durationMs === "number" && typeof step.payload.outputTokens === "number"), "agent steps record build model calls per step");
+      const toolSteps = trace.agentSteps.filter((step) => step.kind === "tool_call");
+      const validateStep = toolSteps.find((step) => step.payload.tool === "goof.validate");
+      assert(
+        validateStep && validateStep.payload.errors.some((error) => error.includes("initial_state_not_static") && error.includes("initialState.active")) && validateStep.payload.resultBytes < 5000,
+        "the build trace records a compact validate_goof result with the error"
+      );
+      assert(toolSteps.some((step) => step.payload.tool === "goof.test" && step.payload.errors.length > 0), "the build trace records goof.test errors");
+      assert(trace.agentBudget && trace.agentBudget.steps > 0 && trace.creationMeter && trace.creationMeter.calls >= 2, "the trace exposes agent and creation budgets");
+      const session = await desktop.rpc("agent.session.get", { sessionId: done.result.sessionId });
+      const validateMessages = session.messages.filter((message) => message.role === "tool" && message.content.includes('"tool":"goof.validate"'));
+      assert(
+        validateMessages.length >= 1 && validateMessages[0].content.includes("initial_state_not_static") && validateMessages[0].content.includes("initialState.active") && validateMessages[0].content.length < 5000,
+        "the builder sees the compact initialState error in its tool result"
+      );
+      assert(!validateMessages.some((message) => message.content.includes("data:image")), "validation tool results carry no embedded preview images");
+    }
+  );
+}
+
+async function caseIncompleteBuild() {
+  await withDesktop(
+    { interpret: [contractAnswer()], acceptance: [TWO_CHAT_TEST] },
+    Array.from({ length: 3 }, () => ({ message: "I am done" })),
+    async (desktop) => {
+      const job = await desktop.rpc("creation.start", { description: "chats raise the score" });
+      await waitStage(desktop, job.id, "awaiting_contract");
+      await desktop.rpc("creation.approve", { jobId: job.id });
+      const failed = await waitStage(desktop, job.id, "failed");
+      assertEqual(failed.error?.tag, "incomplete_build", "text-only stops do not masquerade as verifier failures");
+      const { events } = await desktop.rpc("creation.events", { jobId: job.id });
+      assert(!events.some(event => event.kind === "verification"), "the untouched starter never goes to verification");
+    }
+  );
+}
+
+// The simulator can deliver a control that no real panel declares. Generic checks alone would accept it.
+export const failedScripts = {
+  creation: {
+    interpret: [contractAnswer()],
+    acceptance: [{ source: `export const scenarios = [
+      { id: "item-1", steps: [{ event: { type: "control", id: "missing_control", value: true },
+        expect: [{ path: "score", equals: 1 }] }] }
+    ];` }],
+  },
+  agent: [
+    { tool_calls: [
+      { tool: "write_file", path: "logic.ts", content: FIXED_LOGIC.replace('event.type === "chat"', 'event.type === "control"') },
+      { tool: "finish", summary: "handled the control", caveats: [] },
+    ] },
+    { tool_calls: [{ tool: "finish", summary: "still no change", caveats: [] }] },
+  ],
+};
+
+async function installedVersions(desktop) {
+  const listed = await desktop.rpc("goofs.list");
+  return Object.fromEntries(listed.goofs.map((goof) => [goof.id, goof.version]));
+}
+
+export async function checkFailedBuild(desktop) {
+  const versionsBefore = await installedVersions(desktop);
+  const started = await desktop.rpc("creation.start", { description: "chats raise the score" });
+  await waitStage(desktop, started.id, "awaiting_contract");
+  await desktop.rpc("creation.approve", { jobId: started.id });
+  const failed = await waitStage(desktop, started.id, "failed");
+  assert(failed.error && failed.error.tag === "stuck", "the same verifier signature twice ends stuck");
+  const stuckId = failed.result.candidateId;
+  assert(stuckId, "the stuck job reports its candidate");
+  const db = new DatabaseSync(join(desktop.profile, "goofs.db"), { readOnly: true });
+  let candidate;
+  try {
+    candidate = JSON.parse(db.prepare("SELECT value FROM settings WHERE key = ?").get("goof.candidate." + stuckId).value);
+  } finally { db.close(); }
+  assert(candidate.status === "ready", "the failed Studio build passed the generic checks");
+  const { goofId } = candidate;
+  const listed = await desktop.rpc("goofs.candidates", { goofId });
+  assert(!listed.some((candidate) => candidate.id === stuckId), "a stuck creation candidate is hidden from manual review");
+  const direct = await desktop
+    .rpc("goofs.accept", { candidateId: stuckId, skipPreview: true })
+    .then(() => null, (error) => error);
+  assert(direct && direct.code === "creation_managed", "a creation candidate cannot be accepted outside Studio");
+  const events = await desktop.rpc("creation.events", { jobId: started.id });
+  assertEqual(events.events.filter((event) => event.kind === "verifier_failed").length, 1, "the stuck build only sent one verifier retry");
+  const rounds = events.events.filter(e => e.kind === "verification");
+  assert(rounds.length === 2 && rounds.every(e => e.payload.checksOk && e.payload.failures.some(f => f.startsWith("runtime parity:"))),
+    "both rounds fail live parity despite passing generic checks");
+  assertEqual(await installedVersions(desktop), versionsBefore, "a failed build leaves the installed version unchanged");
+  return failed;
+}
+
+async function caseStuck() {
+  await withDesktop(failedScripts.creation, failedScripts.agent, checkFailedBuild);
+}
+
+async function caseBudgetStop() {
+  const agent = [];
+  for (let index = 0; index < 23; index += 1) {
+    agent.push({ tool_calls: [{ tool: "list_files", path: "." }] });
+  }
+  agent.push({ message: "budget summary" });
+  await withDesktop(
+    { interpret: [contractAnswer()], acceptance: [{ source: TWO_CHAT_TEST }] },
+    agent,
+    async (desktop) => {
+      const started = await desktop.rpc("creation.start", { description: "chats raise the score" });
+      await waitStage(desktop, started.id, "awaiting_contract");
+      await desktop.rpc("creation.approve", { jobId: started.id });
+      const failed = await waitStage(desktop, started.id, "failed", 45000);
+      assert(failed.error && failed.error.tag === "budget_exhausted", "budget exhaustion fails with budget_exhausted");
+    }
+  );
+}
+
+async function caseCancel() {
+  await withDesktop(
+    { interpret: [contractAnswer()], acceptance: [{ source: TWO_CHAT_TEST }] },
+    [{ delayMs: 1500, tool_calls: [{ tool: "finish", summary: "too late", caveats: [] }] }],
+    async (desktop) => {
+      const started = await desktop.rpc("creation.start", { description: "chats raise the score" });
+      await waitStage(desktop, started.id, "awaiting_contract");
+      await desktop.rpc("creation.approve", { jobId: started.id });
+      await waitStage(desktop, started.id, "building");
+      const cancelled = await desktop.rpc("creation.cancel", { jobId: started.id });
+      assert(cancelled.stage === "cancelled", "a building job can be cancelled");
+      await new Promise((resolve) => setTimeout(resolve, 1800));
+      const after = await desktop.rpc("creation.get", { jobId: started.id });
+      assert(after.stage === "cancelled", "the build worker never overrides a cancelled job");
+      const events = await desktop.rpc("creation.events", { jobId: started.id });
+      assert(!events.events.some((event) => event.kind === "delivered"), "a cancelled build is never delivered");
+    }
+  );
+}
+
+async function caseRestartAwaitingAndInterrupted() {
+  const profile = tempDir("goofs-e2e-creation-restart-");
+  const pitch = { outcome: "brainstorm", reply: "A shared chat counter or a guessing game?" };
+  let desktop = await startDesktop({ profile, env: writeScripts(profile, { interpret: [contractAnswer(), pitch] }, null) });
+  let waiting;
+  try {
+    const started = await desktop.rpc("creation.start", { description: "waiting contract" });
+    waiting = await waitStage(desktop, started.id, "awaiting_contract");
+    const idea = await desktop.rpc("creation.start", { description: "something for chat" });
+    await waitStage(desktop, idea.id, "brainstorming");
+    await desktop.close({ keepProfile: true });
+
+    const delayed = { delayMs: 8000, ...contractAnswer() };
+    desktop = await startDesktop({ profile, env: writeScripts(profile, { interpret: [delayed] }, null) });
+    const restored = await desktop.rpc("creation.get", { jobId: waiting.id });
+    assert(restored.stage === "awaiting_contract" && restored.contract.revision === waiting.contract.revision, "awaiting_contract survives a restart untouched");
+    const saved = await desktop.rpc("creation.get", { jobId: idea.id });
+    assert(saved.stage === "brainstorming" && saved.result.review.at(-1).text === pitch.reply, "ideas survive restart");
+    const message = "the first one, add one per message";
+    const active = await desktop.rpc("creation.feedback", { jobId: idea.id, message });
+    assert(active.stage === "interpreting", "the delayed job starts interpreting");
+    await waitFor(async () => {
+      const { events } = await desktop.rpc("creation.events", { jobId: active.id });
+      return events.filter(e => e.kind === "worker_started" && e.payload.stage === "interpret").length === 2;
+    }, { timeout: 5000, interval: 50, label: "second interpretation worker starts before interruption" });
+    await desktop.close({ keepProfile: true });
+
+    const answer = { ...contractAnswer(), expectPrompt: [pitch.reply, message] };
+    desktop = await startDesktop({ profile, env: writeScripts(profile, { interpret: [answer] }, null) });
+    const interrupted = await desktop.rpc("creation.get", { jobId: active.id });
+    assert(interrupted.stage === "interrupted", "an active job becomes interrupted after a restart");
+    const resumed = await desktop.rpc("creation.resume", { jobId: active.id });
+    assert(resumed.stage === "interpreting", "resuming an interrupted interpreting job re-enters interpreting");
+    const finished = await waitStage(desktop, active.id, "awaiting_contract");
+    assert(finished.contract.items.length === 1, "the resumed interpret worker reaches a contract");
+    const events = await desktop.rpc("creation.events", { jobId: active.id });
+    assert(events.events.some((event) => event.kind === "interrupted") && events.events.some((event) => event.kind === "resumed") && events.events.some((event) => event.kind === "contract_ready"), "the event log records interrupt, resume and contract");
+    await desktop.rpc("creation.cancel", { jobId: active.id });
+    const { report } = await runCreation(["benchmark", active.id], { profile });
+    assert(report.current.stage === "cancelled" && report.current.processingMs === null,
+      "a completed resume cannot hide time lost in the interrupted worker");
+  } finally {
+    if (desktop) await desktop.close();
+  }
+}
+
+
+async function caseTargetRevision() {
+  const profile = tempDir("goofs-e2e-creation-revision-");
+  const baseEnv = writeScripts(
+    profile,
+    {
+      interpret: [
+        contractAnswer([
+          { text: PROMPT_ITEM, outward: false },
+          { text: "The goof marks itself active after a chat.", outward: false },
+          { text: "A first chat raises the score to one.", outward: false },
+        ]),
+      ],
+      acceptance: [{ source: BASE_REVISION_TEST }],
+    },
+    [
+      {
+        tool_calls: [
+          { tool: "write_file", path: "logic.ts", content: REVISION_BASE_LOGIC },
+          { tool: "finish", summary: "initial build", caveats: [] },
+        ],
+      },
+    ]
+  );
+  let desktop = await startDesktop({ profile, env: baseEnv });
+  let goofId;
+  let baseTestDigest;
+  try {
+    const started = await desktop.rpc("creation.start", { description: "chats raise the score" });
+    await waitStage(desktop, started.id, "awaiting_contract");
+    await desktop.rpc("creation.approve", { jobId: started.id });
+    const done = await waitStage(desktop, started.id, "done");
+    goofId = done.result.goofId;
+    assert(goofId && done.contract.revision === 1, "the initial build stores a revision-1 contract");
+    baseTestDigest = done.contract.acceptanceDigest;
+    const installed = readFileSync(join(profile, "workspace", "goofs", goofId, "logic.test.ts"), "utf8").trim();
+    assert(installed === BASE_REVISION_TEST.trim(), "the initial acceptance file is installed");
+    await desktop.close({ keepProfile: true });
+    desktop = null;
+  } finally {
+    if (desktop) await desktop.close();
+  }
+
+  const revisionEnv = writeScripts(
+    profile,
+    {
+      interpret: [
+        {
+          outcome: "delta",
+          changes: [
+            {
+              id: "item-2",
+              text: "The goof sets its label to alive after a hello chat.",
+              outward: false,
+            },
+          ],
+          removals: ["item-3"],
+          additions: [
+            {
+              text: "When a chat message says reset, the goof sets its score to zero.",
+              outward: false,
+            },
+          ],
+        },
+        { outcome: "answer", reply: "Each chat adds one to the score; reset clears it." },
+      ],
+      acceptance: [{ source: REVISION_PROPOSED }],
+    },
+    [
+      {
+        tool_calls: [
+          { tool: "write_file", path: "logic.ts", content: REVISION_LOGIC },
+          { tool: "write_file", path: "logic.test.ts", content: REVISION_TAMPERED_TEST },
+          { tool: "finish", summary: "first revision attempt", caveats: [] },
+        ],
+      },
+      {
+        tool_calls: [
+          { tool: "write_file", path: "logic.ts", content: REVISION_LOGIC },
+          { tool: "write_file", path: "logic.test.ts", content: REVISION_ALLOWED_TEST },
+          { tool: "finish", summary: "revised hello and reset", caveats: ["adjusted a changed scenario"] },
+        ],
+      },
+    ]
+  );
+  desktop = await startDesktop({ profile, env: revisionEnv });
+  try {
+    const started = await desktop.rpc("creation.revise", {
+      goofId,
+      message: "Make hello say alive, add reset, and drop the first chat rule.",
+    });
+    assert(started.mode === "revise" && started.goofId === goofId, "a revision job targets the goof");
+    const ready = await waitStage(desktop, started.id, "awaiting_contract");
+    assert(ready.contract.revision === 2, "the revision delta bumps the contract revision");
+    assertEqual(
+      ready.contract.items.filter((item) => item.status === "active").map((item) => item.id),
+      ["item-1", "item-2", "item-4"],
+      "the delta changes, removes and adds only the named items"
+    );
+    assertEqual(ready.result.changedIds, ["item-2"], "the delta reports changed ids");
+    assertEqual(ready.result.removedIds, ["item-3"], "the delta reports removed ids");
+    assertEqual(ready.result.addedIds, ["item-4"], "the delta reports added ids");
+
+    await expectRpcError(
+      desktop.rpc("creation.revise", { goofId, message: "Start a second change too." }),
+      "conflict"
+    );
+
+    await desktop.rpc("creation.approve", { jobId: started.id });
+    const done = await waitStage(desktop, started.id, "done");
+    assert(done.contract.revision === 2, "delivery persists the new contract revision");
+    assert(done.result.version, "delivery records the accepted version");
+    assertEqual(
+      done.result.revisionDelta,
+      {
+        unchangedIds: ["item-1"],
+        changedIds: ["item-2"],
+        addedIds: ["item-4"],
+        removedIds: ["item-3"],
+      },
+      "the revision delta records the scenario plan"
+    );
+    const events = await desktop.rpc("creation.events", { jobId: started.id });
+    assert(
+      events.events.some(
+        (event) =>
+          event.kind === "verifier_failed" &&
+          JSON.stringify(event.payload.failures).includes("unchanged scenario item-1 was modified")
+      ),
+      "the verifier rejects edits to an unchanged scenario"
+    );
+    assert(
+      events.events.some((event) => event.kind === "delivered"),
+      "the revision delivers after the same-session repair"
+    );
+
+    const session = await desktop.rpc("agent.session.get", { sessionId: done.result.sessionId });
+    assert(
+      session.messages.some(
+        (message) =>
+          message.role === "user" &&
+          message.content.includes("deterministic verifier did not accept")
+      ),
+      "the revision build repairs inside one session"
+    );
+    const installedTest = readFileSync(join(profile, "workspace", "goofs", goofId, "logic.test.ts"), "utf8");
+    assert(installedTest.includes('id: "item-1"') && installedTest.includes('expect: [{ path: "score", equals: 1 }]'), "the unchanged scenario body is preserved");
+    assert(installedTest.includes('path: "active", equals: true'), "the changed scenario body may be edited during revision");
+    assert(!installedTest.includes('id: "item-3"'), "the removed scenario is dropped from the acceptance file");
+    assert(done.contract.acceptanceDigest !== baseTestDigest, "the delivered contract stores the new acceptance digest");
+
+    const validation = await desktop.rpc("goofs.validate", { goofId });
+    assert(validation.ok === true, "the revised goof validates");
+
+    const question = await desktop.rpc("creation.revise", {
+      goofId,
+      message: "How does the score work?",
+    });
+    const answered = await waitStage(desktop, question.id, "answered");
+    assert(answered.result.outcome === "answer" && answered.result.reply.includes("score"), "an answer-only revision returns the answer");
+    assert(answered.result.version === undefined && answered.contract.revision === 2, "an answer-only revision creates no version");
+  } finally {
+    if (desktop) await desktop.close();
+  }
+}
+
+async function caseRevisionControlAlignment() {
+  const tests = (id, label) => `export const scenarios = [
+    { id: "item-1", description: "Keep setGamePhrase as text", steps: [
+      { event: { type: "control", id: "${id}", value: "go" }, expect: [{ path: "label", equals: "go" }] }
+    ] },
+    { id: "item-2", description: "A chat updates the label", steps: [
+      { event: { type: "chat", message: { id: "m", author: "alice", body: "hello" } }, expect: [{ path: "label", equals: "${label}" }] }
+    ] }
+  ];`;
+  const logic = (chat) => `import { defineGoof } from "@goofs/goof-sdk";
+import type { State } from "./state";
+export default defineGoof<State>({
+  name: "phrase-keeper", initialState: { score: 0, label: "idle", active: false },
+  async run(ctx) {
+    for (;;) {
+      const event = await ctx.nextEvent();
+      if (!event) break;
+      if (event.type === "control" && event.id === "set_game_phrase" && typeof event.value === "string") {
+        await ctx.setState({ label: event.value });
+      } else if (event.type === "chat") {
+        await ctx.setState({ label: ${chat} });
+      }
+    }
+  }
+});`;
+  const controls = 'export const controls = [{ id: "set_game_phrase", label: "Game phrase", kind: "text", default: "" }];';
+  const finish = { tool: "finish", summary: "updated the label", caveats: [] };
+  const legacy = tests("setGamePhrase", "received");
+  await withDesktop({
+    interpret: [
+      { ...contractAnswer([{ text: "Setting the game phrase updates the label.", outward: false },
+        { text: "Chat sets the label to received.", outward: false }]), viewerOverlay: false },
+      { outcome: "delta", changes: [{ id: "item-2", text: "Chat sets the label to the message.", outward: false }], additions: [], removals: [] },
+    ],
+    acceptance: [{ source: tests("set_game_phrase", "received") },
+      { expectPrompt: ["set_game_phrase"], source: tests("setGamePhrase", "hello") }],
+  }, [
+    { tool_calls: [{ tool: "write_file", path: "controls.ts", content: controls },
+      { tool: "write_file", path: "logic.ts", content: logic('"received"') }, finish] },
+    { tool_calls: [{ tool: "write_file", path: "logic.ts", content: logic("event.message.body") }, finish] },
+  ], async (desktop, profile) => {
+    const approve = async ({ id }) => {
+      await waitStage(desktop, id, "awaiting_contract");
+      await desktop.rpc("creation.approve", { jobId: id });
+      const job = await waitStage(desktop, id, ["done", "failed"]);
+      assert(job.stage === "done", "control build failed: " + JSON.stringify(job.error));
+      return job;
+    };
+    const first = await approve(await desktop.rpc("creation.start", { description: "Keep the game phrase" }));
+    const { goofId } = first.result;
+    const dir = join(profile, "workspace", "goofs", goofId);
+    // Seed a pre-parity contract in the disposable profile; only its tests used camelCase.
+    const db = new DatabaseSync(join(profile, "goofs.db"));
+    try {
+      const hash = sha256Hex(legacy);
+      db.prepare(`UPDATE goof_contracts SET contract_json = json_set(contract_json, '$.acceptanceSource', ?, '$.acceptanceDigest', ?),
+        acceptance_source = ?, acceptance_digest = ? WHERE goof_id = ?`).run(legacy, hash, legacy, hash, goofId);
+    } finally { db.close(); }
+    writeFileSync(join(dir, "logic.test.ts"), legacy);
+    const done = await approve(await desktop.rpc("creation.revise", { goofId, message: "Show the latest chat message instead." }));
+    const installed = readFileSync(join(dir, "logic.test.ts"), "utf8");
+    assert(installed.includes('"set_game_phrase"') && !installed.includes('"setGamePhrase"') && installed.includes("Keep setGamePhrase as text"),
+      "only the inherited event ID is repaired, not strings containing its old spelling");
+    assertEqual(done.contract.acceptanceDigest, sha256Hex(installed), "the repaired source is frozen before the build");
+    assertEqual(readFileSync(join(dir, "controls.ts"), "utf8").trim(), controls, "the live controls stay unchanged");
+    const { events } = await desktop.rpc("creation.events", { jobId: done.id });
+    assert(events.some(e => e.kind === "acceptance_controls_aligned" && e.payload.events === 1) &&
+      !events.some(e => e.kind === "acceptance_rejected" || e.kind === "verifier_failed"), "the host repairs inheritance without a model retry");
+  });
+}
+
+async function caseModelRetryAndLength() {
+  await withDesktop(
+    {
+      interpret: [contractAnswer()],
+      acceptance: [
+        { error: { tag: "vendor_error", message: "temporary outage", retryable: true } },
+        { text: '{"source":"cut off', finishReason: "length" },
+        { source: TWO_CHAT_TEST },
+      ],
+    },
+    [
+      { error: { tag: "vendor_error", message: "temporary outage", retryable: true } },
+      { finishReason: "length", message: "still reasoning" },
+      {
+        tool_calls: [
+          { tool: "write_file", path: "logic.ts", content: FIXED_LOGIC },
+          { tool: "finish", summary: "done after retry", caveats: [] },
+        ],
+      },
+    ],
+    async (desktop) => {
+      const started = await desktop.rpc("creation.start", { description: "chats raise the score" });
+      await waitStage(desktop, started.id, "awaiting_contract");
+      await desktop.rpc("creation.approve", { jobId: started.id });
+      const done = await waitStage(desktop, started.id, "done");
+      assert(done.result.summary === "done after retry", "the build completes after retry and length continuation");
+      const session = await desktop.rpc("agent.session.get", { sessionId: done.result.sessionId });
+      assert(
+        session.messages.some((message) => message.role === "assistant" && message.content === "still reasoning"),
+        "a length-stopped reply is kept and continued in the same session"
+      );
+    }
+  );
+}
+
+async function caseNonRetryableFailure() {
+  await withDesktop(
+    {
+      interpret: [contractAnswer()],
+      acceptance: [
+        { error: { tag: "unauthorized", message: "bad key", retryable: false } },
+        { source: TWO_CHAT_TEST },
+      ],
+    },
+    null,
+    async (desktop) => {
+      const started = await desktop.rpc("creation.start", { description: "chats raise the score" });
+      await waitStage(desktop, started.id, "awaiting_contract");
+      await desktop.rpc("creation.approve", { jobId: started.id });
+      const failed = await waitStage(desktop, started.id, "failed");
+      assert(failed.error && failed.error.tag === "unauthorized", "a non-retryable model failure is not retried");
+    }
+  );
+  await withDesktop(
+    { interpret: [contractAnswer()], acceptance: [{ source: TWO_CHAT_TEST }] },
+    [
+      { error: { tag: "transport_error", message: "certificate verify failed", retryable: false } },
+      {
+        tool_calls: [
+          { tool: "write_file", path: "logic.ts", content: FIXED_LOGIC },
+          { tool: "finish", summary: "would pass if retried", caveats: [] },
+        ],
+      },
+    ],
+    async (desktop) => {
+      const started = await desktop.rpc("creation.start", { description: "chats raise the score" });
+      await waitStage(desktop, started.id, "awaiting_contract");
+      await desktop.rpc("creation.approve", { jobId: started.id });
+      const failed = await waitStage(desktop, started.id, "failed");
+      assert(failed.error && failed.error.tag === "transport_error", "a non-retryable certificate failure is not retried");
+    }
+  );
+}
+
+
+async function caseOverlayReview() {
+  const view = (body) => {
+    const props = body.startsWith("state.") ? "{ state }: { state: { score: number } }" : "";
+    return { tool: "write_file", path: "view.tsx", content: `export default function View(${props}) { return ${body}; }\n` };
+  };
+  const finish = { tool: "finish", summary: "ready for review", caveats: [] };
+  for (const viewerOverlay of [false, true]) {
+    const item = viewerOverlay ? "Show the chat score on stream." : "Count messages privately.";
+    const attempts = viewerOverlay
+      ? ['<div style={{position:"fixed",inset:0,background:"black"}}>Score</div>', '<div>Debug: state.score = 0</div>', '<div>Score</div>']
+      : ['<div>Armed</div>', "state.score > 999 ? <div>Armed</div> : null", "null"];
+    await withDesktop(
+      {
+        interpret: [
+          { ...contractAnswer(), viewerOverlay },
+          { outcome: "answer", reply: "The score is shown on stream." },
+          { expectPrompt: ["Can I hide the scoreboard?", "The score is shown on stream."], outcome: "delta", viewerOverlay: false, removals: ["item-1"], reply: "Removed the overlay." },
+          { outcome: "delta", viewerOverlay: false, reply: "The counter will run privately." },
+        ],
+        acceptance: [{ source: TWO_CHAT_TEST }],
+      },
+      [...attempts, "null"].map((body, index) => ({
+        tool_calls: [
+          ...(index ? [] : [{ tool: "write_file", path: "logic.ts", content: FIXED_LOGIC }]),
+          view(body), finish,
+        ],
+      })),
+      async (desktop) => {
+        const started = await desktop.rpc("creation.start", { description: item });
+        const ready = await waitStage(desktop, started.id, "awaiting_contract");
+        assert(ready.contract.viewerOverlay === viewerOverlay, "review carries the viewer graphics decision");
+        await desktop.rpc("creation.approve", { jobId: started.id });
+        const done = await waitStage(desktop, started.id, "done", 60000);
+        const trace = await desktop.rpc("creation.trace", { jobId: started.id });
+        const budget = trace.events.find(event => event.kind === "build_started").payload;
+        assert((budget.viewSdkChars > 0) === viewerOverlay && budget.systemChars > budget.viewSdkChars, "only visual builds pay for the overlay SDK");
+        assert(budget.maxSteps === 24 && budget.maxOutputTokens === 96000, "SDK context preserves build limits");
+        const rounds = trace.events.filter(event => event.kind === "verification").map(event => event.payload);
+        assert(rounds.length === attempts.length && rounds.at(-1).ok, "only the corrected overlay passes");
+        const reasons = viewerOverlay ? ["opaque", "debug"] : ["No viewer graphics", "Conditional views"];
+        for (const [index, reason] of reasons.entries()) {
+          assert(rounds[index].testsOk && rounds[index].failures.some(f => f.startsWith("overlay:") && f.includes(reason)),
+            "overlay review catches " + reason + " even when the logic passes: " + JSON.stringify(rounds[index].failures));
+        }
+        if (viewerOverlay) {
+          const goofId = done.result.goofId;
+          const instanceId = "overlay-revision";
+          await desktop.rpc("instances.create", { goofId, id: instanceId });
+          await desktop.rpc("instances.start", { instanceId });
+          const staged = join(desktop.profile, "instances", instanceId, "view.js");
+          const original = readFileSync(staged);
+          const question = await desktop.rpc("creation.revise", { goofId, message: "Can I hide the scoreboard?" });
+          await waitStage(desktop, question.id, "answered");
+          const change = await desktop.rpc("creation.revise", {
+            goofId, message: "Please remove it.",
+          });
+          const pending = await waitStage(desktop, change.id, "awaiting_contract");
+          assert(pending.contract.viewerOverlay === false, "removing only graphics still needs approval");
+          await desktop.rpc("creation.approve", { jobId: change.id });
+          const hidden = await waitStage(desktop, change.id, "done");
+          assert(hidden.contract.acceptanceDigest === done.contract.acceptanceDigest, "hiding graphics preserves approved scenarios");
+          const revision = await desktop.rpc("creation.events", { jobId: change.id });
+          assert(revision.events.some(e => e.kind === "acceptance_reused") &&
+            !revision.events.some(e => e.kind === "model_call" && e.payload.stage === "acceptance") &&
+            revision.events.some(e => e.kind === "verification" && e.payload.ok),
+            "an unchanged frozen suite skips acceptance generation but still verifies the revision");
+          assert(readFileSync(staged).equals(original), "delivery leaves a running overlay alone");
+          await desktop.rpc("instances.stop", { instanceId });
+          await desktop.rpc("instances.start", { instanceId });
+          const verified = readFileSync(join(desktop.profile, "candidates", goofId, hidden.result.candidateId, "artifacts", "view.js"));
+          assert(!verified.equals(original) && readFileSync(staged).equals(verified), "Start switches the existing instance to the approved empty overlay");
+          const validation = await desktop.rpc("goofs.validate", { goofId: done.result.goofId });
+          const frames = validation.report.preview?.states;
+          assert(frames?.length && frames.every(frame => frame.overlay.visiblePixels === 0), "the revised goof is invisible");
+        }
+      }
+    );
+  }
+}
+
+async function caseManualBingoControl() {
+  await withDesktop(
+    { interpret: [{ ...contractAnswer([{ text: BINGO_ITEM_TEXT, outward: false }], "Chat Bingo"), viewerOverlay: true }], acceptance: [{ source: BINGO_TEST }] },
+    [
+      {
+        tool_calls: [
+          { tool: "write_file", path: "state.ts", content: BINGO_STATE },
+          { tool: "write_file", path: "controls.ts", content: BINGO_CONTROLS.replace('id: "pick"', 'id: "other"') },
+          { tool: "write_file", path: "logic.ts", content: BINGO_LOGIC },
+          { tool: "write_file", path: "view.tsx", content: BINGO_VIEW },
+          { tool: "write_file", path: "panel.tsx", content: BINGO_PANEL },
+          { tool: "finish", summary: "test a mismatched control", caveats: [] },
+        ],
+      },
+      {
+        tool_calls: [
+          { tool: "write_file", path: "controls.ts", content: BINGO_CONTROLS },
+          { tool: "finish", summary: "built the manual chat bingo picker", caveats: [] },
+        ],
+      },
+    ],
+    async (desktop, profile) => {
+      const started = await desktop.rpc("creation.start", { description: "Pick a chat bingo square" });
+      await waitStage(desktop, started.id, "awaiting_contract");
+      await desktop.rpc("creation.approve", { jobId: started.id });
+      const done = await waitStage(desktop, started.id, "done");
+      assert(done.result.verification.ok === true, "the staged verifier accepts the manual bingo build");
+      const events = await desktop.rpc("creation.events", { jobId: started.id });
+      const firstCheck = events.events.find(event => event.kind === "verification").payload;
+      assert(!firstCheck.ok && firstCheck.failures.some(f => f.includes("runtime parity:") && f.includes("control pick")), "a simulator-only control cannot pass verification");
+      assert(events.events.some((event) => event.kind === "verification" && event.payload.ok), "the real staged verifier ran and passed");
+      const manifest = JSON.parse(readFileSync(join(profile, "workspace", "goofs", BINGO_GOOF_ID, "goof.json"), "utf8"));
+      assert(manifest.name === "Chat Bingo", "the delivered manifest keeps the generated name");
+      assert(readFileSync(join(profile, "workspace", "goofs", BINGO_GOOF_ID, "logic.test.ts"), "utf8") === BINGO_TEST.trim(), "the frozen acceptance test was installed unchanged");
+
+      await desktop.rpc("instances.create", { goofId: BINGO_GOOF_ID, id: "bingo-check" });
+      await desktop.rpc("instances.start", { instanceId: "bingo-check" });
+      const initial = await desktop.rpc("instances.state", { instanceId: "bingo-check" });
+      assertEqual(initial.state, { suggestions: [], selected: "", marked: false }, "the delivered goof starts with an empty board");
+
+      await desktop.rpc("instances.event", { instanceId: "bingo-check", event: { type: "chat", user: "alice", text: "cat jumps" } });
+      const first = await desktop.rpc("instances.state", { instanceId: "bingo-check" });
+      assertEqual(first.state, { suggestions: ["cat jumps"], selected: "", marked: false }, "the first chat is suggested but never picked automatically");
+
+      await desktop.rpc("instances.event", { instanceId: "bingo-check", event: { type: "chat", user: "bob", text: "dog naps" } });
+      const second = await desktop.rpc("instances.state", { instanceId: "bingo-check" });
+      assertEqual(second.state, { suggestions: ["cat jumps", "dog naps"], selected: "", marked: false }, "the second chat is suggested without an automatic first pick");
+
+      await desktop.rpc("instances.controls.set", { instanceId: "bingo-check", controlId: "pick", value: "second" });
+      const picked = await desktop.rpc("instances.state", { instanceId: "bingo-check" });
+      assert(picked.state.selected === "dog naps" && picked.state.selected !== "cat jumps", "the explicit pick control selects the second suggestion");
+      assertEqual(picked.state.suggestions, ["cat jumps", "dog naps"], "picking keeps both suggestions");
+
+      await desktop.rpc("instances.controls.set", { instanceId: "bingo-check", controlId: "mark", value: true });
+      const marked = await desktop.rpc("instances.state", { instanceId: "bingo-check" });
+      assert(marked.state.marked === true && marked.state.selected === "dog naps", "the mark control marks the picked square");
+
+      await desktop.rpc("instances.controls.set", { instanceId: "bingo-check", controlId: "reset", value: true });
+      const reset = await desktop.rpc("instances.state", { instanceId: "bingo-check" });
+      assertEqual(reset.state, { suggestions: [], selected: "", marked: false }, "the reset control clears suggestions, pick and mark");
+    }
+  );
+}
+
+async function caseCreationNarrowLayout() {
+  await withDesktop(
+    {
+      interpret: [narrowAnswer(), narrowAnswer()],
+    },
+    null,
+    async (desktop) => {
+      const initial = await desktop.rpc("ui.start");
+      assert(initial.screen === "Dashboard", "the headless UI starts on the Dashboard");
+      const snapshot = async (waitMs = 120) => desktop.rpc("ui.snapshot", { waitMs });
+      const waitUi = (predicate, label, timeout = 30000) =>
+        waitFor(async () => {
+          const current = await snapshot();
+          return predicate(current) ? current : null;
+        }, { timeout, interval: 100, label });
+      await desktop.rpc("ui.click", { target: "Workbench" });
+      await waitUi((snap) => snap.screen === "Workbench", "Workbench opens for the narrow outcome", 10000);
+      const started = await desktop.rpc("creation.start", { description: NARROW_REQUEST });
+      const parked = await waitStage(desktop, started.id, "blocked");
+      assert(parked.result.outcome === "narrow", "the scripted narrow request parks as blocked");
+      assert(
+        parked.result.buildable === NARROW_BUILDABLE && parked.result.dropped === NARROW_DROPPED,
+        "the narrow outcome carries the scripted buildable and dropped text"
+      );
+      const cardReady = (snap) => {
+        const job = Array.isArray(snap.creation) && snap.creation.find((item) => item.id === started.id);
+        return Boolean(
+          snap.screen === "Workbench" &&
+            job &&
+            job.stage === "blocked" &&
+            hasElementKey(snap, "creation-narrow-card") &&
+            hasElementKey(snap, "creation-narrow-reason") &&
+            hasElementKey(snap, "creation-narrow-dropped")
+        );
+      };
+      const visible = await waitUi(cardReady, "narrow outcome card with stable keys", 15000);
+      assertNarrowOutcomeCard(visible, "narrow outcome card at the initial width", false);
+      for (const size of [
+        { width: 480, height: 700 },
+        { width: 900, height: 700 },
+        { width: 1280, height: 800 },
+      ]) {
+        await desktop.rpc("ui.resize", size);
+        const settled = await waitUi(
+          (snap) => snap.viewport?.width === size.width && cardReady(snap),
+          "narrow outcome card at " + size.width + "x" + size.height,
+          10000
+        );
+        assertNarrowOutcomeCard(
+          settled,
+          "narrow outcome card at " + size.width + "x" + size.height,
+          size.width < 760
+        );
+      }
+      await desktop.rpc("ui.resize", { width: 480, height: 700 });
+      const returned = await waitUi(
+        (snap) => snap.viewport?.width === 480 && cardReady(snap),
+        "narrow outcome card returns at 480x700",
+        10000
+      );
+      assertNarrowOutcomeCard(returned, "narrow outcome card at 480x700 before actions", true);
+      const returnedCard = narrowElement(returned, "creation-narrow-card");
+      const useNarrow = cardAction(returned, returnedCard, "Use that instead");
+      assert(useNarrow, "the narrow card exposes the Use that instead action for the narrow click");
+      await desktop.rpc("ui.click", { target: "path:" + useNarrow.path });
+      const narrowed = await waitUi((snap) => {
+        const job = Array.isArray(snap.creation) && snap.creation.find((item) => item.id === started.id);
+        return job && job.stage === "blocked" && job.description === NARROW_BUILDABLE && cardReady(snap);
+      }, "narrow action scrolls into view and reinterprets", 15000);
+      assertNarrowOutcomeCard(narrowed, "renarrowed outcome card at 480x700", true);
+      const renarrowedCard = narrowElement(narrowed, "creation-narrow-card");
+      const cancelNarrow = cardAction(narrowed, renarrowedCard, "Cancel");
+      assert(cancelNarrow, "the renarrowed narrow card exposes the Cancel action for the cancel click");
+      await desktop.rpc("ui.click", { target: "path:" + cancelNarrow.path });
+      await waitUi((snap) => {
+        const job = Array.isArray(snap.creation) && snap.creation.find((item) => item.id === started.id);
+        return job && job.stage === "cancelled";
+      }, "cancel action is reachable via scroll and cancels the job", 10000);
+    }
+  );
+}
+
+async function caseCreationUi() {
+  await withDesktop(
+    {
+      interpret: [
+        { ...contractAnswer(), delayMs: 2500 },
+        {
+          outcome: "delta",
+          name: "Wrong Rename",
+          changes: [
+            {
+              id: "item-1",
+              text: "When a viewer chats, the goof raises its score by two.",
+              outward: false,
+            },
+          ],
+          removals: [],
+          additions: [],
+        },
+        { outcome: "answer", reply: "Each chat adds two to the score." },
+      ],
+      delta: [
+        {
+          outcome: "clarify",
+          reply: "Should every cheer add five points, or only once per stream?",
+        },
+        {
+          outcome: "delta",
+          name: "Cheer Counter",
+          reply: "I made every cheer add five points.",
+          changes: [
+            {
+              id: "item-1",
+              text: "When someone chats or cheers, the goof raises its score.",
+              outward: false,
+            },
+          ],
+          removals: [],
+          additions: [],
+        },
+      ],
+      acceptance: [{ source: TWO_CHAT_TEST }, { source: REVISION_UI_TEST }],
+    },
+    [
+      {
+        tool_calls: [
+          { tool: "write_file", path: "logic.ts", content: FIXED_LOGIC },
+          { tool: "finish", summary: "built the counter", caveats: [] },
+        ],
+      },
+      {
+        tool_calls: [
+          { tool: "write_file", path: "logic.ts", content: REVISION_UI_LOGIC },
+          { tool: "finish", summary: "changed the counter", caveats: ["internal build note"] },
+        ],
+      },
+    ],
+    async (desktop) => {
+      const initial = await desktop.rpc("ui.start");
+      assert(initial.screen === "Dashboard", "the headless UI starts on the Dashboard");
+      const snapshot = async () => desktop.rpc("ui.snapshot", { waitMs: 80 });
+      const waitUi = (predicate, label, timeout = 30000) =>
+        waitFor(async () => {
+          const current = await snapshot();
+          return predicate(current) ? current : null;
+        }, { timeout, interval: 100, label });
+      const assertA11y = (snap, label) => {
+        assert(snap.a11y && Array.isArray(snap.a11y.unnamedInteractive) && snap.a11y.unnamedInteractive.length === 0, label + " names every interactive control: " + JSON.stringify(snap.a11y?.unnamedInteractive?.slice(0, 5)));
+      };
+      await desktop.rpc("ui.setInput", { key: "dashboard.prompt", value: "chats raise the score" });
+      await desktop.rpc("ui.click", { target: "key:dashboard.prompt" });
+      await desktop.rpc("ui.key", { key: "Enter" });
+      const titled = await waitUi(
+        (snap) =>
+          snap.screen === "Workbench" &&
+          snap.creation.some((job) => job.mode === "create" && job.stage === "interpreting" && job.name === "chats raise the score"),
+        "local title while interpreting",
+        5000
+      );
+      assert(titled.texts.includes("chats raise the score"), "Workbench labels the draft immediately");
+      const review = await waitUi(
+        (snap) => snap.screen === "Workbench" && snap.creation.some((job) => job.mode === "create" && job.stage === "awaiting_contract"),
+        "creation contract review",
+        15000
+      );
+      assertA11y(review, "Creation review");
+      const job = review.creation.find((item) => item.mode === "create");
+      assert(job.items.length === 1 && job.items[0].text === PROMPT_ITEM, "the creation UI shows the interpreted behaviour");
+      assert(review.texts.includes("Check what your goof will do"), "the creation UI renders the contract review");
+      assert(job.viewerOverlay === false && review.texts.includes("Nothing will appear over the stream."), "review explains a nonvisual goof before approval");
+      assert(!review.texts.includes("Continue review"), "review reuses the Workbench detail instead of a separate screen");
+      await desktop.rpc("ui.click", { target: "Dashboard" });
+      await waitUi((snap) => snap.screen === "Dashboard", "back to dashboard", 5000);
+      await desktop.rpc("ui.click", { target: "Workbench" });
+      const returned = await waitUi(
+        (snap) => snap.screen === "Workbench" && snap.texts.includes("Check what your goof will do"),
+        "workbench keeps the unfinished review",
+        5000
+      );
+      assertA11y(returned, "Workbench");
+      assert(
+        returned.texts.includes("chats raise the score") && returned.texts.includes("Score Counter"),
+        "the Workbench lists the generated goof name and shows the unfinished creation"
+      );
+      const namedJob = returned.creation.find((item) => item.id === job.id);
+      assert(namedJob.name === "Score Counter", "the creation snapshot carries the generated name");
+      assert(!returned.texts.includes("Add sentence"), "review does not ask the streamer to edit specification sentences");
+      const feedbackKey = "creation.feedback." + job.id;
+      await desktop.rpc("ui.setInput", { key: feedbackKey, value: "also make every cheer add five points" });
+      await desktop.rpc("ui.click", { target: "Update goof" });
+      const clarified = await waitUi(
+        (snap) =>
+          snap.creation.some((item) => item.id === job.id && item.revision === 1) &&
+          snap.texts.includes("Should every cheer add five points, or only once per stream?"),
+        "review clarification shown inline",
+        15000
+      );
+      assertA11y(clarified, "Clarified review");
+      assert(clarified.texts.includes("also make every cheer add five points"), "the review keeps what the streamer said");
+      await waitUi(
+        (snap) => !(snap.pending || []).includes("creation-feedback:" + job.id),
+        "review feedback settled",
+        5000
+      );
+      await desktop.rpc("ui.setInput", { key: feedbackKey, value: "every cheer should add five points" });
+      await desktop.rpc("ui.click", { target: "Update goof" });
+      const refined = await waitUi(
+        (snap) =>
+          snap.creation.some((item) => item.id === job.id && item.revision === 2) &&
+          snap.texts.includes("I made every cheer add five points."),
+        "review contract updated",
+        15000
+      );
+      assertA11y(refined, "Refined review");
+      const refinedJob = refined.creation.find((item) => item.id === job.id);
+      assert(refinedJob.name === "Cheer Counter", "feedback can update the generated name");
+      assert(
+        refined.texts.includes("Cheer Counter") &&
+          refined.texts.includes("When someone chats or cheers, the goof raises its score."),
+        "the updated name and behaviour are shown as plain language"
+      );
+      await desktop.rpc("ui.click", { target: "Approve & build" });
+      const done = await waitUi(
+        (snap) => snap.screen === "Workbench" && snap.creation.some((item) => item.id === job.id && item.stage === "done"),
+        "creation UI build done",
+        45000
+      );
+      const doneJob = done.creation.find((item) => item.id === job.id);
+      assert(doneJob.items[0].text === "When someone chats or cheers, the goof raises its score.", "approving builds the updated contract");
+      assert(done.texts.includes("Your goof is ready"), "the creation UI shows the delivered goof");
+      const namedManifest = JSON.parse(readFileSync(join(desktop.profile, "workspace", "goofs", "chats-raise-the-score", "goof.json"), "utf8"));
+      assert(namedManifest.name === "Cheer Counter", "the built goof uses the regenerated name");
+      const feedbackEvents = await desktop.rpc("creation.events", { jobId: job.id });
+      assert(
+        feedbackEvents.events.some((event) => event.kind === "contract_clarified") &&
+          feedbackEvents.events.some((event) => event.kind === "contract_refined"),
+        "review feedback and updates are traced"
+      );
+      assert(
+        !feedbackEvents.events.some(
+          (event) => event.kind === "model_call" && event.payload.stage === "title"
+        ),
+        "naming the draft needs no separate model call"
+      );
+      await desktop.rpc("ui.click", { target: "Open goof" });
+      const studio = await waitUi(
+        (snap) => snap.screen === "Goof Studio" && snap.focus.goofId === "chats-raise-the-score",
+        "open created goof",
+        15000
+      );
+      assert(studio.texts.includes("Ask for a change"), "the studio shows the change card");
+      assert(
+        !studio.texts.includes("A new panel version is ready") &&
+          !studio.texts.includes("This goof includes a control panel"),
+        "the created goof applies its control panel without a consent step"
+      );
+      const panel = await desktop.rpc("panel.compile", { goofId: "chats-raise-the-score" });
+      assert(panel.status === "active" && panel.needsConsent === false, "the delivered control panel is active");
+      await desktop.rpc("ui.click", { target: "Rename" });
+      await waitUi((snap) => snap.texts.includes("Rename goof"), "rename goof form", 5000);
+      await desktop.rpc("ui.setInput", { key: "studio.name", value: "Score Keeper" });
+      await desktop.rpc("ui.click", { target: "Save name" });
+      const renamed = await waitUi(
+        (snap) => snap.goofs.some((goof) => goof.id === "chats-raise-the-score" && goof.name === "Score Keeper"),
+        "goof renamed",
+        10000
+      );
+      assert(renamed.texts.includes("Score Keeper"), "the studio header shows the new goof name");
+      const renamedManifest = JSON.parse(readFileSync(join(desktop.profile, "workspace", "goofs", "chats-raise-the-score", "goof.json"), "utf8"));
+      assert(renamedManifest.name === "Score Keeper", "renaming the goof updates goof.json");
+      const invalidRename = await desktop.rpc("goofs.rename", { goofId: "chats-raise-the-score", name: "   " }).then(() => null, (error) => error);
+      assert(invalidRename && invalidRename.code === "invalid_request", "a goof rename rejects an empty name");
+      await desktop.rpc("ui.click", { target: "role:button:Ask for a change" });
+      await waitUi(snap => snap.screen === "Workbench" && snap.texts.includes("Back to Studio"), "open revision workspace", 5000);
+      await desktop.rpc("ui.setInput", { key: "studio.change", value: "make each chat add two" });
+      await desktop.rpc("ui.click", { target: "Send" });
+      const revisionReview = await waitUi(
+        (snap) => snap.creation.some((item) => item.mode === "revise" && item.stage === "awaiting_contract"),
+        "revision contract review",
+        15000
+      );
+      assertA11y(revisionReview, "Revision review");
+      const revisionJob = revisionReview.creation.find((item) => item.mode === "revise");
+      assert(revisionReview.texts.includes("Check the change"), "the studio shows the revision contract review");
+      assert(revisionJob.items.find((item) => item.id === "item-1").text.includes("raises its score by two"), "the revision review shows the changed sentence");
+      await desktop.rpc("ui.click", { target: "Approve change" });
+      const revisionDone = await waitUi(
+        (snap) => snap.creation.some((item) => item.id === revisionJob.id && item.stage === "done"),
+        "revision UI done",
+        45000
+      );
+      assert(revisionDone.texts.includes("The new version is ready"), "the studio shows the delivered revision");
+      assert(!revisionDone.texts.some(text => /changed the counter|internal build note/.test(text)), "Studio keeps technical build details out of the conversation");
+      const goofDir = join(desktop.profile, "workspace", "goofs", "chats-raise-the-score");
+      assert(readFileSync(join(goofDir, "logic.ts"), "utf8").includes("score + 2"), "the revision UI installs the updated logic");
+      const revisionManifest = JSON.parse(readFileSync(join(goofDir, "goof.json"), "utf8"));
+      assert(revisionManifest.name === "Score Keeper", "revising an existing goof keeps its user-visible name");
+      const question = "How does the counter work after that change? If someone sends two messages in a row, do both of them count, and does the score update immediately or only after the next person sends a message? Please explain what happens without changing anything else.";
+      await desktop.rpc("ui.setInput", { key: "studio.change", value: question });
+      await desktop.rpc("ui.click", { target: "Send" });
+      const answered = await waitUi(
+        (snap) => snap.creation.some((item) => item.mode === "revise" && item.stage === "answered"),
+        "answer-only revision",
+        15000
+      );
+      assert(answered.texts.includes("make each chat add two") && answered.texts.includes(question), "Studio keeps previous requests visible");
+      for (const width of [1280, 480]) {
+        await desktop.rpc("ui.resize", { width, height: 800 });
+        const layout = await waitUi(snap => snap.viewport.width === width && snap.texts.includes(question), "Studio message layout", 10000);
+        const message = layout.elements.find(row => row.text === question);
+        const bubble = layout.elements.find(row => row.index === message?.parent);
+        assert(message && bubble, "Studio shows the complete message in a bubble");
+        assertTextFitsCard(bubble, message, "Studio request at " + width, true);
+        assert(elementTargetBounds(bubble).x1 <= width + LAYOUT_TOLERANCE, "the bubble fits the viewport");
+      }
+      assert(answered.texts.includes("Answered — nothing changed") && answered.texts.includes("Each chat adds two to the score."), "the studio shows the answer without a version");
+    }
+  );
+}
+
+function leftoverCandidateDirs(root) {
+  const found = [];
+  if (!existsSync(root)) return found;
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+      const path = join(dir, entry.name);
+      if (entry.name === "source" || entry.name === "artifacts" || entry.name === "scratch") found.push(path);
+      walk(path);
+    }
+  };
+  walk(root);
+  return found;
+}
+
+async function caseDiagnosticPrivacy() {
+  for (const enabled of ["0", "1"]) {
+    const profile = tempDir("goofs-e2e-private-diagnostics-");
+    const env = writeScripts(profile, { interpret: [contractAnswer(), contractAnswer()] }, null);
+    const desktop = await startDesktop({ profile, env: {
+      ...env, GOOFS_DIAGNOSTICS: enabled, GOOFS_DIAGNOSTIC_CONTENT: "1",
+    } });
+    try {
+      const brief = "Display a silver counter with three stars";
+      const marker = "sensitive-test-value";
+      for (const description of [brief, "The password is " + marker]) {
+        const job = await desktop.rpc("creation.start", { description });
+        await waitStage(desktop, job.id, "awaiting_contract");
+        await desktop.rpc("creation.cancel", { jobId: job.id });
+      }
+      const dir = join(profile, "diagnostics");
+      const files = existsSync(dir) ? readdirSync(dir).filter(name => name.endsWith(".jsonl")) : [];
+      if (enabled === "0") {
+        assert(files.length === 0, "disabling diagnostics also disables private excerpts");
+        continue;
+      }
+      const content = files.filter(name => name.startsWith("content-"));
+      assert(content.length > 0, "opt-in brief capture writes a separate stream");
+      for (const file of files) {
+        const data = readFileSync(join(dir, file), "utf8");
+        assert(!data.includes(marker), "sensitive briefs are skipped");
+        assert(data.includes(brief) === content.includes(file), "only private capture contains the ordinary brief");
+      }
+    } finally {
+      await desktop.close();
+    }
+  }
+}
+
+async function caseBrokenEarlyExitingSidecar() {
+  const profile = tempDir("goofs-e2e-creation-broken-sidecar-");
+  linkProfileResources(profile);
+  const sidecarPath = join(profile, "resources", "sidecar.mjs");
+  const sidecarStat = lstatSync(sidecarPath);
+  assert(
+    sidecarStat.isFile() && !sidecarStat.isSymbolicLink(),
+    "the disposable profile sidecar is a regular file, not a symlink"
+  );
+  assert(sidecarStat.nlink === 1, "the disposable profile sidecar is not a shared hard link");
+  const realProfile = realpathSync(profile);
+  assert(
+    realpathSync(sidecarPath) === join(realProfile, "resources", "sidecar.mjs"),
+    "the disposable profile sidecar resolves inside the test profile"
+  );
+  const markerPath = join(profile, "candidates", "broken-sidecar-spawns.log");
+  writeFileSync(
+    sidecarPath,
+    `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(markerPath)}, "spawn\\n");\nprocess.stderr.write("broken sidecar exits before answering");\nprocess.exit(7);\n`
+  );
+  const env = writeScripts(
+    profile,
+    {
+      interpret: [contractAnswer()],
+      acceptance: [{ source: TWO_CHAT_TEST }, { source: TWO_CHAT_TEST }],
+    },
+    null
+  );
+  const desktop = await startDesktop({ profile, env: { ...env, GOOFS_DIAGNOSTICS: "1" } });
+  try {
+    const started = await desktop.rpc("creation.start", { description: "chats raise the score" });
+    await waitStage(desktop, started.id, "awaiting_contract");
+    await desktop.rpc("creation.approve", { jobId: started.id });
+    const failed = await waitStage(desktop, started.id, "failed");
+    assertEqual(failed.error?.tag, "sidecar_failed", "an early exiting sidecar fails the job as sidecar_failed");
+    const message = String(failed.error?.message ?? "");
+    assert(!message.includes("\n"), "the sidecar failure reports one failure instead of cascading calls on a dead child");
+    assert((message.match(/sidecar/g) ?? []).length <= 1, "the sidecar failure carries no dead child reuse symptoms");
+
+    const { events } = await desktop.rpc("creation.events", { jobId: started.id });
+    const acceptanceCalls = events.filter(
+      (event) => event.kind === "model_call" && event.payload.stage === "acceptance"
+    );
+    assertEqual(acceptanceCalls.length, 1, "a sidecar failure does not regenerate the acceptance tests");
+    assert(!events.some((event) => event.kind === "acceptance_rejected"), "a sidecar failure is not recorded as an acceptance rejection");
+    assert(!events.some((event) => event.kind === "acceptance_frozen"), "no acceptance is frozen after the sidecar fails");
+    assert(!events.some((event) => event.kind === "build_started"), "no build starts after the sidecar fails");
+
+    const spawns = existsSync(markerPath)
+      ? readFileSync(markerPath, "utf8").trim().split("\n").filter(Boolean)
+      : [];
+    assertEqual(spawns.length, 1, "the broken sidecar is spawned once and not reused after exiting");
+    const dir = join(profile, "diagnostics");
+    const metadata = readdirSync(dir).filter(name => name.startsWith("events-"))
+      .map(name => readFileSync(join(dir, name), "utf8")).join("\n");
+    assert(!metadata.includes("broken sidecar exits before answering"), "the checker stderr is private");
+    const rows = metadata.split("\n").filter(Boolean).map(line => JSON.parse(line));
+    const candidate = rows.find(row => row.jobId === started.id && row.candidateId)?.candidateId;
+    const checker = rows.filter(row => row.candidateId === candidate);
+    assert(candidate && checker.some(row => row.event === "sidecar.request" && row.outcome === "error" &&
+      row.sidecarRequestId && !row.requestId), "the failed checker request is scoped to the job candidate");
+    assert(checker.some(row => row.event === "sidecar.exit" && !row.success &&
+      (row.exitCode === 7 || row.signal === 9)), "the checker exit or sandbox shutdown is recorded");
+
+    assertEqual(leftoverCandidateDirs(join(profile, "candidates")), [], "the failed acceptance candidate files are cleaned up");
+    const candidates = await desktop.rpc("goofs.candidates", { goofId: "chats-raise-the-score" });
+    assert(
+      Array.isArray(candidates) && candidates.every((candidate) => candidate.status === "rejected"),
+      "the failed acceptance candidate is not left staging or ready"
+    );
+  } finally {
+    await desktop.close();
+  }
+}
+
+export default async function run() {
+  await caseDiagnosticPrivacy();
+  await caseBrokenEarlyExitingSidecar();
+  await caseInterpretAndEdits();
+  await caseAcceptanceRetryFailure();
+  await caseBuildRepairAndDeniedTestWrite();
+  await caseValidationFeedbackAndMetrics();
+  await caseIncompleteBuild();
+  await caseStuck();
+  await caseBudgetStop();
+  await caseCancel();
+  await caseRestartAwaitingAndInterrupted();
+  await caseTargetRevision();
+  await caseRevisionControlAlignment();
+  await caseModelRetryAndLength();
+  await caseNonRetryableFailure();
+  await caseOverlayReview();
+  await caseManualBingoControl();
+  await caseCreationNarrowLayout();
+  await caseCreationUi();
+}

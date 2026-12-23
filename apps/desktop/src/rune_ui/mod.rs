@@ -1,0 +1,1382 @@
+//! The native Rune UI: a bounded view-model rendered on the window thread, commands to `bridge`.
+
+mod alerts;
+mod app;
+#[allow(clippy::disallowed_types)]
+mod bridge;
+mod cards;
+#[cfg(feature = "test-tooling")]
+pub mod headless;
+mod launch;
+mod model;
+mod palette;
+mod panel_actions;
+mod panel_host;
+mod placement;
+#[cfg(all(feature = "embedded-preview", target_os = "linux"))]
+mod preview;
+mod screens;
+pub(crate) mod shortcuts;
+mod theme;
+mod widgets;
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use rune::{
+    App, AppSpec, ColorScheme, Cx, El, Image, ImageCache, Key, KeyEvent, TextEdit, Tx, Waker,
+};
+use serde_json::Value;
+
+use crate::core::AppState;
+
+pub use bridge::{Bridge, Command, Event, Level};
+pub use model::{CoreCtx, CreationRow, Focus, Snapshot};
+pub use panel_host::{PanelEntry, PanelHostStatus, PanelTarget};
+pub use screens::{Screen, SettingsPage};
+pub use theme::Pal;
+
+/// The size of the window the app opens with.
+const WINDOW: (f32, f32) = (1280.0, 800.0);
+
+/// Breakpoint below which the sidebar collapses into a top navigation strip.
+pub const NARROW_WIDTH: f32 = 760.0;
+/// Breakpoint below which pages drop fixed side columns and stack their content.
+pub const COMPACT_WIDTH: f32 = 1040.0;
+/// Breakpoint at which the three-column Customize layout fits comfortably.
+pub const WIDE_WIDTH: f32 = 1240.0;
+/// The toast title shown when the managed account needs a fresh sign-in.
+const SIGN_IN_TITLE: &str = "Sign in to your Goofs Factory account";
+
+/// The responsive layout class derived from the window width.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Layout {
+    pub width: f32,
+    pub height: f32,
+    pub collapsed: bool,
+}
+
+impl Layout {
+    /// Builds the layout for one window width.
+    pub fn new(width: f32, height: f32, collapsed: bool) -> Self {
+        Self {
+            width,
+            height,
+            collapsed,
+        }
+    }
+
+    /// Whether the sidebar is replaced by a top navigation strip.
+    pub fn narrow(self) -> bool {
+        self.width < NARROW_WIDTH
+    }
+
+    /// Whether fixed side columns should collapse.
+    pub fn compact(self) -> bool {
+        self.width < COMPACT_WIDTH
+    }
+
+    /// Whether the full three-column Customize layout fits.
+    pub fn wide(self) -> bool {
+        self.width >= WIDE_WIDTH
+    }
+
+    /// Whether the left sidebar is shown.
+    pub fn shows_sidebar(self) -> bool {
+        !self.narrow() && !self.collapsed
+    }
+
+    /// Width of the left sidebar at this breakpoint.
+    pub fn sidebar_width(self) -> f32 {
+        if self.compact() {
+            200.0
+        } else {
+            theme::SIDEBAR_W
+        }
+    }
+
+    /// Width of the session list column while it is shown.
+    pub fn sessions_width(self) -> f32 {
+        if self.wide() { 240.0 } else { 200.0 }
+    }
+
+    /// Whether the session list is a column rather than a chip strip.
+    pub fn shows_sessions_column(self) -> bool {
+        !self.narrow()
+    }
+
+    /// Whether the approvals side pane is a column rather than a footer sheet.
+    pub fn shows_side_pane(self) -> bool {
+        self.wide()
+    }
+
+    /// Width of the approvals side pane while it is a column.
+    pub fn side_pane_width(self) -> f32 {
+        320.0
+    }
+}
+
+/// The action a toast can offer beside its dismiss control.
+#[derive(Debug, Clone)]
+pub enum ToastActionKind {
+    Command(Command),
+    Goto(Screen),
+    GotoSettings(SettingsPage),
+}
+
+/// One optional action of a toast.
+#[derive(Debug, Clone)]
+pub struct ToastAction {
+    pub label: String,
+    pub kind: ToastActionKind,
+}
+
+/// A notice the window shows in the bottom-right stack.
+#[derive(Debug, Clone)]
+pub struct Toast {
+    pub id: u64,
+    pub level: Level,
+    pub title: String,
+    pub detail: String,
+    pub created_at: f64,
+    pub action: Option<ToastAction>,
+}
+
+/// A destructive action that waits for the user to confirm it.
+#[derive(Debug, Clone)]
+pub struct Confirm {
+    pub title: String,
+    pub body: String,
+    pub confirm_label: String,
+    pub action_key: String,
+    pub command: Command,
+}
+
+/// One command that is in flight or briefly locked against a double click.
+#[derive(Debug, Clone)]
+pub struct PendingAction {
+    pub started_at: f64,
+    pub settled: bool,
+}
+
+/// How long a completed command stays locked against a repeated click.
+const PENDING_HOLD: f64 = 0.45;
+/// How long an unanswered command stays pending before the timeout clears it.
+const PENDING_TIMEOUT: f64 = 15.0;
+/// How long a toast stays before it expires.
+const TOAST_TTL: f64 = 10.0;
+/// Most toasts the stack keeps at once.
+const TOAST_LIMIT: usize = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Workspace {
+    Configure,
+    Rehearse,
+    Live,
+}
+
+/// The state of the window: the view-model, the route and the text fields.
+pub struct Ui {
+    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
+    preview: preview::Preview,
+    pub bridge: Bridge,
+    pub snapshot: Snapshot,
+    pub screen: Screen,
+    pub workspace: Workspace,
+    pub show_live_chat: bool,
+    pub return_mode: Workspace,
+    pub onboarding: bool,
+    picker: Option<placement::Picker>,
+    simulation: placement::Simulation,
+    practice_stopped: bool,
+    template: Option<[Image; 2]>,
+    sidebar_override: Option<bool>,
+    pub slider_drag: Option<(String, f64)>,
+    /// Whether the command palette is open.
+    pub palette: bool,
+    /// Whether the titlebar alerts popover is open.
+    pub alerts_open: bool,
+    /// The query of the command palette.
+    pub palette_query: TextEdit,
+    /// The selected row of the command palette.
+    pub palette_selected: usize,
+    /// The composer of the agent session.
+    pub composer: TextEdit,
+    /// The create-a-goof prompt of the Dashboard.
+    pub dashboard_prompt: TextEdit,
+    /// The title of the goof currently being created, while the first snapshot is pending.
+    pub creating_title: Option<String>,
+    /// The input of a panel node the tree did not declare.
+    pub panel_blank: TextEdit,
+    /// The inputs of the panel nodes, keyed by panel and node.
+    pub panel_inputs: HashMap<String, TextEdit>,
+    /// The inputs of the pages, keyed by field name.
+    pub inputs: HashMap<String, TextEdit>,
+    /// The notices the window shows, oldest first.
+    pub toasts: Vec<Toast>,
+    /// The confirmation the window waits on.
+    pub confirm: Option<Confirm>,
+    /// The commands in flight or briefly locked against a repeated click.
+    pub pending: HashMap<String, PendingAction>,
+    /// The clock of the last poll, in seconds.
+    pub now: f64,
+    /// The next toast id.
+    next_toast_id: u64,
+    /// The validation error of the library import path.
+    pub import_error: Option<String>,
+    /// Whether the Library import form is open.
+    pub library_import_open: bool,
+    /// Whether the Library shows per-goof management actions.
+    pub library_manage: bool,
+    pub media_open: bool,
+    pub editing_media: Option<String>,
+    /// What the window looks at.
+    pub focus: Focus,
+    /// The selected Settings page.
+    pub settings_page: SettingsPage,
+    /// Whether the Settings TTS page shows the model catalog.
+    pub tts_catalog_open: bool,
+    /// How the local TTS catalog is sorted.
+    pub tts_sort: model::TtsSort,
+    /// Whether the sidebar integrations popup is open.
+    pub integrations_open: bool,
+    /// Whether the Customize approvals side pane is shown.
+    pub side_pane: bool,
+    /// The title field of the focused session.
+    pub rename_title: TextEdit,
+    /// The session the title field was seeded from.
+    pub rename_for: Option<String>,
+    /// The goof whose rename field is open.
+    pub renaming_goof: Option<String>,
+    /// The history entry selected on the Workbench.
+    pub workbench_selected: Option<String>,
+    /// Decodes candidate preview screenshots off the window thread.
+    pub image_cache: Option<ImageCache>,
+    pub panel_images: HashMap<std::path::PathBuf, Image>,
+    /// Decoded thumbnails of candidate preview screenshots, keyed by file path.
+    pub preview_images: HashMap<String, Image>,
+}
+
+impl Ui {
+    fn sidebar_collapsed(&self) -> bool {
+        self.sidebar_override
+            .unwrap_or(self.snapshot.profile.sidebar_collapsed)
+    }
+    fn toggle_sidebar(&mut self) {
+        let collapsed = !self.sidebar_collapsed();
+        self.sidebar_override = Some(collapsed);
+        self.integrations_open = false;
+        self.send(Command::SetSetting {
+            key: model::KEY_SIDEBAR.into(),
+            value: collapsed.to_string(),
+        });
+    }
+    /// Builds the window state around a started bridge.
+    pub fn new(bridge: Bridge) -> Self {
+        Self {
+            #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
+            preview: preview::Preview::default(),
+            bridge,
+            snapshot: Snapshot::default(),
+            screen: Screen::Dashboard,
+            workspace: Workspace::Rehearse,
+            show_live_chat: false,
+            return_mode: Workspace::Rehearse,
+            onboarding: false,
+            picker: None,
+            simulation: Default::default(),
+            practice_stopped: false,
+            template: None,
+            sidebar_override: None,
+            slider_drag: None,
+
+            palette: false,
+            alerts_open: false,
+            palette_query: TextEdit::default(),
+            palette_selected: 0,
+            composer: TextEdit::default(),
+            dashboard_prompt: TextEdit::default(),
+            creating_title: None,
+            panel_blank: TextEdit::default(),
+            panel_inputs: HashMap::new(),
+            inputs: HashMap::from([
+                ("library.search".to_string(), TextEdit::default()),
+                ("library.importPath".to_string(), TextEdit::default()),
+                ("extensions.path".to_string(), TextEdit::default()),
+                ("twitch.identity".to_string(), TextEdit::default()),
+                ("obs.url".to_string(), TextEdit::default()),
+                ("obs.password".to_string(), TextEdit::default()),
+                ("server.url".to_string(), TextEdit::default()),
+                ("budget.llm".to_string(), TextEdit::default()),
+                ("budget.tts".to_string(), TextEdit::default()),
+                ("model.llm".to_string(), TextEdit::default()),
+                ("model.tts".to_string(), TextEdit::default()),
+                ("llm.key".to_string(), TextEdit::default()),
+                ("tts.key".to_string(), TextEdit::default()),
+            ]),
+            toasts: Vec::new(),
+            confirm: None,
+            pending: HashMap::new(),
+            now: 0.0,
+            next_toast_id: 1,
+            import_error: None,
+            library_import_open: false,
+            library_manage: false,
+            media_open: false,
+            editing_media: None,
+            focus: Focus::default(),
+            settings_page: SettingsPage::General,
+            tts_catalog_open: false,
+            tts_sort: model::TtsSort::Resources,
+            integrations_open: false,
+            side_pane: true,
+            rename_title: TextEdit::default(),
+            rename_for: None,
+            renaming_goof: None,
+            workbench_selected: None,
+            image_cache: None,
+            panel_images: HashMap::new(),
+            preview_images: HashMap::new(),
+        }
+    }
+
+    /// The decoded preview screenshot loaded for one path.
+    pub fn preview_image(&self, path: &str) -> Option<&Image> {
+        self.preview_images.get(path)
+    }
+
+    /// The appearance the page paints: the stored choice, or the system one.
+    pub fn dark(&self, system_dark: bool) -> bool {
+        match self.snapshot.profile.theme.as_str() {
+            "dark" => true,
+            "light" => false,
+            _ => system_dark,
+        }
+    }
+
+    /// Sends one command to the worker.
+    pub fn send(&mut self, command: Command) {
+        self.bridge.send(command);
+    }
+
+    /// Switches between the dark and the light appearance.
+    pub fn toggle_theme(&mut self) {
+        let next = match self.snapshot.profile.theme.as_str() {
+            "dark" => "light",
+            "light" => "dark",
+            _ => "dark",
+        };
+        self.set_theme(next);
+    }
+
+    /// Opens the command palette with a clean query and its first row selected.
+    pub fn open_palette(&mut self) {
+        self.alerts_open = false;
+        self.palette = true;
+        self.palette_query = TextEdit::default();
+        self.palette_selected = 0;
+    }
+
+    /// Closes the command palette and clears its transient query.
+    pub fn close_palette(&mut self) {
+        self.palette = false;
+        self.palette_query = TextEdit::default();
+        self.palette_selected = 0;
+    }
+
+    /// Opens a page and closes the palette.
+    pub fn goto(&mut self, screen: Screen) {
+        if screen != Screen::Workbench
+            && self
+                .workbench_selected
+                .as_deref()
+                .is_some_and(|k| k.starts_with("changes:"))
+        {
+            self.workbench_selected = None;
+        }
+        self.media_open = false;
+        self.editing_media = None;
+        self.picker = None;
+        self.screen = screen;
+        self.integrations_open = false;
+        self.alerts_open = false;
+        self.close_palette();
+    }
+
+    /// Records a command as pending; returns false while the same action is locked.
+    pub fn begin_action(&mut self, key: impl Into<String>) -> bool {
+        let key = key.into();
+        if let Some(entry) = self.pending.get(&key) {
+            let age = self.now - entry.started_at;
+            let locked = age <= PENDING_TIMEOUT && (!entry.settled || age < PENDING_HOLD);
+            if locked {
+                return false;
+            }
+        }
+        self.pending.insert(
+            key,
+            PendingAction {
+                started_at: self.now,
+                settled: false,
+            },
+        );
+        true
+    }
+
+    /// Whether one action key is still pending or locked.
+    pub fn is_pending(&self, key: &str) -> bool {
+        self.pending.get(key).is_some_and(|entry| {
+            let age = self.now - entry.started_at;
+            age <= PENDING_TIMEOUT && (!entry.settled || age < PENDING_HOLD)
+        })
+    }
+
+    /// Sends one command once and locks its action key while it is pending.
+    pub fn dispatch(&mut self, key: impl Into<String>, command: Command) -> bool {
+        if !self.begin_action(key) {
+            return false;
+        }
+        self.send(command);
+        true
+    }
+
+    /// Shows a confirmation for a destructive command.
+    pub fn open_confirm(
+        &mut self,
+        title: impl Into<String>,
+        body: impl Into<String>,
+        confirm_label: impl Into<String>,
+        action_key: impl Into<String>,
+        command: Command,
+    ) {
+        self.confirm = Some(Confirm {
+            title: title.into(),
+            body: body.into(),
+            confirm_label: confirm_label.into(),
+            action_key: action_key.into(),
+            command,
+        });
+    }
+
+    /// Dismisses the open confirmation without sending its command.
+    pub fn cancel_confirm(&mut self) {
+        self.confirm = None;
+    }
+
+    /// Sends the confirmed command once and closes the confirmation.
+    pub fn accept_confirm(&mut self) {
+        if let Some(confirm) = self.confirm.take() {
+            self.dispatch(confirm.action_key, confirm.command);
+        }
+    }
+
+    /// Adds a toast to the stack, keeping the newest bounded set.
+    pub fn push_toast(
+        &mut self,
+        level: Level,
+        title: String,
+        detail: String,
+        action: Option<ToastAction>,
+    ) {
+        let id = self.next_toast_id;
+        self.next_toast_id = self.next_toast_id.wrapping_add(1);
+        self.toasts.push(Toast {
+            id,
+            level,
+            title,
+            detail,
+            created_at: self.now,
+            action,
+        });
+        if self.toasts.len() > TOAST_LIMIT {
+            let excess = self.toasts.len() - TOAST_LIMIT;
+            self.toasts.drain(..excess);
+        }
+    }
+
+    /// Opens one page of the settings.
+    pub fn goto_settings(&mut self, page: SettingsPage) {
+        self.settings_page = page;
+        if page != SettingsPage::Tts {
+            self.tts_catalog_open = false;
+        }
+        self.goto(Screen::Settings);
+    }
+
+    /// Opens the available TTS catalog inside the TTS settings page.
+    pub fn open_tts_catalog(&mut self) {
+        self.tts_catalog_open = true;
+    }
+
+    /// Returns from the available TTS catalog to the TTS page.
+    pub fn close_tts_catalog(&mut self) {
+        self.tts_catalog_open = false;
+    }
+
+    /// The local TTS models in the order the page shows them.
+    pub fn sorted_tts_catalog(&self) -> Vec<model::TtsModelRow> {
+        model::sorted_tts_catalog(&self.snapshot.integrations.tts_local.catalog, self.tts_sort)
+    }
+
+    /// Sends the user to the Dashboard, the one place a new goof starts.
+    pub fn new_goof(&mut self) {
+        self.goto(Screen::Dashboard);
+    }
+
+    /// Starts creating a new goof from the Dashboard prompt.
+    pub fn build_goof(&mut self) {
+        let prompt = self.dashboard_prompt.text.trim().to_string();
+        if prompt.is_empty() || !self.begin_action("creation-start") {
+            return;
+        }
+        self.dashboard_prompt = TextEdit::default();
+        self.composer = TextEdit::default();
+        let title = prompt_title(&prompt);
+        self.creating_title = Some(title);
+        self.focus.goof_id = None;
+        self.focus.instance_id = None;
+        self.focus.creation_id = None;
+        self.workbench_selected = None;
+        self.goto(Screen::Workbench);
+        self.send(Command::CreationStart {
+            description: prompt,
+        });
+    }
+
+    /// One creation job by id.
+    pub fn creation_job(&self, job_id: &str) -> Option<&CreationRow> {
+        self.snapshot.creation.iter().find(|job| job.id == job_id)
+    }
+
+    /// The creation job the creation screen shows.
+    pub fn focused_creation(&self) -> Option<&CreationRow> {
+        if let Some(job) = self
+            .focus
+            .creation_id
+            .as_deref()
+            .and_then(|id| self.creation_job(id))
+        {
+            return Some(job);
+        }
+        self.snapshot
+            .creation
+            .iter()
+            .max_by_key(|job| job.updated_at)
+    }
+
+    /// The latest creation job bound to one goof.
+    fn creation_for_goof(&self, goof_id: &str) -> Option<String> {
+        self.snapshot
+            .creation
+            .iter()
+            .filter(|job| job.goof_id.as_deref() == Some(goof_id))
+            .max_by_key(|job| job.updated_at)
+            .map(|job| job.id.clone())
+    }
+
+    /// Focuses one goof and opens its studio.
+    pub fn open_goof(&mut self, goof_id: &str) {
+        self.inputs.retain(|k, _| !k.starts_with("setting."));
+        self.workspace = if self
+            .focused_instance(goof_id)
+            .is_some_and(|i| i.status == "running")
+        {
+            Workspace::Live
+        } else {
+            Workspace::Rehearse
+        };
+        self.onboarding = false;
+        self.practice_stopped = false;
+        self.picker = None;
+        self.cancel_goof_rename();
+        self.focus.instance_id = None;
+        let creation_id = self.creation_for_goof(goof_id);
+        self.focus.goof_id = Some(goof_id.to_string());
+        self.focus.session_id = None;
+        self.focus.creation_id = creation_id.clone();
+        self.send(Command::Focus {
+            session_id: None,
+            goof_id: Some(goof_id.to_string()),
+            instance_id: self.focus.instance_id.clone(),
+            creation_id,
+        });
+        self.goto(Screen::Studio);
+        if self.workspace != Workspace::Live {
+            self.send(Command::InspectSetup(goof_id.into()));
+        }
+    }
+
+    fn prepare_practice(&mut self) {
+        if let Some(id) = self.focus.goof_id.clone()
+            && !self
+                .snapshot
+                .rehearsal
+                .as_ref()
+                .is_some_and(|r| r.goof_id == id)
+        {
+            self.practice_stopped = false;
+            self.dispatch(
+                format!("practice-start:{id}"),
+                Command::Rehearse(id, crate::instances::rehearsal::Action::Begin),
+            );
+        }
+    }
+
+    pub fn select_workspace(&mut self, mode: Workspace) {
+        if mode == Workspace::Rehearse {
+            self.prepare_practice();
+        }
+        if mode == Workspace::Configure && self.workspace != mode {
+            self.inputs.retain(|k, _| !k.starts_with("setting."));
+            self.return_mode = self.workspace;
+            self.onboarding = false;
+            if let Some(id) = self.focus.goof_id.clone() {
+                // A quick Cancel → Configure still needs a new draft, even within the button hold.
+                self.snapshot.setup = None;
+                self.pending.remove("load-setup");
+                self.dispatch("load-setup", Command::LoadSetup(id));
+            }
+        }
+        self.workspace = mode;
+        self.picker = None;
+    }
+
+    /// Focuses one instance through its goof and opens its studio.
+    pub fn open_instance(&mut self, instance_id: &str, goof_id: &str) {
+        self.workspace = Workspace::Live;
+        self.cancel_goof_rename();
+        let creation_id = self.creation_for_goof(goof_id);
+        self.focus.session_id = None;
+        self.focus.instance_id = Some(instance_id.to_string());
+        self.focus.goof_id = Some(goof_id.to_string());
+        self.focus.creation_id = creation_id.clone();
+        self.send(Command::Focus {
+            session_id: None,
+            goof_id: Some(goof_id.to_string()),
+            instance_id: Some(instance_id.to_string()),
+            creation_id,
+        });
+        self.goto(Screen::Studio);
+    }
+
+    /// Opens the rename field of one goof.
+    pub fn begin_goof_rename(&mut self, goof_id: &str) {
+        let Some(goof) = self.snapshot.goofs.iter().find(|goof| goof.id == goof_id) else {
+            return;
+        };
+        if goof.read_only {
+            return;
+        }
+        self.renaming_goof = Some(goof_id.to_string());
+        self.inputs
+            .insert("studio.name".to_string(), TextEdit::new(goof.name.clone()));
+    }
+
+    /// Closes the rename field without saving.
+    pub fn cancel_goof_rename(&mut self) {
+        self.renaming_goof = None;
+        self.inputs.remove("studio.name");
+    }
+
+    /// Saves the new goof name.
+    pub fn save_goof_rename(&mut self, goof_id: &str) {
+        let name = self.input_text("studio.name").trim().to_string();
+        if name.is_empty() {
+            self.push_toast(
+                Level::Error,
+                "The goof needs a name".to_string(),
+                "Type a name before saving.".to_string(),
+                None,
+            );
+            return;
+        }
+        if !self.begin_action(format!("rename:{goof_id}")) {
+            return;
+        }
+        self.renaming_goof = None;
+        self.inputs.remove("studio.name");
+        self.send(Command::GoofRename {
+            goof_id: goof_id.to_string(),
+            name,
+        });
+    }
+
+    /// Asks for a change to one goof from its studio.
+    pub fn revise_goof(&mut self, goof_id: &str) {
+        let text = self.composer.text.trim().to_string();
+        if text.is_empty() || !self.begin_action(format!("creation-revise:{goof_id}")) {
+            return;
+        }
+        self.composer = TextEdit::default();
+        self.focus.goof_id = Some(goof_id.to_string());
+        self.send(Command::CreationRevise {
+            goof_id: goof_id.to_string(),
+            message: text,
+        });
+    }
+
+    /// Sends a reply in a brainstorm or plain-language feedback about a contract.
+    pub fn creation_feedback(&mut self, job_id: &str) {
+        let key = format!("creation.feedback.{job_id}");
+        let message = self.input_text(&key).trim().to_string();
+        if message.is_empty() || !self.begin_action(format!("creation-feedback:{job_id}")) {
+            return;
+        }
+        self.inputs.insert(key, TextEdit::default());
+        self.send(Command::CreationFeedback {
+            job_id: job_id.to_string(),
+            message,
+        });
+    }
+
+    /// Approves the contract of one creation or revision job.
+    pub fn creation_approve(&mut self, job_id: &str) {
+        self.dispatch(
+            format!("creation-approve:{job_id}"),
+            Command::CreationApprove {
+                job_id: job_id.to_string(),
+            },
+        );
+    }
+
+    /// Chooses the narrower request of a blocked job.
+    pub fn creation_narrow(&mut self, job_id: &str) {
+        self.dispatch(
+            format!("creation-narrow:{job_id}"),
+            Command::CreationNarrow {
+                job_id: job_id.to_string(),
+            },
+        );
+    }
+
+    /// Cancels one creation or revision job.
+    pub fn creation_cancel(&mut self, job_id: &str) {
+        self.dispatch(
+            format!("creation-cancel:{job_id}"),
+            Command::CreationCancel {
+                job_id: job_id.to_string(),
+            },
+        );
+    }
+
+    /// Resumes an interrupted creation or revision job.
+    pub fn creation_resume(&mut self, job_id: &str) {
+        self.dispatch(
+            format!("creation-resume:{job_id}"),
+            Command::CreationResume {
+                job_id: job_id.to_string(),
+            },
+        );
+    }
+
+    /// Selects one creation job in the Workbench history.
+    pub fn workbench_select_job(&mut self, job_id: &str) {
+        self.workbench_selected = Some(format!("creation:{job_id}"));
+    }
+
+    /// Selects one agent session in the Workbench and loads its messages.
+    pub fn workbench_select_session(&mut self, session_id: &str) {
+        self.workbench_selected = Some(format!("session:{session_id}"));
+        let session = self
+            .snapshot
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .cloned();
+        let goof_id = session.and_then(|session| session.goof_id);
+        let creation_id = goof_id.as_deref().and_then(|id| self.creation_for_goof(id));
+        self.focus.session_id = Some(session_id.to_string());
+        self.focus.goof_id = goof_id.clone();
+        self.focus.creation_id = creation_id.clone();
+        self.send(Command::Focus {
+            session_id: Some(session_id.to_string()),
+            goof_id,
+            instance_id: self.focus.instance_id.clone(),
+            creation_id,
+        });
+    }
+
+    /// Focuses one session and opens the screen it belongs to.
+    pub fn open_session(&mut self, session_id: &str) {
+        if let Some(session) = self
+            .snapshot
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            && let Some(goof_id) = session.goof_id.clone()
+        {
+            self.open_goof(&goof_id);
+            return;
+        }
+        self.goto(Screen::Dashboard);
+    }
+
+    /// Stores the appearance and tells the worker to persist it.
+    pub fn set_theme(&mut self, value: &str) {
+        self.snapshot.profile.theme = value.to_string();
+        self.send(Command::SetTheme(value.to_string()));
+    }
+
+    /// The input of one page field.
+    pub fn input(&self, key: &str) -> &TextEdit {
+        self.inputs.get(key).unwrap_or(&self.panel_blank)
+    }
+
+    /// The input of one page field, created on first use.
+    pub fn input_mut(&mut self, key: &str) -> &mut TextEdit {
+        self.inputs.entry(key.to_string()).or_default()
+    }
+
+    /// The text of one page field.
+    pub fn input_text(&self, key: &str) -> String {
+        self.inputs
+            .get(key)
+            .map(|edit| edit.text.clone())
+            .unwrap_or_default()
+    }
+
+    /// The input of one panel node.
+    pub fn panel_input(&self, key: &str) -> Option<&TextEdit> {
+        self.panel_inputs.get(key)
+    }
+
+    /// The display label of one configured shortcut.
+    pub fn shortcut_label(&self, key: &str) -> String {
+        shortcuts::label_for(&self.snapshot.profile.shortcuts, key)
+    }
+
+    /// The input of one panel node, created on first use.
+    pub fn panel_input_mut(&mut self, key: &str) -> &mut TextEdit {
+        self.panel_inputs.entry(key.to_string()).or_default()
+    }
+
+    /// The text of one panel node input.
+    pub fn panel_input_text(&self, key: &str) -> String {
+        self.panel_inputs
+            .get(key)
+            .map(|edit| edit.text.clone())
+            .unwrap_or_else(|| self.panel_blank.text.clone())
+    }
+
+    fn focused_instance(&self, goof_id: &str) -> Option<&model::InstanceRow> {
+        let mut matching = self
+            .snapshot
+            .instances
+            .iter()
+            .filter(|row| row.goof_id == goof_id);
+        match self.focus.instance_id.as_deref() {
+            Some(id) => matching.find(|row| row.id == id),
+            None => matching
+                .clone()
+                .find(|row| row.status == "running")
+                .or_else(|| matching.next()),
+        }
+    }
+
+    /// Keep the rendered target even if focus changes before the worker handles the action.
+    pub fn dispatch_panel_action(
+        &mut self,
+        target: &PanelTarget,
+        panel_id: &str,
+        action_id: &str,
+        payload: Option<Value>,
+    ) {
+        let current = match target {
+            PanelTarget::Live(id) => {
+                self.workspace == Workspace::Live
+                    && self
+                        .focused_instance(panel_id)
+                        .is_some_and(|row| &row.id == id && row.status == "running")
+            }
+            PanelTarget::Rehearsal(id) => {
+                self.workspace == Workspace::Rehearse
+                    && self
+                        .snapshot
+                        .rehearsal
+                        .as_ref()
+                        .is_some_and(|r| &r.id == id)
+            }
+        };
+        if !current
+            || self.screen != Screen::Studio
+            || self.focus.goof_id.as_deref() != Some(panel_id)
+        {
+            return;
+        }
+        let key = panel_actions::action_key(target, panel_id, action_id, payload.as_ref());
+        self.pending.insert(
+            key,
+            PendingAction {
+                started_at: self.now,
+                settled: false,
+            },
+        );
+        self.send(Command::PanelAction {
+            target: target.clone(),
+            panel_id: panel_id.to_string(),
+            action_id: action_id.to_string(),
+            payload,
+        });
+    }
+}
+
+/// The action a toast offers for one notice.
+fn notice_action(title: &str) -> Option<ToastAction> {
+    match title {
+        "Update available" => Some(ToastAction {
+            label: "Open updates".to_string(),
+            kind: ToastActionKind::GotoSettings(SettingsPage::Updates),
+        }),
+        SIGN_IN_TITLE => Some(ToastAction {
+            label: "Open AI service".to_string(),
+            kind: ToastActionKind::GotoSettings(SettingsPage::Models),
+        }),
+        _ => None,
+    }
+}
+
+/// Drains the worker events into the window state and expires old notices and locks.
+fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
+    state.now = now;
+    let mut changed = false;
+    let pending_before = state.pending.len();
+    for event in state.bridge.drain() {
+        match event {
+            #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
+            Event::Preview(endpoint) => state.preview.endpoint = endpoint,
+            Event::Snapshot(snapshot) => {
+                if state.snapshot.rehearsal.as_ref().map(|r| &r.id)
+                    != snapshot.rehearsal.as_ref().map(|r| &r.id)
+                {
+                    state.slider_drag = None;
+                    if state.snapshot.rehearsal.as_ref().map(|r| &r.goof_id)
+                        != snapshot.rehearsal.as_ref().map(|r| &r.goof_id)
+                    {
+                        state.simulation = Default::default();
+                    }
+                    if snapshot.rehearsal.is_some() {
+                        state.practice_stopped = false;
+                    }
+                    state.inputs.retain(|key, _| !key.starts_with("practice."));
+                    state
+                        .panel_inputs
+                        .retain(|key, _| !key.starts_with("practice."));
+                }
+                state.snapshot = *snapshot;
+                state.focus = state.snapshot.focus.clone();
+                sync_rename_field(state);
+                seed_fields(state);
+                sync_preview_images(state);
+                changed = true;
+            }
+            Event::Notice {
+                level,
+                title,
+                detail,
+            } => {
+                let action = notice_action(&title);
+                state.push_toast(level, title, detail, action);
+                changed = true;
+            }
+            Event::PracticeStopped(id) => {
+                if state.focus.goof_id.as_ref() == Some(&id) {
+                    state.practice_stopped = true;
+                    changed = true;
+                }
+            }
+            Event::Replayed(goof, instance) => {
+                if state.screen == Screen::Studio
+                    && state.workspace == Workspace::Live
+                    && state.focus.goof_id.as_ref() == Some(&goof)
+                    && state
+                        .focused_instance(&goof)
+                        .is_some_and(|i| i.id == instance)
+                {
+                    state.workspace = Workspace::Rehearse;
+                    state.practice_stopped = false;
+                    state.picker = None;
+                    changed = true;
+                }
+            }
+            Event::PracticeReady(id) => {
+                if state.screen == Screen::Studio
+                    && state.workspace == Workspace::Rehearse
+                    && state.focus.goof_id.as_ref() == Some(&id)
+                {
+                    state.prepare_practice();
+                }
+            }
+            Event::SetupRoute(id, first) => {
+                if state.screen == Screen::Studio && state.focus.goof_id.as_ref() == Some(&id) {
+                    if first && state.workspace == Workspace::Rehearse {
+                        state.return_mode = Workspace::Rehearse;
+                        state.onboarding = true;
+                        state.workspace = Workspace::Configure;
+                    } else if !first && state.workspace == Workspace::Configure {
+                        state.workspace = state.return_mode;
+                        state.onboarding = false;
+                    }
+                }
+            }
+            Event::Placement(request, view, error) => {
+                placement::reply(state, request, *view, error);
+                changed = true;
+            }
+            Event::Settled => {
+                for entry in state.pending.values_mut() {
+                    entry.settled = true;
+                }
+                state.creating_title = None;
+            }
+        }
+    }
+    let toasts_before = state.toasts.len();
+    state
+        .toasts
+        .retain(|toast| now - toast.created_at <= TOAST_TTL);
+    if state.toasts.len() != toasts_before {
+        changed = true;
+    }
+    state.pending.retain(|_, entry| {
+        let age = now - entry.started_at;
+        age <= PENDING_TIMEOUT && (!entry.settled || age < PENDING_HOLD)
+    });
+    if state.pending.len() != pending_before {
+        changed = true;
+    }
+    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
+    {
+        let id = state
+            .snapshot
+            .rehearsal
+            .as_ref()
+            .filter(|r| {
+                state.screen == Screen::Studio
+                    && state.workspace == Workspace::Rehearse
+                    && state.focus.goof_id.as_ref() == Some(&r.goof_id)
+            })
+            .map(|r| r.id.as_str());
+        changed |= state.preview.sync(id);
+    }
+    let mut next: Option<f64> = None;
+    let mut consider = |at: f64| {
+        next = Some(next.map_or(at, |current| current.min(at)));
+    };
+    for toast in &state.toasts {
+        consider(toast.created_at + TOAST_TTL);
+    }
+    for entry in state.pending.values() {
+        consider(if entry.settled {
+            entry.started_at + PENDING_HOLD
+        } else {
+            entry.started_at + PENDING_TIMEOUT
+        });
+    }
+    if let Some(at) = next {
+        let delay = (at - now).max(0.0);
+        if delay > 0.0 {
+            tx.wake_after(Duration::from_secs_f64(delay.min(1.0)));
+        }
+    }
+    changed
+}
+
+/// The session title derived from a create-a-goof prompt.
+fn prompt_title(prompt: &str) -> String {
+    let line = prompt.lines().next().unwrap_or("").trim();
+    let mut title: String = line.chars().take(48).collect();
+    if line.chars().count() > 48 {
+        title.push('…');
+    }
+    if title.is_empty() {
+        "New goof".to_string()
+    } else {
+        title
+    }
+}
+
+/// Keeps the rename field in step with the focused session.
+fn sync_rename_field(state: &mut Ui) {
+    let focused = state.focus.session_id.as_deref().and_then(|id| {
+        state
+            .snapshot
+            .sessions
+            .iter()
+            .find(|session| session.id == id)
+    });
+    let Some(session) = focused else {
+        state.rename_for = None;
+        state.rename_title = TextEdit::default();
+        return;
+    };
+    if state.rename_for.as_deref() != Some(session.id.as_str()) {
+        state.rename_title = TextEdit::new(session.title.clone());
+        state.rename_for = Some(session.id.clone());
+    }
+}
+
+/// Fills the fields of the pages the first time the worker reports their values.
+fn seed_fields(state: &mut Ui) {
+    fn seed(inputs: &mut HashMap<String, TextEdit>, key: &str, value: String) {
+        if value.is_empty() {
+            return;
+        }
+        let empty = inputs
+            .get(key)
+            .map(|edit| edit.text.is_empty())
+            .unwrap_or(true);
+        if empty {
+            inputs.insert(key.to_string(), TextEdit::new(value));
+        }
+    }
+    if let Some(setup) = state.snapshot.setup.as_ref() {
+        for f in setup.fields.iter().filter(|f| f.input()) {
+            state
+                .inputs
+                .entry(format!("setting.{}.{}", setup.draft, f.id))
+                .or_insert_with(|| {
+                    let v = setup.selected(f);
+                    if f.text {
+                        TextEdit::new(v.as_str().unwrap_or_default())
+                    } else {
+                        TextEdit::new(v.to_string())
+                    }
+                });
+        }
+    }
+    let integrations = &state.snapshot.integrations;
+    seed(&mut state.inputs, "obs.url", integrations.obs.url.clone());
+    seed(
+        &mut state.inputs,
+        "server.url",
+        integrations.server.url.clone(),
+    );
+    seed(
+        &mut state.inputs,
+        "twitch.identity",
+        integrations.twitch.identity.clone(),
+    );
+    if integrations.llm.budget > 0.0 {
+        seed(
+            &mut state.inputs,
+            "budget.llm",
+            format!("{:.2}", integrations.llm.budget),
+        );
+    }
+    if integrations.tts.budget > 0.0 {
+        seed(
+            &mut state.inputs,
+            "budget.tts",
+            format!("{:.2}", integrations.tts.budget),
+        );
+    }
+    seed(
+        &mut state.inputs,
+        "model.llm",
+        integrations.llm.model.clone(),
+    );
+    seed(
+        &mut state.inputs,
+        "model.tts",
+        integrations.tts.model.clone(),
+    );
+    let shortcuts = state.snapshot.profile.shortcuts.clone();
+    for row in &shortcuts {
+        seed(&mut state.inputs, &row.key, row.value.clone());
+    }
+}
+
+/// Schedules the candidate preview files for off-thread decode and drops stale ones.
+fn sync_preview_images(state: &mut Ui) {
+    if state.snapshot.rehearsal.as_ref().is_some_and(|r| r.visual)
+        && state.template.is_none()
+        && let Some(cache) = &state.image_cache
+    {
+        state.template = Some([
+            cache.load(&include_bytes!("desktop.png")[..]),
+            cache.load(&include_bytes!("webcam.png")[..]),
+        ]);
+    }
+    // Rune's image cache holds weak references. Keep visible panel thumbnails alive across frames.
+    let mut images = HashMap::new();
+    if let Some(cache) = &state.image_cache
+        && let Some(panel) = state
+            .snapshot
+            .panels
+            .iter()
+            .find(|p| Some(&p.panel_id) == state.focus.goof_id.as_ref())
+        && let Some(active) = &panel.active
+    {
+        for node in &active.tree.nodes {
+            if let Some(alias) = panel_host::literal_str(node, "image")
+                && let Some(path) = panel.images.get(&alias)
+            {
+                images.entry(path.clone()).or_insert_with(|| {
+                    state
+                        .panel_images
+                        .remove(path)
+                        .unwrap_or_else(|| cache.file_scaled(path, 72., 2.))
+                });
+            }
+        }
+    }
+    if state.workspace == Workspace::Configure
+        && let Some(cache) = &state.image_cache
+        && let Some(setup) = state.snapshot.setup.as_ref()
+    {
+        for path in setup.fields.iter().filter_map(|f| setup.preview(f)).take(8) {
+            images.insert(path.clone(), cache.file_scaled(path, 320., 2.));
+        }
+    }
+    state.panel_images = images;
+    let mut wanted: Vec<String> = Vec::new();
+    for candidate in &state.snapshot.candidates {
+        for preview in &candidate.preview_states {
+            if let Some(path) = preview.screenshot_path.as_ref() {
+                wanted.push(path.clone());
+            }
+        }
+    }
+    state
+        .preview_images
+        .retain(|path, _| wanted.iter().any(|keep| keep == path));
+    let mut loaded: Vec<(String, Image)> = Vec::new();
+    if let Some(cache) = state.image_cache.as_ref() {
+        for path in &wanted {
+            if state.preview_images.contains_key(path) {
+                continue;
+            }
+            let image = cache.file_scaled(std::path::Path::new(path), 320.0, 1.0);
+            loaded.push((path.clone(), image));
+        }
+    }
+    for (path, image) in loaded {
+        state.preview_images.insert(path, image);
+    }
+}
+
+/// Hands the worker the waker that wakes the window when new data arrives.
+fn setup(state: &mut Ui, waker: Waker) {
+    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
+    {
+        state.preview.waker = Some(waker.clone());
+    }
+    state.image_cache = Some(ImageCache::new(waker.clone()));
+    state.bridge.set_waker(waker);
+    state.send(Command::Refresh);
+}
+
+/// The shortcuts and modal keys of the window.
+fn on_key(state: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if state.picker.is_some() {
+        return false;
+    }
+    if state.confirm.is_some() {
+        if event.key == Key::Escape {
+            state.cancel_confirm();
+            return true;
+        }
+        return false;
+    }
+    if event.key == Key::Escape && state.alerts_open {
+        state.alerts_open = false;
+        return true;
+    }
+    if state.palette && palette::on_key(state, event, tx) {
+        return true;
+    }
+    if event.key == Key::Escape {
+        if state.palette {
+            state.close_palette();
+            return true;
+        }
+        if !state.toasts.is_empty() {
+            state.toasts.clear();
+            return true;
+        }
+        return false;
+    }
+    let rows = state.snapshot.profile.shortcuts.clone();
+    if shortcuts::matches(&rows, shortcuts::KEY_SHORTCUT_PALETTE, event, tx) {
+        if state.palette {
+            state.close_palette();
+        } else {
+            state.open_palette();
+        }
+        return true;
+    }
+    if state.palette {
+        return true;
+    }
+    if shortcuts::matches(&rows, shortcuts::KEY_SHORTCUT_NEW_GOOF, event, tx) {
+        state.new_goof();
+        return true;
+    }
+    if shortcuts::matches(&rows, shortcuts::KEY_SHORTCUT_SETTINGS, event, tx) {
+        state.goto(Screen::Settings);
+        return true;
+    }
+    if shortcuts::matches(&rows, shortcuts::KEY_SHORTCUT_QUIT, event, tx) {
+        tx.quit();
+        return true;
+    }
+    if !tx.text_focused()
+        && !tx.key_repeat()
+        && shortcuts::matches(&rows, shortcuts::KEY_SIDEBAR, event, tx)
+    {
+        state.toggle_sidebar();
+        return true;
+    }
+    panel_actions::handle_key(state, event, tx)
+}
+
+/// The view of the window.
+fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
+    app::view(state, cx)
+}
+
+/// Starts the native window over the already initialized app state.
+pub async fn run_native(state: AppState, args: Vec<String>) -> Result<()> {
+    let entered = std::time::Instant::now();
+    let entered_ms = crate::storage::now_ms();
+    let state_for_ctx = state.clone();
+    // The view model opens on a worker thread; the window thread never touches the database.
+    let ctx = tokio::task::spawn_blocking(move || CoreCtx::from_state(&state_for_ctx))
+        .await
+        .context("the view context did not open")?;
+    let bridge = Bridge::start(&tokio::runtime::Handle::current(), state, ctx);
+    let state = Ui::new(bridge);
+    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
+    let visible = state.preview.visible.clone();
+    let spec = AppSpec {
+        setup: Some(setup),
+        poll: Some(poll),
+        on_key: Some(on_key),
+        ..AppSpec::without_init("Goofs Factory", WINDOW, view)
+    };
+    let app = App::new(spec)
+        .init(|| state)
+        .args(args)
+        .keep_running()
+        .tab_visits_controls(true)
+        .color_scheme(ColorScheme::System)
+        .titlebar(rune::Titlebar::new(app::titlebar_height()))
+        .chrome(rune::Chrome {
+            full_size_content: true,
+            traffic_lights: Some((20.0, 25.0)),
+            drag_regions: true,
+        });
+    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
+    let app = app
+        .on_window(move |_| visible.store(true, std::sync::atomic::Ordering::Release))
+        .on_close(|s, _| {
+            s.preview
+                .visible
+                .store(false, std::sync::atomic::Ordering::Release);
+            s.preview.stop();
+        });
+    launch::observe(app, entered, entered_ms)
+        .try_run()
+        .map_err(|error| anyhow::anyhow!("the native window failed: {error}"))
+}

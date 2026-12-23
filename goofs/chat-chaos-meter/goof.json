@@ -1,0 +1,20 @@
+{
+  "goofApi": 1,
+  "id": "chat-chaos-meter",
+  "name": "Chat Chaos Meter",
+  "description": "Chat drives a chaos meter with typed commands, and the overlay shows the mood of the room.",
+  "version": "1.0.0",
+  "author": "Goofs Factory",
+  "license": "MIT",
+  "provenance": "curated:goofs-factory@0.1.0",
+  "entry": "logic.ts",
+  "state": "state.ts",
+  "controls": "controls.ts",
+  "view": "view.tsx",
+  "panel": "panel.tsx",
+  "permissions": [
+    { "action": "twitch.chat.read", "resource": "twitch/chat", "effect": "allow" }
+  ],
+  "integrations": ["twitch"],
+  "scenarios": ["logic.test.ts"]
+}

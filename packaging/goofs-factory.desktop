@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Goofs Factory
+GenericName=Streamer Goof Studio
+Comment=Build and run local-first streamer goofs
+Exec=goofs-factory
+TryExec=goofs-factory
+Icon=goofs-factory
+Terminal=false
+Categories=AudioVideo;
+StartupWMClass=goofs-factory

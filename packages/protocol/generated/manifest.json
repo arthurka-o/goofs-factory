@@ -1,0 +1,98 @@
+{
+  "generator": "packages/protocol/scripts/generate.ts",
+  "generated": true,
+  "files": {
+    "../goof-sdk/src/metadata.generated.ts": {
+      "sha256": "cba7a1ce38dc676cb9e24473c8042ca53667f789717422dcc986b00c7b80fff4",
+      "bytes": 13518
+    },
+    "../harness/prompts/panel.md": {
+      "sha256": "6facd119aaafd26d4d79a5656e4137cbdff30c83958792d8949f1c25b0fbe021",
+      "bytes": 2961
+    },
+    "../harness/prompts/surface.md": {
+      "sha256": "cfbf5a8e8a27456a32765ab872cecceeeabdc7df966b81263e8e9e1e7750e65d",
+      "bytes": 9559
+    },
+    "../harness/prompts/testing.md": {
+      "sha256": "05eecf49330adc5b3f9ee74763548180c8d3f205ce52dfb2a82806209f115ba6",
+      "bytes": 1982
+    },
+    "../harness/prompts/view-sdk.md": {
+      "sha256": "2abac49fa49183c80afcc55dbfd3b667438380e85b175d7dc7d5dd07d63e3bd5",
+      "bytes": 7804
+    },
+    "../harness/prompts/view.md": {
+      "sha256": "239c5e2a40795e6f9002c52c37f8ac86d7996f1e9ff241d12d201ef3f234ecb7",
+      "bytes": 1354
+    },
+    "../harness/src/metadata.generated.ts": {
+      "sha256": "cba7a1ce38dc676cb9e24473c8042ca53667f789717422dcc986b00c7b80fff4",
+      "bytes": 13518
+    },
+    "generated/json-schema/GoofArtifacts.schema.json": {
+      "sha256": "58ed455bf52d546710b28118dd6e0ee039c960be64ba8ffce24ad60350c315ad",
+      "bytes": 39032
+    },
+    "generated/json-schema/HostSurface.schema.json": {
+      "sha256": "bbd9da151686d2c78f402e537de5dee0a79a767af05db34f40224130c9e159a4",
+      "bytes": 10049
+    },
+    "generated/json-schema/Package.schema.json": {
+      "sha256": "e222122ae0eb03fe9d4c80cfd54906a622a074ee4ee80f20d3309ea4a3fe3fc1",
+      "bytes": 15236
+    },
+    "generated/json-schema/WireDesktop.schema.json": {
+      "sha256": "fff4708947567f49025a15d74b3f7933e6f4eb8101bbfa2515f4e1c4fd2bc4d8",
+      "bytes": 23347
+    },
+    "generated/json-schema/WireServer.schema.json": {
+      "sha256": "b0c1f5886702d2788ceebf9ceccc00d228bfcbaea38d39fa0fbfbb509f158874",
+      "bytes": 32194
+    },
+    "generated/json-schema/WireSidecar.schema.json": {
+      "sha256": "b9f31c324ea5c8edc7ebf8e19be5fd677f8248e475ced1a855bb4dfc332fba5b",
+      "bytes": 13405
+    },
+    "generated/openapi/openapi.json": {
+      "sha256": "7c88e5f789797c85859d26870fe84994978099be844f4277566bbbcabe5cdf89",
+      "bytes": 140605
+    },
+    "generated/ts/index.ts": {
+      "sha256": "28f4ef8c075891bbf79613b330e05958960988f5fda3f607a31ea5017ab0cc6a",
+      "bytes": 102078
+    },
+    "rust/src/generated/goof_artifacts.rs": {
+      "sha256": "3b08597d899181b4364804207ac740a7639cdbc98f667bc30a41e31d72843c87",
+      "bytes": 36114
+    },
+    "rust/src/generated/host_surface.rs": {
+      "sha256": "c41b2c7a962a2f47d722021b1053409075d053fd0a0acda3e6a5054f5aa2c071",
+      "bytes": 11468
+    },
+    "rust/src/generated/metadata.rs": {
+      "sha256": "632bb5209f585dda707ccd1aaa72aa3388b50e4187c4be95cac9f5360d8ed96a",
+      "bytes": 9823
+    },
+    "rust/src/generated/mod.rs": {
+      "sha256": "c2b889d480fc3a3a0f3766e720d40c5993b0dade1b1215225c2fb07a23b1f28a",
+      "bytes": 394
+    },
+    "rust/src/generated/wire_desktop.rs": {
+      "sha256": "733a8661c7d1607d9e7a544f2199ad78a691155d0210337701243d3d7d4a4069",
+      "bytes": 9249
+    },
+    "rust/src/generated/wire_package.rs": {
+      "sha256": "5cc89556002b571ffc46660cd58083d7e4ee8b944a4f8d017b27f109a72ad791",
+      "bytes": 10486
+    },
+    "rust/src/generated/wire_server.rs": {
+      "sha256": "22d3e4343c05a0ee1dda109b6e6806ccfc351d7bb6e51785cf119f4ccc303372",
+      "bytes": 31663
+    },
+    "rust/src/generated/wire_sidecar.rs": {
+      "sha256": "4f6c3c32383ec5bc15b88216d862851a02e89019b68ba8bcbfa85c5482660ce2",
+      "bytes": 12087
+    }
+  }
+}

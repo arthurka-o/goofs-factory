@@ -1,0 +1,55 @@
+{
+  "name": "ui-import-error",
+  "profile": "new",
+  "actions": [
+    {
+      "op": "click",
+      "target": "Library"
+    },
+    {
+      "op": "waitFor",
+      "label": "library opens",
+      "expect": {
+        "screen": "Library"
+      }
+    },
+    {
+      "op": "click",
+      "target": "Import"
+    },
+    {
+      "op": "waitFor",
+      "label": "import form opens",
+      "expect": {
+        "texts": [
+          "Import a goof"
+        ]
+      }
+    },
+    {
+      "op": "setInput",
+      "key": "library.importPath",
+      "value": "/tmp/does-not-exist-error-bridge.goof"
+    },
+    {
+      "op": "click",
+      "target": "Import goof"
+    },
+    {
+      "op": "waitFor",
+      "label": "import error toast",
+      "expect": {
+        "toasts": [
+          {
+            "title": "The package could not be read"
+          }
+        ]
+      }
+    },
+    {
+      "op": "read",
+      "label": "toast",
+      "path": "toast"
+    }
+  ]
+}

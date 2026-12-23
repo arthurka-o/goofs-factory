@@ -1,1 +1,0 @@
-Your previous answer could not be read. Answer again with only what the schema asks for: no prose before or after it, no code fence, and nothing in a reasoning field. If the answer carries files, keep each one as short as it can be and still be correct.

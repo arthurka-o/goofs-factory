@@ -1,16 +1,46 @@
-# Rules
+# Goofs Factory
 
-1. **This repository is not deployed.** There are no real users and no real data. Anything that
-   exists only for backward compatibility — a legacy route, a migration path, a compatibility
-   shim, a comment explaining that some old overlay still points here — is dead weight. Delete
-   it, along with the tests and comments that exist only to serve it. Do not add a deprecation
-   path, a fallback, or a data migration for something that has never run in production.
+Open-source desktop app for streamer goofs. Verify current behavior in the implementation,
+its callers and the relevant `e2e/flows/` scenario. Resolve conflicts in favor of the code.
+Start with `apps/desktop/src/desktop.rs` for wiring and `packages/protocol/src/` for shared contracts.
+Use [Product Principles](docs/Product%20Principles.md) for intent and future work. Treat plans as
+proposals until verified, and implement only the scope of the current task.
 
-2. **A comment block is two lines and 200 characters, at most.** `@goofs/no-long-comments`
-   enforces it: a block over either limit fails `pnpm lint`. A block that has to stay long carries
-   `// eslint-disable-next-line @goofs/no-long-comments` above it and says why.
+## Working here
 
-3. **A comment says only what the code cannot.** Keep the reason for a choice, a constraint from
-   outside this file, a consequence a reader would otherwise miss, or a trap. Delete a comment
-   that names the function, restates the condition, or narrates the next line. Read the code with
-   the comment covered: if nothing is lost, the comment was a second copy of the code.
+- For bug reproduction, job-ID investigations and visual QA, follow `.opencode/skills/goofs-qa/SKILL.md`.
+
+- Run `pnpm check` before pushing; it runs generated-contract drift, structural guardrails,
+  TypeScript typecheck, and Rust fmt/clippy/check. A failure exits non-zero.
+- Run `pnpm e2e` for the end-to-end flows; add or extend a flow in `e2e/` when behavior changes.
+- Debug the app with `pnpm debug` (`scripts/debug.mjs`, scenarios in `scripts/debug/scenarios/`); use the
+  `goofs-dev` skill at `.opencode/skills/goofs-dev/SKILL.md` and `docs/Testing and Debugging Plan.md` for deferred tooling.
+- Run `pnpm generate` after changing a schema in `packages/protocol/src`; commit the generated
+  artifacts. `pnpm generate:check` fails when they drift.
+- Keep generated files out of hand edits: `packages/protocol/generated/` and
+  `packages/protocol/rust/src/generated/` belong to the generator.
+
+## Rules
+
+- During stealth development, Arthur is the only user. Treat existing goofs as disposable.
+  Design for the current contract and update bundled examples and fixtures directly. Prefer
+  breaking changes over compatibility layers, legacy paths or migrations for old goofs.
+- For changes to goof contracts, installation or startup, follow the [upgrade policy](docs/Product%20Principles.md#updating-the-app-and-updating-a-goof).
+  Update the [upgrade checks](docs/Testing%20and%20Debugging%20Plan.md#goof-upgrades) alongside the flows that prove them.
+- Use only GPT Astra or an equally capable high-reasoning model for all design, UI and UX
+  work, including planning, implementation, review and visual QA. For mixed tasks, delegate
+  only clearly separate non-design work to lower-cost models such as DeepSeek.
+- Do not add repository unit tests. Integration, scenario, contract, performance, soak, and e2e
+  tests belong in `e2e/` or under the relevant package's `integration/` or `scenarios/` directory.
+- TypeScript footprint stays minimal: generated goofs, `packages/goof-sdk` declarations,
+  `packages/harness` compiler consumers, `packages/protocol` schemas, and the overlay packages.
+  Desktop and server logic is Rust or plain JS.
+- Put documentation in an allowlisted file in `scripts/guardrails/docs.mjs`; an unlisted markdown
+  file fails `pnpm check`. Use source files and generated contracts as the truth for APIs, schemas and routes.
+- Write code comments only for a reason, constraint or trap; a line or block comment over two lines or
+  200 characters fails `pnpm check`.
+- The Rust host capability gate is authoritative at every outward binding invocation. Generated
+  code, models, and prompts never grant permissions.
+- Never put credentials, tokens, chat logs, instance state, or VM snapshots in a `.goof` package.
+- `apps/desktop` is not part of the pnpm workspace. `packages/protocol` is the single owner of
+  cross-boundary contracts.
