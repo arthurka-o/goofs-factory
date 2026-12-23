@@ -1,20 +1,38 @@
 name: beta
 on:
-  workflow_call:
-    inputs:
-      patch:
-        required: true
-        type: string
+  push:
+    branches: [master]
+  workflow_dispatch:
 permissions:
   contents: read
 env:
   GOOFS_UPDATE_CHANNEL: beta
-  GOOFS_UPDATE_VERSION: 0.3.${{ inputs.patch }}
   GOOFS_UPDATE_KEY: NuFQwpyTFjlwoU1HYnTw3R7BxCfv00xptD5duQMBdAg=
   GOOFS_UPDATE_URL: https://github.com/arthurka-o/goofs-factory/releases/latest/download/beta.json
   GOOFS_BETA_URL: https://goofs.arthurka.eu
 jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+
+  version:
+    if: github.repository == 'arthurka-o/goofs-factory'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: version
+        run: |
+          # First-parent distance keeps reruns on the same version and ignores merged branch size.
+          base=444f62e093bdc9533e2999c87611d1c744991bb7
+          git merge-base --is-ancestor "$base" HEAD
+          echo "version=0.3.$((3 + $(git rev-list --first-parent --count "$base..HEAD")))" >> "$GITHUB_OUTPUT"
+
   package:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -22,7 +40,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
+      GOOFS_UPDATE_VERSION: ${{ needs.version.outputs.version }}
       CARGO_INCREMENTAL: "0"
+      # Keep release optimizations but compile independent units in parallel without cross-crate LTO.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - if: runner.os == 'Windows'
         run: git config --global core.longpaths true
@@ -36,7 +58,8 @@ jobs:
           cache: pnpm
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: beta-release
+          key: beta-release-parallel
+          cache-on-failure: true
           cache-workspace-crates: true
       - run: rustup toolchain install
       - run: pnpm install --frozen-lockfile
@@ -52,7 +75,7 @@ jobs:
         name: Install Linux build and smoke dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libasound2-dev xvfb xauth
+          sudo apt-get install -y --no-install-recommends libasound2-dev libxkbcommon-x11-0 xvfb xauth
       - run: cargo build --locked --release -p goofs-desktop --bin goofs-factory
       - if: runner.os == 'Windows'
         name: Install and launch the Windows beta
@@ -97,7 +120,9 @@ jobs:
           compression-level: 0
 
   publish:
-    needs: package
+    needs: [check, version, package]
+    env:
+      GOOFS_UPDATE_VERSION: ${{ needs.version.outputs.version }}
     if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.repository == 'arthurka-o/goofs-factory'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
