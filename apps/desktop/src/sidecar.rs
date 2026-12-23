@@ -257,6 +257,9 @@ pub fn confined_command(
             .env("NODE_NO_WARNINGS", "1");
         #[cfg(windows)]
         {
+            // The packaged GUI starts a compiler per job; keep its piped console invisible.
+            #[cfg(beta_windows)]
+            command.creation_flags(0x0800_0000);
             let system = std::env::var_os("SystemRoot").ok_or("SystemRoot is not set")?;
             command
                 .env("PATH", Path::new(&system).join("System32"))

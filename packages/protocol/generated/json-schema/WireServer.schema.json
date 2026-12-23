@@ -208,6 +208,19 @@
       "additionalProperties": false,
       "maxProperties": 4
     },
+    "BetaTwitchRequest": {
+      "type": "object",
+      "properties": {
+        "inviteCode": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "maxProperties": 1
+    },
     "BoundedJsonValue": {
       "anyOf": [
         {

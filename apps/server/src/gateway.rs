@@ -1,6 +1,8 @@
 //! The metered vendor gateway: allowlists, worst-case reserve, upstream call, settle and
 //! refund. Prompts and TTS text pass through in memory only.
 
+mod beta;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -921,6 +923,13 @@ pub async fn usage_reserve(
 ) -> Response {
     let outcome = async {
         let session = auth::require_session(&state, &headers).await?;
+        if beta::account(&session.account_id) {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                ProtocolErrorTag::Unauthorized,
+                "beta usage is managed by the gateway",
+            ));
+        }
         let body: UsageReserveRequest = read_json(req, MAX_JSON_BODY).await?;
         body.validate()
             .map_err(|error| ApiError::contract(&error))?;
@@ -945,6 +954,13 @@ pub async fn usage_settle(
 ) -> Response {
     let outcome = async {
         let session = auth::require_session(&state, &headers).await?;
+        if beta::account(&session.account_id) {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                ProtocolErrorTag::Unauthorized,
+                "beta usage is managed by the gateway",
+            ));
+        }
         let body: UsageSettleRequest = read_json(req, MAX_JSON_BODY).await?;
         body.validate()
             .map_err(|error| ApiError::contract(&error))?;
@@ -974,6 +990,13 @@ pub async fn usage_refund(
 ) -> Response {
     let outcome = async {
         let session = auth::require_session(&state, &headers).await?;
+        if beta::account(&session.account_id) {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                ProtocolErrorTag::Unauthorized,
+                "beta usage is managed by the gateway",
+            ));
+        }
         let body: UsageRefundRequest = read_json(req, MAX_JSON_BODY).await?;
         body.validate()
             .map_err(|error| ApiError::contract(&error))?;
@@ -1020,7 +1043,7 @@ pub async fn expire_reservations(state: &AppState) -> Result<(), ApiError> {
             "SELECT r.reservation_id, r.account_id, r.request_id, r.idempotency_key, r.operation,
                     r.model, r.units, r.amount_micro_cents
              FROM usage_ledger r
-             WHERE r.kind = 'reserve' AND r.created_at_ms < $1
+             WHERE r.kind = 'reserve' AND r.created_at_ms < $1 AND r.reason IS DISTINCT FROM 'beta_go'
                AND NOT EXISTS (
                  SELECT 1 FROM usage_ledger s WHERE s.reservation_id = r.reservation_id AND s.kind = 'settle'
                )
@@ -1123,7 +1146,8 @@ async fn run(
             return Err(fail(state, ctx, None, failure, "auth", "unauthorized"));
         }
     };
-    if state.kill_switch.load(Ordering::Relaxed) {
+    let beta = beta::account(&session.account_id);
+    if state.kill_switch.load(Ordering::Relaxed) || (beta && !state.config.beta_inference_enabled) {
         let failure = GatewayFailure::gateway(
             StatusCode::SERVICE_UNAVAILABLE,
             GatewayErrorTag::KillSwitch,
@@ -1179,10 +1203,13 @@ async fn run(
     {
         request.model = model.clone();
     }
-    if !vendor(&state.config, request.operation)
-        .models
-        .iter()
-        .any(|model| model == &request.model)
+    if (beta
+        && (request.operation != GatewayOperation::LlmComplete
+            || request.model != crate::config::GO_MODEL))
+        || !vendor(&state.config, request.operation)
+            .models
+            .iter()
+            .any(|model| model == &request.model)
     {
         let failure = GatewayFailure::gateway(
             StatusCode::FORBIDDEN,
@@ -1349,8 +1376,13 @@ async fn execute(
     in_flight: InFlightGuard,
     concurrency: ConcurrencyGuard,
 ) -> Result<GatewayResult, GatewayFailure> {
-    let (units, amount) = estimate_units(&request, &state.config);
-    let reservation = match reserve(state, account_id, &request, units, amount).await {
+    let outcome = if beta::account(account_id) {
+        beta::reserve(state, account_id, &request, ctx.native).await
+    } else {
+        let (units, amount) = estimate_units(&request, &state.config);
+        reserve(state, account_id, &request, units, amount).await
+    };
+    let reservation = match outcome {
         Ok(ReserveOutcome::Reserved(reservation)) => reservation,
         Ok(ReserveOutcome::Duplicate { reservation_id }) => {
             let failure: GatewayFailure =
@@ -1465,6 +1497,7 @@ async fn finish_call(
     ctx: DiagCtx,
 ) -> Result<GatewayResult, GatewayFailure> {
     let meta = LedgerMeta::from_request(account_id, request);
+    let beta = beta::account(account_id);
     let settled = match outcome {
         Outcome::Finished(Ok(upstream)) => match build_result(request, upstream, ctx.native) {
             Ok(BuiltResult {
@@ -1474,15 +1507,21 @@ async fn finish_call(
                 cached_input_tokens,
                 cache_invalid,
             }) => {
-                settle(
-                    state,
-                    reservation,
-                    &meta,
-                    units,
-                    vendor_reported,
-                    "completed",
-                )
-                .await?;
+                let units = if beta {
+                    beta::settle(state, reservation, &meta, Some(&result.usage), "completed")
+                        .await?
+                } else {
+                    settle(
+                        state,
+                        reservation,
+                        &meta,
+                        units,
+                        vendor_reported,
+                        "completed",
+                    )
+                    .await?;
+                    units
+                };
                 let mut extra = Map::new();
                 extra.insert("reservedUnits".to_string(), json!(reservation.units));
                 extra.insert("settledUnits".to_string(), json!(units));
@@ -1591,7 +1630,13 @@ async fn finish_call(
             failure
         }
     };
-    Err(settled.with_log_ref(reservation.id.clone()))
+    let mut failure = settled.with_log_ref(reservation.id.clone());
+    if beta {
+        let GatewayFailure::Gateway { body, .. } = &mut failure;
+        body.charged = true;
+        body.retryable = false;
+    }
+    Err(failure)
 }
 
 async fn reserve(
@@ -1791,6 +1836,11 @@ async fn settle(
     vendor_reported: Option<i64>,
     reason: &'static str,
 ) -> Result<(), ApiError> {
+    if beta::account(&meta.account_id) {
+        return beta::settle(state, reservation, meta, None, reason)
+            .await
+            .map(|_| ());
+    }
     match settle_reservation(
         state,
         &meta.account_id,
@@ -2140,12 +2190,20 @@ pub(crate) async fn quota_status(
     } else {
         used
     };
+    let beta = beta::account(account_id);
+    let (limit, used) = if beta {
+        let spend = beta::spend(conn.client(), &state.config, account_id, now).await?;
+        (Some(beta::USER_LIMIT), spend.user)
+    } else {
+        (limit, used)
+    };
     let quota = QuotaStatusResponse {
         spend_limit_cents: limit.map(|micro| micro.div_euclid(1_000_000)),
         spend_used_cents: (used + 999_999).div_euclid(1_000_000).min(100_000_000),
         concurrency_limit: concurrency,
         request_limit_per_minute: rate,
-        kill_switch: state.kill_switch.load(Ordering::Relaxed),
+        kill_switch: state.kill_switch.load(Ordering::Relaxed)
+            || (beta && !state.config.beta_inference_enabled),
     };
     if quota.validate().is_err() {
         return Err(ApiError::internal(
@@ -2469,16 +2527,13 @@ async fn call_upstream(
     }
 }
 
-async fn call_llm(
+fn llm_body(
     state: &AppState,
     request: &GatewayRequest,
     messages: &[GatewayMessage],
     tools: &[GatewayTool],
     native: bool,
-    session_tag: &str,
-) -> Result<UpstreamOutput, UpstreamError> {
-    let vendor = &state.config.llm;
-    let url = vendor_url(vendor, state, "/test/upstream/llm", "/v1/chat/completions")?;
+) -> (Value, i64) {
     let max_tokens = request
         .max_tokens
         .unwrap_or(state.config.llm_max_output_tokens)
@@ -2514,6 +2569,20 @@ async fn call_llm(
                 .collect(),
         );
     }
+    (body, max_tokens)
+}
+
+async fn call_llm(
+    state: &AppState,
+    request: &GatewayRequest,
+    messages: &[GatewayMessage],
+    tools: &[GatewayTool],
+    native: bool,
+    session_tag: &str,
+) -> Result<UpstreamOutput, UpstreamError> {
+    let vendor = &state.config.llm;
+    let url = vendor_url(vendor, state, "/test/upstream/llm", "/v1/chat/completions")?;
+    let (body, _) = llm_body(state, request, messages, tools, native);
     let mut call = state.http.post(url).json(&body);
     if state.config.opencode_go {
         call = call

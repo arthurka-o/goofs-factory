@@ -267,7 +267,11 @@ impl Default for RecentIds {
 
 /// Builds an HTTP client with a bounded timeout and the app user agent.
 pub fn http_client(timeout: Duration) -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder();
+    if super::server::beta_url().is_some() {
+        builder = builder.redirect(reqwest::redirect::Policy::none());
+    }
+    builder
         .timeout(timeout)
         .user_agent(concat!("goofs-factory/", env!("CARGO_PKG_VERSION")))
         .build()

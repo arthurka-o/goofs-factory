@@ -255,6 +255,44 @@
         }
       }
     },
+    "/v1/beta/twitch": {
+      "post": {
+        "operationId": "server.betaTwitch",
+        "summary": "Exchange a Twitch user bearer token and optional invitation for a session.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BetaTwitchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthTokenResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtocolError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/auth/token": {
       "post": {
         "operationId": "server.authToken",
@@ -1075,6 +1113,19 @@
         ],
         "additionalProperties": false,
         "maxProperties": 4
+      },
+      "BetaTwitchRequest": {
+        "type": "object",
+        "properties": {
+          "inviteCode": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "maxProperties": 1
       },
       "BoundedJsonValue": {
         "anyOf": [

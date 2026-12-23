@@ -16,6 +16,13 @@ fn git(args: &[&str]) -> Option<String> {
 }
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=GOOFS_BETA_URL");
+    println!("cargo:rustc-check-cfg=cfg(beta_windows)");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var("GOOFS_BETA_URL").as_deref() == Ok("https://goofs.arthurka.eu")
+    {
+        println!("cargo:rustc-cfg=beta_windows");
+    }
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=../../Cargo.toml");

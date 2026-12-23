@@ -2,6 +2,7 @@
 
 mod alerts;
 mod app;
+mod beta;
 #[allow(clippy::disallowed_types)]
 mod bridge;
 mod cards;
@@ -964,6 +965,9 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                         .panel_inputs
                         .retain(|key, _| !key.starts_with("practice."));
                 }
+                if snapshot.integrations.twitch.beta != model::BetaStep::Invite {
+                    state.inputs.remove("beta.invite");
+                }
                 state.snapshot = *snapshot;
                 state.focus = state.snapshot.focus.clone();
                 sync_rename_field(state);
@@ -1283,7 +1287,7 @@ fn setup(state: &mut Ui, waker: Waker) {
 
 /// The shortcuts and modal keys of the window.
 fn on_key(state: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if state.picker.is_some() {
+    if beta::gated(state) || state.picker.is_some() {
         return false;
     }
     if state.confirm.is_some() {

@@ -113,6 +113,18 @@ export const serverEndpoints: ReadonlyArray<HttpEndpoint> = [
   {
     group: "server",
     method: "post",
+    path: "/v1/beta/twitch",
+    operationId: "server.betaTwitch",
+    summary: "Exchange a Twitch user bearer token and optional invitation for a session.",
+    requestSchema: "BetaTwitchRequest",
+    responseSchema: "AuthTokenResponse",
+    responseStatus: 200,
+    responseMediaType: "application/json",
+    parameters: [],
+  },
+  {
+    group: "server",
+    method: "post",
     path: "/v1/auth/token",
     operationId: "server.authToken",
     summary: "Exchange an authorization code for a session.",

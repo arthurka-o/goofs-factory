@@ -1,5 +1,7 @@
 //! Account authorization-code PKCE over loopback redirects, rotating sessions and revocation.
 
+pub(crate) mod beta;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -185,7 +187,10 @@ pub async fn require_session(state: &AppState, headers: &HeaderMap) -> Result<Se
         .query_opt(
             "SELECT s.id, s.expires_at_ms, a.id, a.email, a.plan, a.subscription_status
              FROM sessions s JOIN accounts a ON a.id = s.account_id
-             WHERE s.token_hash = $1 AND s.revoked_at_ms IS NULL AND s.expires_at_ms > $2",
+             WHERE s.token_hash = $1 AND s.revoked_at_ms IS NULL AND s.expires_at_ms > $2
+               AND (s.account_id NOT LIKE 'twitch:%' OR EXISTS (
+                 SELECT 1 FROM beta_invites WHERE account_id = s.account_id AND revoked_at_ms IS NULL
+               ))",
             &[&token_hash, &now],
         )
         .await?
@@ -851,6 +856,9 @@ fn escape_html(value: &str) -> String {
 }
 
 async fn exchange_code(state: &AppState, request: AuthTokenRequest) -> Result<Response, ApiError> {
+    if state.config.beta_twitch_client_id.is_some() {
+        return Err(ApiError::unavailable("password login is disabled"));
+    }
     request
         .validate()
         .map_err(|error| ApiError::contract(&error))?;
@@ -907,7 +915,11 @@ async fn rotate(state: &AppState, refresh_token: &str) -> Result<Response, ApiEr
             "SELECT rt.id, rt.session_id, rt.account_id, rt.expires_at_ms, rt.consumed_at_ms,
                     rt.revoked_at_ms, s.revoked_at_ms
              FROM refresh_tokens rt JOIN sessions s ON s.id = rt.session_id
-             WHERE rt.token_hash = $1 FOR UPDATE OF rt, s",
+             WHERE rt.token_hash = $1
+               AND (s.account_id NOT LIKE 'twitch:%' OR EXISTS (
+                 SELECT 1 FROM beta_invites WHERE account_id = s.account_id AND revoked_at_ms IS NULL
+               ))
+             FOR UPDATE OF rt, s",
             &[&token_hash],
         )
         .await?

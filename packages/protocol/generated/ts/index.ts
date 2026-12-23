@@ -646,6 +646,10 @@ export interface AuthAuthorizeResponse {
   readonly codeChallenge: string
 }
 
+export interface BetaTwitchRequest {
+  readonly inviteCode?: string
+}
+
 export interface AuthTokenRequest {
   readonly code: string
   readonly codeVerifier: string
@@ -1271,6 +1275,7 @@ export const schemas: Readonly<Record<string, SchemaDescriptor>> = {
   "QuotaStatusResponse": { kind: "object", fields: [{ name: "spendLimitCents", schema: { kind: "number", minimum: 0, maximum: 100000000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: true }, { name: "spendUsedCents", schema: { kind: "number", minimum: 0, maximum: 100000000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: false }, { name: "concurrencyLimit", schema: { kind: "number", minimum: 0, maximum: 10000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: false }, { name: "requestLimitPerMinute", schema: { kind: "number", minimum: 0, maximum: 1000000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: false }, { name: "killSwitch", schema: { kind: "boolean" }, optional: false }], maxProperties: 5 },
   "AuthAuthorizeQuery": { kind: "object", fields: [{ name: "redirectUri", schema: { kind: "string", minLength: 1, maxLength: 512 }, optional: false }, { name: "codeChallenge", schema: { kind: "string", minLength: 1, maxLength: 128 }, optional: false }, { name: "codeChallengeMethod", schema: { kind: "literal", value: "S256" }, optional: false }, { name: "state", schema: { kind: "string", minLength: 1, maxLength: 256 }, optional: true }], maxProperties: 4 },
   "AuthAuthorizeResponse": { kind: "object", fields: [{ name: "authorizationUrl", schema: { kind: "string", minLength: 1, maxLength: 2048 }, optional: false }, { name: "state", schema: { kind: "string", minLength: 1, maxLength: 256 }, optional: false }, { name: "codeChallenge", schema: { kind: "string", minLength: 1, maxLength: 128 }, optional: false }], maxProperties: 3 },
+  "BetaTwitchRequest": { kind: "object", fields: [{ name: "inviteCode", schema: { kind: "string", minLength: 1, maxLength: 256 }, optional: true }], maxProperties: 1 },
   "AuthTokenRequest": { kind: "object", fields: [{ name: "code", schema: { kind: "string", minLength: 1, maxLength: 512 }, optional: false }, { name: "codeVerifier", schema: { kind: "string", minLength: 1, maxLength: 256 }, optional: false }, { name: "redirectUri", schema: { kind: "string", minLength: 1, maxLength: 512 }, optional: false }], maxProperties: 3 },
   "AuthTokenResponse": { kind: "object", fields: [{ name: "accountId", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: false }, { name: "sessionToken", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: false }, { name: "refreshToken", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: false }, { name: "expiresAtMs", schema: { kind: "number", minimum: 0, maximum: 4102444800000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: false }], maxProperties: 4 },
   "AuthSession": { kind: "object", fields: [{ name: "accountId", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: false }, { name: "email", schema: { kind: "string", minLength: 1, maxLength: 320 }, optional: true }, { name: "plan", schema: { kind: "enum", values: ["free","pro"] }, optional: false }, { name: "subscriptionStatus", schema: { kind: "enum", values: ["active","trialing","past_due","canceled","incomplete"] }, optional: false }, { name: "expiresAtMs", schema: { kind: "number", minimum: 0, maximum: 4102444800000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: false }], maxProperties: 5 },

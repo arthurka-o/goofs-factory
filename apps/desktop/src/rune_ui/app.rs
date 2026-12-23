@@ -29,6 +29,9 @@ pub fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
     let win_h = cx.window_height();
     let layout = Layout::new(win_w, win_h, state.sidebar_collapsed());
     let pal = Pal::new(state.dark(cx.system_dark()));
+    if super::beta::gated(state) {
+        return super::beta::view(state, &pal, win_w);
+    }
     let mut root = col()
         .w_full()
         .h_full()

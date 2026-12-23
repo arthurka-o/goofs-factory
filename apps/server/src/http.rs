@@ -255,12 +255,7 @@ pub async fn read_json<T: DeserializeOwned>(req: Request, limit: usize) -> Resul
 pub fn router(state: Arc<AppState>) -> Router {
     let mut app = Router::new()
         .route("/healthz", get(health))
-        // The browser step of the PKCE flow: the page and its form.
-        .route(
-            "/auth/authorize",
-            get(auth::authorize_page).post(auth::authorize_submit),
-        )
-        .route("/v1/auth/authorize", get(auth::authorize_start))
+        .route("/v1/beta/twitch", post(auth::beta::twitch))
         .route("/v1/auth/token", post(auth::token))
         .route("/auth/token", post(auth::token_any))
         .route("/v1/auth/refresh", post(auth::refresh))
@@ -285,17 +280,27 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/v1/updates/{channel}/releases",
             post(updates::publish_release),
         )
-        .route("/v1/billing/checkout", post(stripe::checkout))
-        .route("/v1/billing/portal", post(stripe::portal))
-        .route("/v1/billing/subscription", get(stripe::subscription))
-        .route("/v1/billing/webhook", post(stripe::webhook))
         // Aliases of the contract routes, kept for clients of the first draft.
         .route("/v1/me", get(auth::session))
         .route("/v1/sessions", get(auth::sessions))
         .route("/v1/gateway/quota", get(gateway::quota))
         .route("/v1/gateway/usage", get(gateway::usage))
-        .route("/v1/library/index", get(library::index))
-        .route("/webhooks/stripe", post(stripe::webhook))
+        .route("/v1/library/index", get(library::index));
+    if state.config.beta_twitch_client_id.is_none() {
+        app = app
+            // The browser step of the PKCE flow: the page and its form.
+            .route(
+                "/auth/authorize",
+                get(auth::authorize_page).post(auth::authorize_submit),
+            )
+            .route("/v1/auth/authorize", get(auth::authorize_start))
+            .route("/v1/billing/checkout", post(stripe::checkout))
+            .route("/v1/billing/portal", post(stripe::portal))
+            .route("/v1/billing/subscription", get(stripe::subscription))
+            .route("/v1/billing/webhook", post(stripe::webhook))
+            .route("/webhooks/stripe", post(stripe::webhook));
+    }
+    app = app
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(DefaultBodyLimit::disable())
