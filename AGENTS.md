@@ -3,8 +3,7 @@
 Open-source desktop app for streamer goofs. Verify current behavior in the implementation,
 its callers and the relevant `e2e/flows/` scenario. Resolve conflicts in favor of the code.
 Start with `apps/desktop/src/desktop.rs` for wiring and `packages/protocol/src/` for shared contracts.
-Use [Product Principles](docs/Product%20Principles.md) for intent and future work. Treat plans as
-proposals until verified, and implement only the scope of the current task.
+Implement only the scope of the current task.
 
 ## Feature review
 
@@ -24,7 +23,7 @@ proposals until verified, and implement only the scope of the current task.
   TypeScript typecheck, and Rust fmt/clippy/check. A failure exits non-zero.
 - Run `pnpm e2e` for the end-to-end flows; add or extend a flow in `e2e/` when behavior changes.
 - Debug the app with `pnpm debug` (`scripts/debug.mjs`, scenarios in `scripts/debug/scenarios/`); use the
-  `goofs-dev` skill at `.opencode/skills/goofs-dev/SKILL.md` and `docs/Testing and Debugging Plan.md` for deferred tooling.
+  `goofs-dev` skill at `.opencode/skills/goofs-dev/SKILL.md`.
 - Run `pnpm generate` after changing a schema in `packages/protocol/src`; commit the generated
   artifacts. `pnpm generate:check` fails when they drift.
 - Keep generated files out of hand edits: `packages/protocol/generated/` and
@@ -35,8 +34,7 @@ proposals until verified, and implement only the scope of the current task.
 - During stealth development, Arthur is the only user. Treat existing goofs as disposable.
   Design for the current contract and update bundled examples and fixtures directly. Prefer
   breaking changes over compatibility layers, legacy paths or migrations for old goofs.
-- For changes to goof contracts, installation or startup, follow the [upgrade policy](docs/Product%20Principles.md#updating-the-app-and-updating-a-goof).
-  Update the [upgrade checks](docs/Testing%20and%20Debugging%20Plan.md#goof-upgrades) alongside the flows that prove them.
+- For changes to goof contracts, installation or startup, update the corresponding upgrade flows in `e2e/`.
 - Use only GPT Astra or an equally capable high-reasoning model for all design, UI and UX
   work, including planning, implementation, review and visual QA. For mixed tasks, delegate
   only clearly separate non-design work to lower-cost models such as DeepSeek.
