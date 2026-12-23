@@ -1,7 +1,8 @@
 //! The settings of the app and the state of the integrations.
 
 use crate::rune_ui::i18n::message;
-use rune::{El, col, el, row, text};
+use crate::rune_ui::widgets::text;
+use rune::{El, col, el, row};
 
 use crate::rune_ui::app::page_header;
 use crate::rune_ui::i18n::{self, Language, tr};
@@ -437,7 +438,18 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
     };
     out = out.child(key_value(pal, tr("Scopes"), &scopes));
     if let Some(code) = twitch.user_code.as_ref() {
-        out = out.child(key_value(pal, tr("Device code"), code));
+        out = out.child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(8.)
+                .child(key_value(pal, tr("Device code"), code).grow(1.).min_w(0.))
+                .child(crate::rune_ui::widgets::copy_code(
+                    pal,
+                    code,
+                    state.code_copied_until.is_some(),
+                )),
+        );
     }
     if let Some(uri) = twitch.verification_uri.as_ref() {
         out = out.child(key_value(pal, tr("Confirm at"), uri));

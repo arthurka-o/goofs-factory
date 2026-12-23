@@ -1,4 +1,10 @@
 {
+  "Copied": "Скопировано",
+  "Copy code": "Копировать код",
+  "Finish signing in on Twitch": "Завершите вход в Twitch",
+  "Approve access in your browser. This window will continue automatically.": "Разрешите доступ в браузере. Это окно обновится автоматически.",
+  "Use a code": "Войти по коду",
+  "Browser sign-in failed. Try again or use a code.": "Не удалось войти через браузер. Повторите попытку или войдите по коду.",
   "Checking beta access…": "Проверяем доступ к бета-версии…",
   "Closed beta": "Закрытая бета-версия",
   "Beta access verified": "Доступ к бета-версии подтверждён",

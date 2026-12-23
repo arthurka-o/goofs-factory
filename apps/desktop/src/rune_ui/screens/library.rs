@@ -1,7 +1,8 @@
 //! The library: workspace goofs, imports and the curated catalog.
 
 use crate::rune_ui::i18n::{message, tr};
-use rune::{El, col, row, text};
+use crate::rune_ui::widgets::text;
+use rune::{El, col, row};
 
 use crate::rune_ui::app::page_header;
 use crate::rune_ui::cards::{self, CardData};

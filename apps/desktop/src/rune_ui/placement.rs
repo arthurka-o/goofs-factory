@@ -5,7 +5,8 @@ use super::widgets::{
 use super::{Command, Ui};
 use crate::desktop::placement::{PlacementAction as Step, PlacementView};
 use crate::rune_ui::i18n::{message, tr};
-use rune::{El, col, el, row, text};
+use crate::rune_ui::widgets::text;
+use rune::{El, col, el, row};
 
 const SEARCH: &str = "placement.search";
 const CAMERA: [f32; 4] = [1248., 672., 640., 360.];

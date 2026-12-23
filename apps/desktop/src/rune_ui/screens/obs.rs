@@ -1,7 +1,8 @@
 //! Shared OBS connection setup controls for the dashboard and settings cards.
 
 use crate::rune_ui::i18n::{message, tr};
-use rune::{El, col, row, text};
+use crate::rune_ui::widgets::text;
+use rune::{El, col, row};
 
 use crate::rune_ui::bridge::Command;
 use crate::rune_ui::model::ObsRow;

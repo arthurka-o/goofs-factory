@@ -165,6 +165,7 @@ pub enum Command {
         identity: String,
     },
     BetaConnect,
+    BetaDevice,
     BetaOpen,
     BetaExchange(Invite),
     BetaLogout,
@@ -987,6 +988,7 @@ impl Worker {
             Command::TwitchConnect { identity } => self.twitch_begin(&identity),
             Command::TwitchDeviceCode { identity } => self.twitch_device_code(&identity),
             Command::BetaConnect => self.beta_connect(),
+            Command::BetaDevice => self.beta_device_login(),
             Command::BetaOpen => self.beta_open(),
             Command::BetaExchange(invite) => self.beta_exchange(invite),
             Command::BetaLogout => self.beta_logout(),
@@ -2146,6 +2148,10 @@ impl Worker {
                 let redirect_uri = authorization.redirect_uri.clone();
                 let verifier = authorization.verifier.clone();
                 let opened = open_browser(&authorize_url);
+                if !opened && self.probe.beta == model::BetaStep::Browser {
+                    authorization.cancel();
+                    return self.beta_browser_failed();
+                }
                 self.probe.twitch_user_code = None;
                 self.probe.twitch_verification_uri = Some("browser opened".to_string());
                 self.probe.twitch_error = None;
@@ -2163,6 +2169,7 @@ impl Worker {
                 };
                 vec![Notice::info("Authorize Twitch in the browser", detail)]
             }
+            Err(_) if self.probe.beta == model::BetaStep::Browser => self.beta_browser_failed(),
             Err(error) => {
                 let mut notices = vec![Notice::info(
                     "Using the device code flow",
@@ -2327,8 +2334,10 @@ impl Worker {
         redirect_uri: &str,
         result: Result<String, TwitchError>,
     ) -> Vec<Notice> {
+        let beta = self.probe.beta == model::BetaStep::Browser;
         let code = match result {
             Ok(code) => code,
+            Err(_) if beta => return self.beta_browser_failed(),
             Err(error) => {
                 self.probe.twitch_error = Some(error.to_string());
                 return vec![Notice::error(
@@ -2339,9 +2348,12 @@ impl Worker {
         };
         let oauth = match self.oauth() {
             Ok(oauth) => oauth,
+            Err(_) if beta => return self.beta_browser_failed(),
             Err(error) => return vec![Notice::error("Twitch cannot exchange the code", error)],
         };
         match oauth.exchange_code(&code, verifier, redirect_uri) {
+            Ok(token) if beta => self.beta_token(token),
+            Err(_) if beta => self.beta_browser_failed(),
             Ok(token) => self.finish_twitch_token(identity, token),
             Err(error) => {
                 self.probe.twitch_error = Some(error.to_string());
@@ -3371,8 +3383,8 @@ fn open_browser(url: &str) -> bool {
     };
     #[cfg(target_os = "windows")]
     let mut command = {
-        let mut command = std::process::Command::new("cmd");
-        command.args(["/C", "start", "", url]);
+        let mut command = std::process::Command::new("rundll32.exe");
+        command.args(["url.dll,FileProtocolHandler", url]);
         command
     };
     command

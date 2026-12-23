@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,7 +29,7 @@ export default async function run() {
     if (req.url === "/redirect") redirects++;
     if (req.method !== "POST") return reply(405);
     if (req.url === "/v1/beta/twitch") {
-      if (auth !== "Bearer device-token") return reply(401);
+      if (!["Bearer device-token", "Bearer loopback-token"].includes(auth)) return reply(401);
       if (nextFailure) {
         const status = nextFailure;
         nextFailure = status === 307 ? 503 : 0;
@@ -61,7 +61,10 @@ export default async function run() {
   let desktop, backend, pg;
   try {
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    const browser = join(profile, "browser-url");
+    writeFileSync(join(profile, "xdg-open"), '#!/bin/sh\nprintf "%s" "$1" > "$BETA_BROWSER"\n', { mode: 0o700 });
     const env = {
+      PATH: profile + ":" + process.env.PATH, BETA_BROWSER: browser,
       GOOFS_WORKSPACE: join(profile, "workspace"), GOOFS_FILE_SECRETS: "1", GOOFS_TEST_BETA_PORT: String(server.address().port),
       GOOFS_SERVER_URL: "http://127.0.0.1:1", GOOFS_TEST_LLM_ROUTES: "",
       GOOFS_TWITCH_CLIENT_ID: twitch.clientId, GOOFS_TWITCH_OAUTH_URL: twitch.oauthUrl,
@@ -84,9 +87,15 @@ export default async function run() {
     await start();
     await click("Русский");
     await text("Подключить Twitch");
+    assert(await desktop.rpc("ui.copyText", { target: "Закрытая бета-версия" }), "select and copy Cyrillic prose");
     await click("English");
     await click("Connect Twitch");
+    await text("Finish signing in on Twitch");
+    await click("Use a code");
     await text("ABCD-1234");
+    assert(await desktop.rpc("ui.copyText", { target: "key:twitch.code" }), "drag and copy selects the complete device code");
+    const copied = await desktop.rpc("ui.click", { target: "role:button:Copy code" });
+    assert(copied.copiedDeviceCode && copied.texts.includes("Copied"), "one-click code copy");
     await text("Could not verify beta access. Try again.");
     assertEqual(redirects, 0, "the credential exchange refuses redirects");
     await click("Try again");
@@ -117,9 +126,18 @@ export default async function run() {
     const signedOut = await text("Connect Twitch");
     assert(!signedOut.account.connected && !signedOut.twitchConnected && logouts === 1, "both sessions ended");
     nextFailure = 401;
-    await click("Connect Twitch");
+    await click("Use a code");
     await text("Your Twitch session is no longer valid. Connect again.");
+    rmSync(browser, { force: true });
     await click("Connect Twitch");
+    await text("Finish signing in on Twitch");
+    const url = new URL(readFileSync(browser, "utf8"));
+    assertEqual(url.searchParams.get("code_challenge_method"), "S256", "browser PKCE");
+    assertEqual(url.searchParams.get("redirect_uri"), "http://localhost:47931", "desktop callback");
+    const callback = new URL(url.searchParams.get("redirect_uri"));
+    callback.searchParams.set("state", url.searchParams.get("state"));
+    callback.searchParams.set("code", "test-login");
+    assertEqual((await fetch(callback)).status, 200, "Twitch callback");
     await ready();
     assertEqual(checks, 3, "returning Twitch account signs in without a second invite");
     await desktop.close({ keepProfile: true });

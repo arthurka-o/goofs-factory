@@ -503,6 +503,11 @@ impl LoopbackAuthorization {
         }
     }
 
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn cancel(self) {
+        let _ = std::net::TcpStream::connect(self.address);
+    }
+
     /// Checks for a browser callback without blocking.
     pub fn try_code(&self) -> Option<Result<String, TwitchError>> {
         match self.receiver.try_recv() {
@@ -523,6 +528,7 @@ fn read_callback(
     let (mut stream, _) = listener.accept().map_err(|error| {
         TwitchError::Transport(format!("accepting the callback failed: {error}"))
     })?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut buffer = [0u8; 8192];
     let read = stream
         .read(&mut buffer)

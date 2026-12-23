@@ -11,7 +11,8 @@ mod studio;
 mod workbench;
 
 use crate::rune_ui::i18n::{message, tr};
-use rune::{El, col, el, row, text};
+use crate::rune_ui::widgets::text;
+use rune::{El, col, el, row};
 
 use super::model::CandidateRow;
 use super::theme::{CODE, Pal, ROW_RADIUS, Tone, UI_MED, UI_SMALL};

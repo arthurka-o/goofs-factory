@@ -223,6 +223,7 @@ pub struct Ui {
     pub pending: HashMap<String, PendingAction>,
     /// The clock of the last poll, in seconds.
     pub now: f64,
+    pub code_copied_until: Option<f64>,
     /// The next toast id.
     next_toast_id: u64,
     /// The validation error of the library import path.
@@ -321,6 +322,7 @@ impl Ui {
             confirm: None,
             pending: HashMap::new(),
             now: 0.0,
+            code_copied_until: None,
             next_toast_id: 1,
             import_error: None,
             library_import_open: false,
@@ -968,6 +970,11 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                 if snapshot.integrations.twitch.beta != model::BetaStep::Invite {
                     state.inputs.remove("beta.invite");
                 }
+                if snapshot.integrations.twitch.user_code
+                    != state.snapshot.integrations.twitch.user_code
+                {
+                    state.code_copied_until = None;
+                }
                 state.snapshot = *snapshot;
                 state.focus = state.snapshot.focus.clone();
                 sync_rename_field(state);
@@ -1068,6 +1075,14 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
     let mut consider = |at: f64| {
         next = Some(next.map_or(at, |current| current.min(at)));
     };
+    if let Some(until) = state.code_copied_until {
+        if until > now {
+            consider(until);
+        } else {
+            state.code_copied_until = None;
+            changed = true;
+        }
+    }
     for toast in &state.toasts {
         consider(toast.created_at + TOAST_TTL);
     }

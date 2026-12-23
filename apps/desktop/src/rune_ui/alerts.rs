@@ -1,7 +1,8 @@
 //! App alerts: what waits for the streamer's decision or attention, and the bell popup that lists it.
 
 use crate::rune_ui::i18n::{message, tr};
-use rune::{El, ScrollSpec, col, el, row, text};
+use crate::rune_ui::widgets::text;
+use rune::{El, ScrollSpec, col, el, row};
 
 use super::model::{self, CoreCtx, GoofRow, Probe};
 use super::screens::SettingsPage;
