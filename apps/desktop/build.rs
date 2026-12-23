@@ -70,7 +70,12 @@ fn check_update_build() {
 }
 
 fn main() {
-    println!("cargo:rerun-if-changed=../../packaging/changelog.json");
+    println!("cargo:rerun-if-env-changed=GOOFS_CHANGELOG");
+    println!("cargo:rustc-check-cfg=cfg(release_notes)");
+    if let Some(path) = std::env::var_os("GOOFS_CHANGELOG") {
+        println!("cargo:rerun-if-changed={}", PathBuf::from(path).display());
+        println!("cargo:rustc-cfg=release_notes");
+    }
     check_update_build();
     println!("cargo:rerun-if-env-changed=GOOFS_BETA_URL");
     println!("cargo:rustc-check-cfg=cfg(beta_windows)");

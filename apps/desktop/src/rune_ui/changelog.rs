@@ -36,8 +36,13 @@ struct Translation {
 }
 
 static ENTRIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../../packaging/changelog.json"))
-        .expect("validated beta changelog")
+    #[cfg(release_notes)]
+    let json = include_str!(env!("GOOFS_CHANGELOG"));
+    #[cfg(all(not(release_notes), feature = "test-tooling"))]
+    let json = include_str!("../../../../e2e/fixtures/changelog.json");
+    #[cfg(not(any(release_notes, feature = "test-tooling")))]
+    let json = "[]";
+    serde_json::from_str(json).expect("validated beta changelog")
 });
 
 #[derive(Clone, Debug)]
@@ -134,6 +139,10 @@ pub(super) fn on_key(state: &mut Ui, key: &Key, tx: &mut Tx) -> bool {
         _ => return false,
     }
     true
+}
+
+pub(super) fn available() -> bool {
+    crate::integrations::server::beta_url().is_some() && !ENTRIES.is_empty()
 }
 
 pub(super) fn trigger(pal: &Pal) -> El {

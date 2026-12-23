@@ -62,9 +62,40 @@ jobs:
           git merge-base --is-ancestor "$base" HEAD
           echo "version=0.3.$((3 + $(git rev-list --first-parent --count "$base..HEAD")))" >> "$GITHUB_OUTPUT"
 
-  package:
+  notes:
     needs: version
-    if: needs.version.outputs.version != ''
+    if: github.ref == 'refs/heads/master' && needs.version.outputs.previous != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: beta-release
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 26
+      - name: Summarize merged PRs in English and Russian
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_NOTES_TOKEN: ${{ secrets.RELEASE_NOTES_TOKEN }}
+          PREVIOUS_BETA: ${{ needs.version.outputs.previous }}
+          GOOFS_UPDATE_VERSION: ${{ needs.version.outputs.version }}
+        run: node scripts/generate-release-notes.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: beta-notes
+          path: changelog.json
+          retention-days: 7
+          if-no-files-found: error
+
+  package:
+    needs: [version, notes]
+    if: ${{ !cancelled() && needs.version.outputs.version != '' && (needs.version.outputs.previous == '' || needs.notes.result == 'success') }}
     strategy:
       fail-fast: false
       matrix:
@@ -93,6 +124,18 @@ jobs:
           key: beta-release-parallel
           cache-on-failure: true
           cache-workspace-crates: true
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: needs.notes.result == 'success'
+        with:
+          name: beta-notes
+          path: ${{ runner.temp }}/notes
+      - if: needs.notes.result == 'success'
+        shell: bash
+        env:
+          NOTES: ${{ runner.temp }}/notes/changelog.json
+        run: |
+          node scripts/release-notes.mjs "$NOTES"
+          echo "GOOFS_CHANGELOG=$NOTES" >> "$GITHUB_ENV"
       - run: rustup toolchain install
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:harness
@@ -153,7 +196,7 @@ jobs:
           compression-level: 0
 
   publish:
-    needs: [check, version, package]
+    needs: [check, version, notes, package]
     env:
       GOOFS_UPDATE_VERSION: ${{ needs.version.outputs.version }}
       PREVIOUS_BETA: ${{ needs.version.outputs.previous }}
@@ -168,7 +211,9 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
-          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 26
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: beta-*

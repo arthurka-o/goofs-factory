@@ -251,7 +251,7 @@ fn settings_tabs(state: &Ui, pal: &Pal) -> El {
 
 fn version_row(pal: &Pal, version: &str) -> El {
     let line = key_value(pal, tr("Version"), version);
-    if crate::integrations::server::beta_url().is_none() {
+    if !crate::rune_ui::changelog::available() {
         return line;
     }
     line.items_center()

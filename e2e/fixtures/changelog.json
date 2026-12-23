@@ -1,6 +1,7 @@
 [
   {
-    "id": "whats-new",
+    "id": "pr-102",
+    "version": "0.3.7",
     "kind": "new",
     "en": {
       "title": "Catch up after an update",
@@ -12,7 +13,8 @@
     }
   },
   {
-    "id": "daily-beta",
+    "id": "pr-101",
+    "version": "0.3.6",
     "kind": "improved",
     "en": {
       "title": "Fewer restarts",

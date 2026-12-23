@@ -1,3 +1,4 @@
+import { change, collect } from "../../scripts/generate-release-notes.mjs";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -127,7 +128,16 @@ export default async function run() {
     assert(!JSON.stringify(refused).includes("WrongCode") && !refused.account.connected, "failed invite cleared");
     await enter("BetaAccess");
     await click("Redeem code");
-    const notes = JSON.parse(readFileSync(new URL("../../packaging/changelog.json", import.meta.url), "utf8"));
+    const fixture = JSON.parse(readFileSync(new URL("../fixtures/changelog.json", import.meta.url), "utf8"));
+    const prs = [
+      change({ number: 103, title: "ci: cache build tools" }),
+      change({ number: 102, title: "feat: show release notes", body: "## What changed\nCatch up on updates.\n## Verification\nTest details" }),
+    ];
+    const notes = await collect("0.3.7", fixture.slice(1), prs, async batch => {
+      assertEqual(batch[1].description, "Catch up on updates.", "send only the PR summary");
+      return [{ pr: 103, kind: "internal" }, { pr: 102, ...fixture[0] }];
+    });
+    assertEqual(notes, fixture, "packaged history includes translated changes and skips internal PRs");
     const dialog = s => s.elements.some(e => e.key === "changelog-dialog");
     assert(!dialog(await ready()), "fresh invite opens directly on the dashboard");
     assert(activated && checks === 1, "Twitch access checked before redemption");
@@ -153,6 +163,7 @@ export default async function run() {
     await feedback("open");
     await text("Remove screenshot");
     await describe("Window will not move");
+    await text("Include diagnostics");
     await feedback("diagnostics");
     await feedback("send");
     await text("Retry");

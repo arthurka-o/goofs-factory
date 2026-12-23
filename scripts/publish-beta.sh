@@ -14,9 +14,9 @@ current() {
 }
 current
 notes="$RUNNER_TEMP/release-notes.md"
-node scripts/release-notes.mjs "$PREVIOUS_BETA" > "$notes"
+node scripts/release-notes.mjs assets/changelog.json "$GOOFS_UPDATE_VERSION" > "$notes"
 cd assets
-files=(Goofs-Factory-Beta.exe Goofs-Factory-Beta.AppImage Goofs-Factory-Beta.bin beta.json)
+files=(Goofs-Factory-Beta.exe Goofs-Factory-Beta.AppImage Goofs-Factory-Beta.bin beta.json changelog.json)
 sha256sum "${files[@]}" > SHA256SUMS
 files+=(SHA256SUMS)
 
