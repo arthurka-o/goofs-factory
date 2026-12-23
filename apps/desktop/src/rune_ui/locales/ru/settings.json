@@ -1,4 +1,11 @@
 {
+  "Daily tokens": "Токены за день",
+  "Your usage": "Вы",
+  "All beta users": "Все участники бета-теста",
+  "Refresh usage": "Обновить расход",
+  "Checking usage…": "Проверяем расход…",
+  "Usage unavailable. Refresh to try again.": "Данные недоступны. Обновите расход, чтобы повторить попытку.",
+  "Resets in {}h {}m at midnight UTC. Includes pending requests.": "Сброс через {} ч {} мин, в полночь по UTC. Учтены незавершённые запросы.",
   "Restart to update": "Обновить и перезапустить",
   "Restart to install {}?": "Перезапустить для установки {}?",
   "Goofs Factory will close and reopen. Your goofs and settings stay on this device.": "Goofs Factory закроется и запустится снова. Ваши гуфы и настройки останутся на этом устройстве.",

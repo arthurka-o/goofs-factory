@@ -27,6 +27,11 @@ export default async function run() {
       expiresAtMs: Date.now() + 3600000,
     };
     if (req.url === "/redirect") redirects++;
+    if (req.method === "GET" && req.url === "/v1/account?dailyTokens=true" && auth === "Bearer rotated") {
+      return reply(200, { dailyTokens: {
+        used: 37240, limit: 2000000, sharedUsed: 179044, sharedLimit: 8000000, resetsAtMs: Date.now() + 3600000,
+      } });
+    }
     if (req.method !== "POST") return reply(405);
     if (req.url === "/v1/beta/twitch") {
       if (!["Bearer device-token", "Bearer loopback-token"].includes(auth)) return reply(401);
@@ -122,6 +127,8 @@ export default async function run() {
     await desktop.rpc("ui.setInput", { key: "palette", value: "Settings: Twitch" });
     await screen("Twitch settings selected", s => s.paletteLabel === "Settings: Twitch");
     await desktop.rpc("ui.key", { key: "Enter" });
+    await text("37 240 / 2 000 000");
+    await text("179 044 / 8 000 000");
     await click("Sign out");
     const signedOut = await text("Connect Twitch");
     assert(!signedOut.account.connected && !signedOut.twitchConnected && logouts === 1, "both sessions ended");

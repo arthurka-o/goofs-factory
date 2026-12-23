@@ -1,7 +1,7 @@
 //! The metered vendor gateway: allowlists, worst-case reserve, upstream call, settle and
 //! refund. Prompts and TTS text pass through in memory only.
 
-mod beta;
+pub(crate) mod beta;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
@@ -579,6 +579,7 @@ enum ReserveOutcome {
     Reserved(Reservation),
     Duplicate { reservation_id: String },
     OverQuota,
+    DailyLimit,
 }
 
 enum Outcome {
@@ -1398,22 +1399,23 @@ async fn execute(
                 "already_charged",
             ));
         }
-        Ok(ReserveOutcome::OverQuota) => {
+        Ok(limit @ (ReserveOutcome::OverQuota | ReserveOutcome::DailyLimit)) => {
+            let (message, reason) = if matches!(limit, ReserveOutcome::DailyLimit) {
+                (
+                    "this request exceeds the daily token limit",
+                    "daily_token_limit",
+                )
+            } else {
+                ("the account spend limit is reached", "spend_limit")
+            };
             let failure = GatewayFailure::gateway(
                 StatusCode::PAYMENT_REQUIRED,
                 GatewayErrorTag::QuotaExceeded,
-                "the account spend limit is reached",
+                message,
                 false,
                 false,
             );
-            return Err(fail(
-                state,
-                ctx,
-                Some(&request),
-                failure,
-                "quota",
-                "spend_limit",
-            ));
+            return Err(fail(state, ctx, Some(&request), failure, "quota", reason));
         }
         Err(error) => {
             let failure: GatewayFailure = error.into();

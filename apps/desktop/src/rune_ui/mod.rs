@@ -402,6 +402,15 @@ impl Ui {
         self.media_open = false;
         self.editing_media = None;
         self.picker = None;
+        if screen == Screen::Settings
+            && matches!(
+                self.settings_page,
+                SettingsPage::Twitch | SettingsPage::Models
+            )
+            && crate::integrations::server::beta_url().is_some()
+        {
+            self.dispatch("beta-usage", Command::BetaUsage);
+        }
         self.screen = screen;
         self.integrations_open = false;
         self.alerts_open = false;

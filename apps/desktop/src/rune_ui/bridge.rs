@@ -168,6 +168,7 @@ pub enum Command {
     BetaDevice,
     BetaOpen,
     BetaExchange(Invite),
+    BetaUsage,
     BetaLogout,
     TwitchPoll,
     TwitchDisconnect,
@@ -989,6 +990,10 @@ impl Worker {
             Command::BetaDevice => self.beta_device_login(),
             Command::BetaOpen => self.beta_open(),
             Command::BetaExchange(invite) => self.beta_exchange(invite),
+            Command::BetaUsage => {
+                self.probe.daily_tokens = self.state.services().server.daily_tokens();
+                vec![]
+            }
             Command::BetaLogout => self.beta_logout(),
             Command::TwitchPoll => self.twitch_poll(),
             Command::TwitchDisconnect => self.twitch_disconnect(),

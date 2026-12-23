@@ -78,6 +78,56 @@ export default async function run() {
       requestId: randomUUID(), idempotencyKey: randomUUID(), operation: "tts.speak",
       model: "fake-tts", input: { _tag: "tts.speak", text: "hello" },
     })).status, 403);
+    const path = "/v1/account?dailyTokens=true";
+    const daily = async (server, user) => {
+      const result = await request(server, user, path);
+      assert.equal(result.status, 200);
+      assert.deepEqual(Object.keys(result.body), ["dailyTokens"]);
+      return result.body.dailyTokens;
+    };
+    const spend = async user => (await request(a, user, "/v1/gateway/usage")).body.spendMicroCents;
+    const midnight = now - now % 86400000;
+    await seed(3, 0, midnight - 1);
+    await seed(3, 0, midnight);
+    assert.equal((await request(a, 0, path)).status, 403);
+    assert.deepEqual(await daily(a, 3), {
+      used: 1, limit: 2000000, sharedUsed: 1, sharedLimit: 8000000, resetsAtMs: midnight + 86400000,
+    });
+    const requestId = randomUUID();
+    const tag = createHash("sha256").update(`twitch:3\n${requestId}`).digest("hex");
+    const tool = {
+      requestId, idempotencyKey: randomUUID(), operation: "llm.complete", model: "default", maxTokens: 2048,
+      input: {
+        _tag: "llm.complete", messages: [{ role: "user", content: tag }],
+        tools: [{ name: "fixture_write", parameters: { type: "object" } }],
+      },
+    };
+    const invoke = body => request(a, 3, "/v2/gateway/llm/complete", body);
+    assert.equal((await invoke(tool)).body.output.toolCalls[0].name, "fixture_write");
+    assert.equal((await daily(b, 3)).used, 121, "cached prompt and tool output count once");
+    assert.equal((await invoke(tool)).status, 200);
+    assert.equal((await daily(a, 3)).used, 121, "replay avoids another upstream call");
+    assert.equal((await invoke({ ...tool, idempotencyKey: randomUUID() })).status, 200);
+    assert.equal((await daily(a, 3)).used, 241, "another upstream attempt counts");
+
+    await sql("UPDATE beta_daily_limits SET user_limit = 0");
+    assert.equal((await call(b, 3)).status, 402);
+    await sql("INSERT INTO beta_daily_overrides (account_id, token_limit) VALUES ('twitch:3', 7000)");
+    assert.equal((await daily(a, 3)).limit, 7000);
+    assert.equal((await daily(b, 2)).limit, 0);
+    const personal = await Promise.all([call(a, 3), call(b, 3)]);
+    assert.deepEqual(personal.map(r => r.status).sort(), [200, 402]);
+    const held = (await daily(a, 3)).used;
+    assert(held > 4096);
+    await sql(`DELETE FROM beta_daily_overrides;
+      UPDATE beta_daily_limits SET user_limit = DEFAULT, shared_limit = ${held + 7000}`);
+    const shared = await Promise.all([call(a, 2), call(b, 3)]);
+    assert.deepEqual(shared.map(r => r.status).sort(), [200, 402]);
+    assert.equal((await call(a, 4)).status, 402);
+    assert.equal((await daily(b, 4)).sharedLimit, held + 7000);
+    await sql("UPDATE beta_daily_limits SET shared_limit = DEFAULT");
+    const beforeFailure = (await daily(a, 3)).used;
+    const beforeSpend = await spend(3);
     const ambiguous = await request(a, 3, "/v2/gateway/llm/complete", {
       requestId: randomUUID(), idempotencyKey: randomUUID(), operation: "llm.complete",
       model: "default", maxTokens: 128,
@@ -89,8 +139,9 @@ export default async function run() {
     assert.equal(ambiguous.status, 502);
     assert.equal(ambiguous.body.charged, true);
     assert.equal(ambiguous.body.retryable, false);
-    const retained = (await request(a, 3, "/v1/gateway/usage")).body.spendMicroCents;
-    assert(retained > 0);
+    const retained = await spend(3);
+    assert(retained > beforeSpend);
+    assert((await daily(b, 3)).used > beforeFailure + 4096);
     const startMs = cycleStart(new Date(now));
     await seed(1, 100000000, startMs - 1);
     assert.equal((await request(a, 1, "/v1/quota")).body.spendUsedCents, 0);
@@ -107,10 +158,11 @@ export default async function run() {
       })).status, 403);
     }
     assert.equal((await call(b, 1)).status, 402);
+    const beforeOk = await spend(2);
     const ok = await call(a, 2, "hello");
     assert.equal(ok.status, 200);
-    const charged = (await request(a, 2, "/v1/gateway/usage")).body.spendMicroCents;
-    assert.equal(charged, ok.body.usage.inputTokens * 30 + ok.body.usage.outputTokens * 120);
+    const charged = await spend(2);
+    assert.equal(charged - beforeOk, ok.body.usage.inputTokens * 30 + ok.body.usage.outputTokens * 120);
     await seed(2, 99900000 - charged, startMs);
     await seed(3, 100000000 - retained, startMs);
     const global = await Promise.all([call(a, 4), call(b, 5)]);
