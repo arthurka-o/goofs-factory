@@ -1749,13 +1749,13 @@ async function caseCreationUi() {
         "naming the draft needs no separate model call"
       );
       await desktop.rpc("ui.click", { target: "Open goof" });
-      await waitUi(
+      const studio = await waitUi(
         (snap) => snap.screen === "Goof Studio" && snap.focus.goofId === "chats-raise-the-score",
         "open created goof",
         15000
       );
       await desktop.rpc("ui.click", { target: "role:button:Configure" });
-      const studio = await waitUi(snap => snap.texts.includes("Ask for a change"), "Configure offers revisions", 5000);
+      await waitUi(snap => snap.texts.includes("Ask for a change") && snap.texts.includes("Rename"), "Studio configuration actions", 5000);
       assert(
         !studio.texts.includes("A new panel version is ready") &&
           !studio.texts.includes("This goof includes a control panel"),
@@ -1772,7 +1772,7 @@ async function caseCreationUi() {
         "goof renamed",
         10000
       );
-      assert(renamed.texts.includes("Score Keeper"), "the studio header shows the new goof name");
+      assert(renamed.texts.includes("Configure Score Keeper"), "the studio header shows the new goof name");
       const renamedManifest = JSON.parse(readFileSync(join(desktop.profile, "workspace", "goofs", "chats-raise-the-score", "goof.json"), "utf8"));
       assert(renamedManifest.name === "Score Keeper", "renaming the goof updates goof.json");
       const invalidRename = await desktop.rpc("goofs.rename", { goofId: "chats-raise-the-score", name: "   " }).then(() => null, (error) => error);
