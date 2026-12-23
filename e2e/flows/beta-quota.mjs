@@ -62,6 +62,8 @@ export default async function run() {
       const hash = createHash("sha256").update(token).digest("hex");
       return `INSERT INTO accounts (id,plan,subscription_status,created_at_ms,updated_at_ms)
         VALUES ('${account}','pro','active',${now},${now});
+        ${i ? `INSERT INTO beta_invites (code_hash,account_id,twitch_login,claimed_at_ms)
+          VALUES ('${hash}','${account}','tester${i}',${now});` : ""}
         INSERT INTO sessions (id,account_id,token_hash,created_at_ms,expires_at_ms)
         VALUES ('${randomUUID()}','${account}','${hash}',${now},${now + 3600000});`;
     }).join("\n"));
