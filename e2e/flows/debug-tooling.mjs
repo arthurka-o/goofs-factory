@@ -331,6 +331,22 @@ async function caseCreate() {
       "benchmark keeps cached tokens inside prompt tokens without double counting");
     assert(current.estimatedUsd === (current.inputTokens + 2 * current.outputTokens) / 1e6, "spend uses separate input and output rates");
     assert(current.estimatedViewSdkTokensPerCall === 0 && current.estimatedBuildSystemTokens > 0, "private builds skip the overlay reference");
+    const suitePath = join(keptProfile, "suite.json");
+    const trial = { id: "counter", prompt: "chats raise the score", jobId: current.jobId,
+      checks: [{ expect: "The scripted score increases", pass: true }] };
+    const score = (cases, ...flags) => {
+      writeFileSync(suitePath, JSON.stringify(cases));
+      return runDebug(["creation", "suite", suitePath, ...flags]);
+    };
+    const preview = score([{ ...trial, jobId: undefined }], "--preview");
+    assert(preview.status === 0 && !preview.stdout.includes(trial.prompt), "preview needs no profile and hides prompts");
+    const scored = score([trial], "--profile", keptProfile);
+    const summary = parseJson(scored.stdout, "creation suite");
+    assert(scored.status === 0 && summary.behaviorPassed === 1 && summary.completedTiming.p50Ms === current.processingMs &&
+      summary.usage.cachedInputTokens === 64 && summary.estimatedUsd === null, "suite uses job metrics and leaves unpriced usage unpriced");
+    assert(!scored.stdout.includes(trial.prompt) && !scored.stdout.includes(trial.checks[0].expect), "suite omits prompts and check descriptions");
+    assert(score([trial, { ...trial, id: "another" }], "--profile", keptProfile).status !== 0, "one job cannot count twice");
+    assert(score([{ ...trial, prompt: "different" }], "--profile", keptProfile).status !== 0, "an unrelated job cannot satisfy a case");
     const diagnostics = runDebug(["diagnostics", "latest", "--profile", keptProfile, "--server-dir", join(keptProfile, "test-server")]);
     assert(diagnostics.status === 0, "debug diagnostics reads the latest scripted creation");
     const timeline = parseJson(diagnostics.stdout, "debug diagnostics");

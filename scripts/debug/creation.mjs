@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { copyProfile, defaultProfileDir, openDesktop, profileSecrets } from "./desktop.mjs";
@@ -352,8 +352,7 @@ function summarize(db, row, events, steps, secrets, trace) {
   };
 }
 
-function benchmark(db, reference, rates) {
-  const row = resolveJob(db, reference);
+function benchmark(db, row, rates) {
   const events = readEvents(db, row.id);
   const sessionId = parseJson(row.result_json, {})?.sessionId;
   const calls = readSteps(db, sessionId).filter(step => step.kind === "model_call");
@@ -368,6 +367,7 @@ function benchmark(db, reference, rates) {
   return {
     jobId: row.id, stage: row.stage, calls: totals.calls, buildCalls: calls.length,
     processingMs: processingMs(row, events),
+    failedVerifications: events.filter(e => e.kind === "verification" && e.payload.ok === false).length,
     maxBuildSteps: start?.maxSteps ?? null, maxBuildOutputTokens: start?.maxOutputTokens ?? null,
     buildOutputTokens: buildTotals.outputTokens,
     inputTokens: totals.inputTokens, outputTokens: totals.outputTokens, totalTokens: totals.totalTokens,
@@ -386,18 +386,23 @@ function benchmark(db, reference, rates) {
   };
 }
 
-function benchmarkReport(db, reference, options) {
+function benchmarkRates(options) {
   const input = options["input-usd-per-million"];
   const output = options["output-usd-per-million"];
   const rates = input === undefined && output === undefined ? null : { input: Number(input), output: Number(output) };
   if (rates && [input, output].some(n => typeof n !== "string" || !n.trim() || !Number.isFinite(Number(n)) || Number(n) < 0)) {
     throw new Error("supply both non-negative USD rates per million tokens");
   }
-  const current = benchmark(db, reference, rates);
+  return rates;
+}
+
+function benchmarkReport(db, reference, options) {
+  const rates = benchmarkRates(options);
+  const current = benchmark(db, resolveJob(db, reference), rates);
   const report = { ok: true, usdPerMillion: rates, promptEstimate: "ceil(characters / 4)", current };
   if (options.baseline !== undefined) {
     if (typeof options.baseline !== "string") throw new Error("--baseline requires a job id");
-    report.baseline = benchmark(db, options.baseline, rates);
+    report.baseline = benchmark(db, resolveJob(db, options.baseline), rates);
     report.delta = {};
     for (const [field, value] of Object.entries(current)) {
       if (typeof value === "number" && typeof report.baseline[field] === "number") {
@@ -408,8 +413,81 @@ function benchmarkReport(db, reference, options) {
   return report;
 }
 
+function readSuite(file) {
+  const cases = JSON.parse(readFileSync(file, "utf8"));
+  if (!Array.isArray(cases) || !cases.length) throw new Error("expected a nonempty array of benchmark cases");
+  const ids = new Set();
+  for (const { id, prompt, checks } of cases) {
+    if (typeof id !== "string" || !/^[a-z0-9][a-z0-9_-]*$/i.test(id) || ids.has(id)) throw new Error("expected unique case ids");
+    ids.add(id);
+    if (typeof prompt !== "string" || !prompt.trim()) throw new Error(`${id}: missing prompt`);
+    if (!Array.isArray(checks) || !checks.length || checks.some(c =>
+      typeof c?.expect !== "string" || !c.expect.trim() || ![true, false, null].includes(c.pass))) {
+      throw new Error(`${id}: supply checks with expect and pass (true, false or null for unreviewed)`);
+    }
+  }
+  return cases;
+}
+
+function suiteReport(db, cases, options) {
+  const rates = benchmarkRates(options);
+  const jobs = new Set();
+  const runs = cases.map(({ id, prompt, jobId, checks }) => {
+    if (typeof jobId !== "string" || !jobId.trim() || jobId === "latest" || jobs.has(jobId)) {
+      throw new Error(`${id}: supply a distinct, explicit jobId`);
+    }
+    jobs.add(jobId);
+    const row = resolveJob(db, jobId);
+    if (parseJson(row.request_json, {})?.description !== prompt) {
+      throw new Error(`${id}: prompt does not match the recorded job`);
+    }
+    const metrics = benchmark(db, row, rates);
+    const behavior = checks.some(c => c.pass === false) ? "fail"
+      : checks.every(c => c.pass) ? "pass" : "unreviewed";
+    return { id, ...metrics, behavior };
+  });
+  const completed = runs.filter(r => r.stage === "done");
+  const passed = completed.filter(r => r.behavior === "pass");
+  const times = completed.map(r => r.processingMs).filter(Number.isFinite).sort((a, b) => a - b);
+  const percentile = p => times[Math.ceil(times.length * p) - 1] ?? null;
+  const usage = { ...emptyCacheFields(), calls: 0, inputTokens: 0, outputTokens: 0 };
+  for (const run of runs) {
+    for (const key of Object.keys(usage)) {
+      if (typeof usage[key] === "number") usage[key] += run[key];
+    }
+  }
+  finishCache(usage);
+  const estimatedUsd = rates ? runs.reduce((sum, run) => sum + run.estimatedUsd, 0) : null;
+  return {
+    ok: true, usage, usdPerMillion: rates, estimatedUsd,
+    cases: runs.length, completed: completed.length, behaviorPassed: passed.length,
+    passedWithoutVerifierRepair: passed.filter(r => r.failedVerifications === 0).length,
+    passedAfterVerifierRepair: passed.filter(r => r.failedVerifications > 0).length,
+    behaviorFailed: completed.filter(r => r.behavior === "fail").length,
+    unreviewedCompleted: completed.filter(r => r.behavior === "unreviewed").length,
+    passedUnder60s: passed.filter(r => r.processingMs !== null && r.processingMs < 60_000).length,
+    completedTiming: { measured: times.length, p50Ms: percentile(0.5), p95Ms: percentile(0.95) },
+    runs,
+  };
+}
+
 export async function runCreation(positionals, options = {}) {
   const subcommand = positionals[0] ?? "list";
+  if (subcommand === "suite") {
+    if (!positionals[1]) throw new Error("supply a suite file");
+    const cases = readSuite(positionals[1]);
+    if (options.preview) {
+      const entries = cases.map(({ id, checks }) => ({ id, checks: checks.length }));
+      return { ok: true, report: { ok: true, cases: cases.length, entries } };
+    }
+    if (typeof options.profile !== "string" || !options.profile.trim()) throw new Error("supply --profile DIR or --preview");
+    const db = openDb(resolve(options.profile));
+    try {
+      return { report: suiteReport(db, cases, options), ok: true };
+    } finally {
+      db.close();
+    }
+  }
   const profileDir = resolve(options.profile && options.profile !== true ? options.profile : defaultProfileDir());
   const secrets = profileSecrets(profileDir);
   if (subcommand === "list") {

@@ -201,6 +201,8 @@ export async function reconstruct(inspection, executeCase) {
             && (value.elements ?? []).some((entry) => entry.role === "button" && entry.name === `Open ${name}`));
           await rpc("ui.click", { target: `role:button:Open ${name}` });
           await screen("studio", (value) => value.screen === "Goof Studio" && value.focus?.goofId === goofId);
+          await rpc("ui.click", { target: "role:button:Configure" });
+          await button("configure", "Ask for a change");
           await rpc("ui.click", { target: "role:button:Ask for a change" });
           await screen("revision workspace", (value) => value.screen === "Workbench" && value.texts.includes("Back to Studio"));
           await rpc("ui.setInput", { key: "studio.change", value: description });
