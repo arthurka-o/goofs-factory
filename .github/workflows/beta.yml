@@ -1,8 +1,17 @@
 name: beta
 on:
-  push:
-    branches: [master]
+  schedule:
+    - cron: '0 10 * * *'
+      timezone: Europe/Warsaw
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish an urgent beta from master
+        type: boolean
+        default: false
+concurrency:
+  group: beta-${{ github.event_name == 'workflow_dispatch' && !inputs.publish && github.run_id || 'release' }}
+  cancel-in-progress: false
 permissions:
   contents: read
 env:
@@ -12,20 +21,42 @@ env:
   GOOFS_BETA_URL: https://goofs.arthurka.eu
 jobs:
   check:
+    needs: version
+    if: needs.version.outputs.version != ''
     uses: ./.github/workflows/check.yml
 
   version:
-    if: github.repository == 'arthurka-o/goofs-factory'
+    if: github.repository == 'arthurka-o/goofs-factory' && (github.ref == 'refs/heads/master' || (github.event_name == 'workflow_dispatch' && !inputs.publish))
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
+      previous: ${{ steps.version.outputs.previous }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
           fetch-depth: 0
       - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ github.event_name == 'schedule' || inputs.publish }}
         run: |
+          if [[ "$RELEASE" == true ]]; then
+            latest=$(gh release view --json tagName,publishedAt)
+            previous=$(jq -er .tagName <<< "$latest")
+            [[ "$previous" =~ ^v0\.3\.[0-9]+$ ]]
+            git merge-base --is-ancestor "$previous" HEAD
+            if [[ $(git rev-parse "$previous^{commit}") == "$GITHUB_SHA" ]]; then
+              echo 'No new commits since the last beta.'
+              exit 0
+            fi
+            export TZ=Europe/Warsaw
+            if [[ "$GITHUB_EVENT_NAME" == schedule && $(date -d "$(jq -r .publishedAt <<< "$latest")" +%F) == "$(date +%F)" ]]; then
+              echo 'A beta has already been published today.'
+              exit 0
+            fi
+            echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          fi
           # First-parent distance keeps reruns on the same version and ignores merged branch size.
           base=444f62e093bdc9533e2999c87611d1c744991bb7
           git merge-base --is-ancestor "$base" HEAD
@@ -33,6 +64,7 @@ jobs:
 
   package:
     needs: version
+    if: needs.version.outputs.version != ''
     strategy:
       fail-fast: false
       matrix:
@@ -124,7 +156,8 @@ jobs:
     needs: [check, version, package]
     env:
       GOOFS_UPDATE_VERSION: ${{ needs.version.outputs.version }}
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.repository == 'arthurka-o/goofs-factory'
+      PREVIOUS_BETA: ${{ needs.version.outputs.previous }}
+    if: github.ref == 'refs/heads/master' && (github.event_name == 'schedule' || inputs.publish)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: beta-release
@@ -135,6 +168,7 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: beta-*

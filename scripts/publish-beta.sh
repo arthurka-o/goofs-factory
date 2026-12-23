@@ -4,12 +4,17 @@ set -euo pipefail
 tag="v${GOOFS_UPDATE_VERSION:?}"
 repo="repos/${GITHUB_REPOSITORY:?}"
 current() {
-  if [[ $(gh api "$repo/git/ref/heads/master" --jq .object.sha) != "${GITHUB_SHA:?}" ]]; then
-    echo "A newer commit is on master; skipping publication."
+  # Ship the tested daily snapshot even if another PR merged during compilation.
+  local latest
+  latest=$(gh release view --json tagName --jq .tagName)
+  if [[ "$latest" != "${PREVIOUS_BETA:?}" ]]; then
+    echo "Another release was published; skipping this snapshot."
     exit 0
   fi
 }
 current
+notes="$RUNNER_TEMP/release-notes.md"
+node scripts/release-notes.mjs "$PREVIOUS_BETA" > "$notes"
 cd assets
 files=(Goofs-Factory-Beta.exe Goofs-Factory-Beta.AppImage Goofs-Factory-Beta.bin beta.json)
 sha256sum "${files[@]}" > SHA256SUMS
@@ -24,10 +29,11 @@ if [[ -n $release ]]; then
     exit 0
   fi
   jq -e --arg sha "$GITHUB_SHA" '.target_commitish == $sha' <<< "$release" >/dev/null
+  gh release edit "$tag" --notes-file "$notes"
   gh release upload "$tag" "${files[@]}" --clobber
 else
   gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Goofs Factory Beta $GOOFS_UPDATE_VERSION" \
-    --notes 'Connect Twitch and redeem your invitation on first launch. Windows: run Goofs-Factory-Beta.exe. Linux x64: make Goofs-Factory-Beta.AppImage executable and run it. Existing installations update in the app. Crash and error reports default to On; change this in Settings → General.' \
+    --notes-file "$notes" \
     "${files[@]}"
 fi
 

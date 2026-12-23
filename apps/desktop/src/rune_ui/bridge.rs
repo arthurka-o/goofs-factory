@@ -412,6 +412,7 @@ struct Worker {
     panels: Vec<PanelEntry>,
     panels_at: i64,
     pending: Option<PendingTwitch>,
+    checked_changelog: bool,
     beta_device: Option<beta::Device>,
     probed_obs: bool,
     obs_retry_until: Option<i64>,
@@ -435,6 +436,7 @@ impl Worker {
             panels: Vec::new(),
             panels_at: 0,
             pending: None,
+            checked_changelog: false,
             beta_device: None,
             samples: Default::default(),
             setup: None,
@@ -639,6 +641,12 @@ impl Worker {
             {
                 goof.visual = Some(visual);
             }
+        }
+        if self.probe.beta == model::BetaStep::Ready && !self.checked_changelog {
+            self.checked_changelog = true;
+            snapshot.changelog = Some(super::changelog::Launch::load(&self.ctx, || {
+                !self.probe.obs_online && self.update_blocker().is_none()
+            }));
         }
         snapshot.setup = self.setup.clone();
         snapshot.media = self.media.clone();

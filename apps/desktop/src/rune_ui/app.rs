@@ -111,6 +111,7 @@ pub fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
         let (scrim, dialog) = super::palette::view(state, &pal, win_w, win_h);
         root = root.child(scrim).child(dialog);
     }
+    let root = super::changelog::overlay(root, state, &pal, win_w, win_h);
     super::feedback::overlay(root, state, &pal, win_w, win_h)
 }
 

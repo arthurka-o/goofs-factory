@@ -632,6 +632,7 @@ pub struct Integrations {
 /// One snapshot of the core the window renders.
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
+    pub(super) changelog: Option<super::changelog::Launch>,
     pub setup: Option<crate::instances::setup::Setup>,
     pub media: Option<crate::instances::media::manage::Library>,
     pub rehearsal: Option<crate::instances::rehearsal::View>,
@@ -1433,6 +1434,7 @@ pub fn build(
 ) -> Snapshot {
     let alerts = alerts::collect(ctx, probe, &goofs);
     Snapshot {
+        changelog: None,
         setup: None,
         media: None,
         rehearsal: None,

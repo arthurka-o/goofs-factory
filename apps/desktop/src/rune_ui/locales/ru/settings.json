@@ -1,4 +1,8 @@
 {
+  "What’s new": "Что нового",
+  "New feature": "Новое",
+  "Improved": "Улучшено",
+  "Fixed": "Исправлено",
   "Could not save diagnostics preferences": "Не удалось сохранить настройки диагностики",
   "Crash and error reports": "Отчёты о сбоях и ошибках",
   "Automatically share the app version, operating system, screen name and error type with Goofs Factory for this beta account. Reports exclude messages and screenshots.": "Автоматически отправлять в Goofs Factory версию приложения, операционную систему, название экрана и тип ошибки от имени этого бета-аккаунта. Сообщения и снимки экрана в отчёт не входят.",

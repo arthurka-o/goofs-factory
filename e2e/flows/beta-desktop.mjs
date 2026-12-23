@@ -127,11 +127,13 @@ export default async function run() {
     assert(!JSON.stringify(refused).includes("WrongCode") && !refused.account.connected, "failed invite cleared");
     await enter("BetaAccess");
     await click("Redeem code");
-    await ready();
+    const notes = JSON.parse(readFileSync(new URL("../../packaging/changelog.json", import.meta.url), "utf8"));
+    const dialog = s => s.elements.some(e => e.key === "changelog-dialog");
+    assert(!dialog(await ready()), "fresh invite opens directly on the dashboard");
     assert(activated && checks === 1, "Twitch access checked before redemption");
     await desktop.close({ keepProfile: true });
     await start();
-    await ready();
+    assert(!dialog(await ready()), "the first restart keeps the fresh install baseline");
     assertEqual(checks, 2, "restart resumes with Twitch and no invite");
     const llm = await desktop.rpc("llm.complete", { prompt: "hello beta" });
     assert(llm.text === "beta reply" && llm.mode === "managed" && refreshes === 1, "managed generation retries with a rotated session");
@@ -224,6 +226,40 @@ export default async function run() {
     await click("On");
     await waitFor(() => readFileSync(consent, "utf8") === "yes" && !existsSync(pending), { label: "enable after restart" });
     assertEqual(reports.length, 4, "no crash sent while opted out");
+
+    await desktop.rpc("settings.set", { key: "beta.changelog.seen", value: "[]" });
+    await desktop.rpc("settings.set", { key: "ui.language", value: "ru" });
+    await desktop.close({ keepProfile: true });
+    env.GOOFS_OBS_RUNNING = "1";
+    await start();
+    await text("Главная");
+    assert(!dialog(await ready()), "running OBS defers unread changes");
+    await desktop.close({ keepProfile: true });
+    env.GOOFS_OBS_RUNNING = "0";
+    await start();
+    const update = await screen("Russian release notes", dialog);
+    assert(update.account.connected && update.texts.includes("Что нового") &&
+      notes.slice(0, 2).every(entry => update.texts.includes(entry.ru.title)), "skipped updates use saved language");
+    await desktop.rpc("ui.key", { key: "Escape" });
+    await screen("dismissed notes", s => !dialog(s));
+    await desktop.rpc("settings.set", { key: "ui.language", value: "en" });
+    await desktop.close({ keepProfile: true });
+    await start();
+    assert(!dialog(await ready()), "same release stays quiet after restart");
+    await general();
+    await click("What’s new");
+    const history = await screen("reopened notes", dialog);
+    assert(history.texts.includes(notes[0].en.title), "General settings reopens notes in English");
+    await click("Done");
+    await screen("back to General", s => !dialog(s) && s.texts.includes("Language"));
+    await desktop.rpc("settings.set", { key: "beta.changelog.seen", value: JSON.stringify(notes.slice(1).map(n => n.id)) });
+    await desktop.close({ keepProfile: true });
+    await start();
+    const latest = await screen("only the latest change", dialog);
+    assert(latest.texts.includes(notes[0].en.title) && !latest.texts.includes(notes[1].en.title),
+      "already seen changes stay out of automatic notes");
+    await desktop.rpc("ui.key", { key: "Enter" });
+    await screen("keyboard dismissal", s => !dialog(s));
     await desktop.close({ keepProfile: true });
     desktop = null;
     pg = await startPostgres();

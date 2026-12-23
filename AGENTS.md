@@ -13,6 +13,8 @@ Implement only the scope of the current task.
   before and after views for visual changes. Use an isolated profile with sample data
   and check that the images render on GitHub. For nonvisual changes, give verification
   evidence instead and say why screenshots don't apply.
+- For a tester-visible change, prepend one entry to `packaging/changelog.json` with a stable
+  ID and plain English and Russian copy. Describe what the tester can do or what now works.
 - Send Arthur the PR link, address feedback in the same PR and leave the merge to him.
 
 ## Working here

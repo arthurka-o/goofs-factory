@@ -70,6 +70,7 @@ fn check_update_build() {
 }
 
 fn main() {
+    println!("cargo:rerun-if-changed=../../packaging/changelog.json");
     check_update_build();
     println!("cargo:rerun-if-env-changed=GOOFS_BETA_URL");
     println!("cargo:rustc-check-cfg=cfg(beta_windows)");

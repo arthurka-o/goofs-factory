@@ -1,0 +1,26 @@
+[
+  {
+    "id": "whats-new",
+    "kind": "new",
+    "en": {
+      "title": "Catch up after an update",
+      "body": "See what changed since your last visit, even if you skipped an update. Open What’s new in Settings to read the notes again."
+    },
+    "ru": {
+      "title": "Что нового после обновления",
+      "body": "Узнайте, что изменилось с прошлого запуска, даже если вы пропустили обновление. Прочитать список ещё раз можно в разделе «Что нового» в настройках."
+    }
+  },
+  {
+    "id": "daily-beta",
+    "kind": "improved",
+    "en": {
+      "title": "Fewer restarts",
+      "body": "We now bundle changes into one daily beta update. When it’s ready, restart at a convenient time or let it install when you quit."
+    },
+    "ru": {
+      "title": "Меньше перезапусков",
+      "body": "Теперь мы объединяем изменения в одно обновление бета-версии за день. Перезапустите приложение, когда вам удобно, или дождитесь установки при выходе."
+    }
+  }
+]

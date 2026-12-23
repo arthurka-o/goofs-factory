@@ -6,6 +6,7 @@ mod beta;
 #[allow(clippy::disallowed_types)]
 mod bridge;
 mod cards;
+mod changelog;
 mod feedback;
 #[cfg(feature = "test-tooling")]
 pub mod headless;
@@ -217,6 +218,7 @@ pub struct Ui {
     pub panel_inputs: HashMap<String, TextEdit>,
     /// The inputs of the pages, keyed by field name.
     pub inputs: HashMap<String, TextEdit>,
+    notes: changelog::Notes,
     feedback: Option<feedback::Draft>,
     /// The notices the window shows, oldest first.
     pub toasts: Vec<Toast>,
@@ -308,6 +310,7 @@ impl Ui {
             creating_title: None,
             panel_blank: TextEdit::default(),
             panel_inputs: HashMap::new(),
+            notes: Default::default(),
             feedback: None,
             inputs: HashMap::from([
                 ("library.search".to_string(), TextEdit::default()),
@@ -1011,6 +1014,7 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                     reports::clear();
                 }
                 state.snapshot = *snapshot;
+                changelog::check(state);
                 state.focus = state.snapshot.focus.clone();
                 sync_rename_field(state);
                 seed_fields(state);
@@ -1348,6 +1352,9 @@ fn setup(state: &mut Ui, waker: Waker) {
 
 /// The shortcuts and modal keys of the window.
 fn on_key(state: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if changelog::open(state) {
+        return changelog::on_key(state, &event.key, tx);
+    }
     if feedback::open(state) {
         if event.key == Key::Escape {
             feedback::dismiss(state);

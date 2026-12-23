@@ -165,7 +165,12 @@ impl Worker {
         };
         let submitted = !invite.0.trim().is_empty();
         match self.state.services().server.exchange_beta(access, invite.0) {
-            Ok(()) => self.beta_step(BetaStep::Ready, None),
+            Ok(()) => {
+                if submitted {
+                    super::super::changelog::baseline(&self.ctx);
+                }
+                self.beta_step(BetaStep::Ready, None)
+            }
             Err(BetaError::Invite) => self.beta_step(
                 BetaStep::Invite,
                 submitted
