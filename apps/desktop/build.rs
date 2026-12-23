@@ -15,7 +15,62 @@ fn git(args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
+fn check_update_build() {
+    println!("cargo:rustc-check-cfg=cfg(update_windows)");
+    let vars = [
+        "GOOFS_UPDATE_CHANNEL",
+        "GOOFS_UPDATE_VERSION",
+        "GOOFS_UPDATE_URL",
+        "GOOFS_UPDATE_KEY",
+    ];
+    for key in vars {
+        println!("cargo:rerun-if-env-changed={key}");
+    }
+    if vars.iter().all(|key| std::env::var_os(key).is_none()) {
+        return;
+    }
+    for key in vars {
+        assert!(
+            std::env::var(key).is_ok_and(|s| !s.trim().is_empty()),
+            "set {key} for update builds"
+        );
+    }
+    let channel = std::env::var("GOOFS_UPDATE_CHANNEL").expect("checked GOOFS_UPDATE_CHANNEL");
+    assert!(matches!(channel.as_str(), "beta" | "stable"));
+    let version = std::env::var("GOOFS_UPDATE_VERSION").expect("checked GOOFS_UPDATE_VERSION");
+    assert!(
+        version.split('.').count() == 3
+            && version
+                .split('.')
+                .all(|n| n.parse::<u32>().is_ok_and(|v| v.to_string() == n)),
+        "use a numeric major.minor.patch release"
+    );
+    let url = std::env::var("GOOFS_UPDATE_URL").expect("checked GOOFS_UPDATE_URL");
+    assert!(
+        url.starts_with("https://")
+            || (std::env::var("PROFILE").as_deref() == Ok("debug")
+                && url.starts_with("http://127.0.0.1:")),
+        "use an HTTPS feed for distributed updates"
+    );
+    let key = std::env::var("GOOFS_UPDATE_KEY").expect("checked GOOFS_UPDATE_KEY");
+    assert!(
+        key.len() == 44
+            && key.ends_with('=')
+            && key[..43]
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/')),
+        "use the base64 public key printed by scripts/update-feed.mjs"
+    );
+    if std::env::var_os("GOOFS_BETA_URL").is_some() {
+        assert_eq!(channel, "beta");
+    }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rustc-cfg=update_windows");
+    }
+}
+
 fn main() {
+    check_update_build();
     println!("cargo:rerun-if-env-changed=GOOFS_BETA_URL");
     println!("cargo:rustc-check-cfg=cfg(beta_windows)");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")

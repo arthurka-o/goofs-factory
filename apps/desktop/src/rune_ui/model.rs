@@ -601,18 +601,6 @@ pub struct ExtensionRow {
     pub rejected: Option<String>,
 }
 
-/// The checked update release and its downloaded artifact.
-#[derive(Debug, Clone, Default)]
-pub struct UpdateRow {
-    pub release_id: String,
-    pub sequence: i64,
-    pub available: bool,
-    pub downloaded_path: Option<String>,
-    pub installed_release_id: Option<String>,
-    pub installed_sequence: i64,
-    pub rollback_available: bool,
-}
-
 /// Everything the integrations page shows.
 #[derive(Debug, Clone, Default)]
 pub struct Integrations {
@@ -650,7 +638,7 @@ pub struct Snapshot {
     pub candidates: Vec<CandidateRow>,
     pub creation: Vec<CreationRow>,
     pub extensions: Vec<ExtensionRow>,
-    pub update: Option<UpdateRow>,
+    pub update: crate::updater::Status,
     pub alerts: Vec<Alert>,
 }
 
@@ -688,7 +676,6 @@ pub struct Probe {
     pub candidates: Vec<CandidateRow>,
     pub creation: Vec<CreationRow>,
     pub extensions: Vec<ExtensionRow>,
-    pub update: Option<UpdateRow>,
 }
 
 /// The label of one permission grant: action, resource and effect.
@@ -1447,7 +1434,7 @@ pub fn build(
         candidates: probe.candidates.clone(),
         creation: probe.creation.clone(),
         extensions: probe.extensions.clone(),
-        update: probe.update.clone(),
+        update: crate::updater::status(),
         alerts,
         goofs,
         recommended,

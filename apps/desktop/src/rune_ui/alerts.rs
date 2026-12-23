@@ -5,7 +5,6 @@ use crate::rune_ui::widgets::text;
 use rune::{El, ScrollSpec, col, el, row};
 
 use super::model::{self, CoreCtx, GoofRow, Probe};
-use super::screens::SettingsPage;
 use super::theme::{H3, Pal, ROW_RADIUS, Tone, UI_MED, UI_SMALL};
 use super::widgets::{
     Clickable, IconName, badge, button_state, divider, icon_color, neutral_button,
@@ -21,7 +20,6 @@ pub enum AlertKind {
     Codemode,
     Obs,
     Goof,
-    Update,
 }
 
 impl AlertKind {
@@ -31,7 +29,6 @@ impl AlertKind {
             AlertKind::Codemode => tr("Workspace"),
             AlertKind::Obs => "OBS",
             AlertKind::Goof => tr("Goof"),
-            AlertKind::Update => tr("Update"),
         }
     }
 
@@ -40,7 +37,6 @@ impl AlertKind {
             AlertKind::Approval | AlertKind::Codemode => Tone::Warning,
             AlertKind::Obs => Tone::Info,
             AlertKind::Goof => Tone::Danger,
-            AlertKind::Update => Tone::Accent,
         }
     }
 
@@ -50,7 +46,6 @@ impl AlertKind {
             AlertKind::Codemode => "codemode",
             AlertKind::Obs => "obs",
             AlertKind::Goof => "goof",
-            AlertKind::Update => "update",
         }
     }
 }
@@ -63,8 +58,6 @@ pub enum AlertAction {
     CancelCodemode,
     ConfirmObs { allow: bool },
     ValidateGoof,
-    DownloadUpdate,
-    InstallUpdate,
 }
 
 impl AlertAction {
@@ -78,8 +71,6 @@ impl AlertAction {
             | AlertAction::ConfirmObs { allow: false } => tr("Deny"),
             AlertAction::CancelCodemode => tr("Cancel"),
             AlertAction::ValidateGoof => tr("Validate"),
-            AlertAction::DownloadUpdate => tr("Download update"),
-            AlertAction::InstallUpdate => tr("Install update"),
         }
     }
 
@@ -89,9 +80,7 @@ impl AlertAction {
             | AlertAction::DecideCodemode { allow }
             | AlertAction::ConfirmObs { allow } => allow,
             AlertAction::CancelCodemode => false,
-            AlertAction::ValidateGoof
-            | AlertAction::DownloadUpdate
-            | AlertAction::InstallUpdate => true,
+            AlertAction::ValidateGoof => true,
         }
     }
 
@@ -102,8 +91,6 @@ impl AlertAction {
             AlertAction::CancelCodemode => format!("codemode-cancel:{alert_id}"),
             AlertAction::ConfirmObs { allow } => format!("obs-confirm:{alert_id}:{allow}"),
             AlertAction::ValidateGoof => format!("validate:{alert_id}"),
-            AlertAction::DownloadUpdate => "updates-download".to_string(),
-            AlertAction::InstallUpdate => "updates-install".to_string(),
         }
     }
 }
@@ -113,7 +100,6 @@ impl AlertAction {
 pub enum AlertLink {
     Goof(String),
     Instance { instance_id: String },
-    Settings(SettingsPage),
 }
 
 impl AlertLink {
@@ -121,8 +107,6 @@ impl AlertLink {
         match self {
             AlertLink::Goof(_) => tr("Open goof"),
             AlertLink::Instance { .. } => tr("Open studio"),
-            AlertLink::Settings(SettingsPage::Updates) => tr("Open updates"),
-            AlertLink::Settings(_) => tr("Open settings"),
         }
     }
 }
@@ -283,23 +267,6 @@ pub fn collect(ctx: &CoreCtx, probe: &Probe, goofs: &[GoofRow]) -> Vec<Alert> {
             });
         }
     }
-    if let Some(update) = probe.update.as_ref()
-        && update.available
-    {
-        let action = if update.downloaded_path.is_some() {
-            AlertAction::InstallUpdate
-        } else {
-            AlertAction::DownloadUpdate
-        };
-        alerts.push(Alert {
-            id: update.release_id.clone(),
-            kind: AlertKind::Update,
-            title: tr("Update available").to_string(),
-            description: message("{} · sequence {}", &[&update.release_id, &update.sequence]),
-            actions: vec![action],
-            links: vec![AlertLink::Settings(SettingsPage::Updates)],
-        });
-    }
     alerts
 }
 
@@ -353,19 +320,6 @@ fn run_action(state: &mut Ui, alert_id: &str, action: AlertAction) {
                 },
             );
         }
-        AlertAction::DownloadUpdate => {
-            state.dispatch("updates-download", Command::UpdatesDownload);
-        }
-        AlertAction::InstallUpdate => {
-            state.alerts_open = false;
-            state.open_confirm(
-                tr("Install the downloaded update?"),
-                tr("The app switches to the new release and keeps the previous one for rollback."),
-                tr("Confirm install"),
-                "updates-install",
-                Command::UpdatesInstall,
-            );
-        }
     }
 }
 
@@ -385,7 +339,6 @@ fn run_link(state: &mut Ui, link: &AlertLink) {
                 state.open_instance(&instance_id, &goof_id);
             }
         }
-        AlertLink::Settings(page) => state.goto_settings(*page),
     }
 }
 

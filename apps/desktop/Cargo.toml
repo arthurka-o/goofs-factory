@@ -20,7 +20,7 @@ default = ["rune-ui"]
 headless = []
 test-tooling = []
 tooling = ["dep:rune", "rune/tooling", "rune/devtools"]
-rune-ui = ["dep:rune", "dep:rodio"]
+rune-ui = ["dep:rune", "dep:rune-update", "dep:rodio"]
 embedded-preview = ["rune-ui", "rune/media", "dep:rustix"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -69,6 +69,8 @@ url = { workspace = true }
 
 # The window draws with the bundled Inter and IBM Plex Mono; without them the app has no glyphs.
 rune = { workspace = true, optional = true, features = ["embedded-fonts", "native-file-dialog", "png", "jpeg"] }
+
+rune-update = { workspace = true, optional = true }
 
 [lints]
 workspace = true
