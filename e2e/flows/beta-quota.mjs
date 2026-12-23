@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import postgres from "postgres";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { startPostgres } from "../lib/postgres.mjs";
 import { startServer } from "../lib/server.mjs";
@@ -32,11 +32,8 @@ export default async function run() {
     servers.push(server);
     return server;
   };
-  const sql = (statement) => execFileSync("bun", ["-e", `
-    const db = new Bun.SQL(process.argv[1]);
-    await db.unsafe(process.argv[2]).simple();
-    await db.close();
-  `, databaseUrl, statement]);
+  const db = postgres(databaseUrl, { max: 1 });
+  const sql = statement => db.unsafe(statement).simple();
   const tokens = Array.from({ length: 6 }, () => randomBytes(32).toString("hex"));
   const request = async (server, user, path, body) => readJson(await fetch(server.base + path, {
     method: body ? "POST" : "GET",
@@ -50,7 +47,7 @@ export default async function run() {
   });
   const seed = (user, amount, time) => {
     const id = randomUUID();
-    sql(`INSERT INTO usage_ledger
+    return sql(`INSERT INTO usage_ledger
       (entry_id, account_id, request_id, idempotency_key, kind, reservation_id, operation,
        model, units, amount_micro_cents, reason, created_at_ms)
       VALUES ('${id}', 'twitch:${user}', '${id}', '${id}', 'reserve', '${id}',
@@ -60,7 +57,7 @@ export default async function run() {
   try {
     const paused = await start();
     const now = Date.now();
-    sql(tokens.map((token, i) => {
+    await sql(tokens.map((token, i) => {
       const account = i ? `twitch:${i}` : "regular";
       const hash = createHash("sha256").update(token).digest("hex");
       return `INSERT INTO accounts (id,plan,subscription_status,created_at_ms,updated_at_ms)
@@ -80,9 +77,9 @@ export default async function run() {
       model: "fake-tts", input: { _tag: "tts.speak", text: "hello" },
     })).status, 403);
     const startMs = cycleStart(new Date(now));
-    seed(1, 100000000, startMs - 1);
+    await seed(1, 100000000, startMs - 1);
     assert.equal((await request(a, 1, "/v1/quota")).body.spendUsedCents, 0);
-    seed(1, 99800000, startMs);
+    await seed(1, 99800000, startMs);
     const race = await Promise.all([call(a, 1), call(b, 1)]);
     assert.deepEqual(race.map(r => r.status).sort(), [200, 402]);
     const usage = (await request(a, 1, "/v1/gateway/usage")).body;
@@ -99,12 +96,13 @@ export default async function run() {
     assert.equal(ok.status, 200);
     const charged = (await request(a, 2, "/v1/gateway/usage")).body.spendMicroCents;
     assert.equal(charged, ok.body.usage.inputTokens * 30 + ok.body.usage.outputTokens * 120);
-    seed(2, 99900000 - charged, startMs);
-    seed(3, 100000000, startMs);
+    await seed(2, 99900000 - charged, startMs);
+    await seed(3, 100000000, startMs);
     const global = await Promise.all([call(a, 4), call(b, 5)]);
     assert.deepEqual(global.map(r => r.status).sort(), [200, 402]);
     assert.equal((await call(a, 5)).status, 402);
   } finally {
+    await db.end();
     await Promise.all(servers.map(server => server.stop()));
     pg.stop();
   }
