@@ -84,12 +84,13 @@ jobs:
           if (!(Test-Path $nsis)) { choco install nsis -y --no-progress }
           $dir = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\assets").FullName
           $setup = "$dir\Goofs-Factory-Beta.exe"
-          & $nsis /V2 /DEMBEDDED_RESOURCES "/DPACKAGE=$pwd\target\release" "/DOUTPUT=$setup" packaging\windows-beta.nsi
+          $binary = Get-Item -ErrorAction Stop target\release\goofs-factory.exe
+          & $nsis /V2 /DEMBEDDED_RESOURCES "/DPACKAGE=$($binary.DirectoryName)" "/DOUTPUT=$setup" packaging\windows-beta.nsi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $install = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
           if ($install.ExitCode) { exit $install.ExitCode }
           $exe = "$env:LOCALAPPDATA\Programs\Goofs Factory Beta\app\goofs-factory.exe"
-          if ((Get-FileHash $exe).Hash -ne (Get-FileHash target\release\goofs-factory.exe).Hash) { throw 'Installer mismatch' }
+          if ((Get-FileHash $exe).Hash -ne (Get-FileHash $binary.FullName).Hash) { throw 'Installer mismatch' }
           Copy-Item $exe "$dir\Goofs-Factory-Beta.bin"
           node e2e/beta-package.mjs "$exe"
       - if: runner.os == 'Linux'
