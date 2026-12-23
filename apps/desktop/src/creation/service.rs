@@ -384,6 +384,8 @@ impl CreationService {
             )
             .with_path(goof_id.clone()));
         }
+        // Art direction is scoped to the approved edit, not a standing request to redesign.
+        base.visual_change = None;
         let draft_id = format!("revision-{}", uuid::Uuid::new_v4());
         let mut job = CreationJob::new(
             draft_id,
@@ -456,9 +458,14 @@ impl CreationService {
                 removed_ids,
             } => {
                 job.contract_revision = contract.revision;
+                let review = contract
+                    .visual_change
+                    .as_ref()
+                    .map(|change| json!([{ "role": "assistant", "text": change.direction }]));
                 job.contract = Some(*contract);
                 job.result = Some(json!({
                     "outcome": "delta",
+                    "review": review,
                     "changedIds": changed_ids.clone(),
                     "addedIds": added_ids.clone(),
                     "removedIds": removed_ids.clone(),
@@ -867,6 +874,10 @@ impl CreationService {
                 "contract_clarified",
             );
         }
+        let direction = answer
+            .visual_change
+            .as_ref()
+            .map(|change| change.direction.trim().to_owned());
         let normalized = normalize_revision(&base_contract, answer)?;
         match normalized {
             RevisionOutcome::Delta {
@@ -894,7 +905,9 @@ impl CreationService {
                     )
                     .with_path("revision"));
                 }
-                let assistant = if reply.is_empty() {
+                let assistant = if let Some(direction) = direction {
+                    direction
+                } else if reply.is_empty() {
                     "I updated what your goof will do.".to_string()
                 } else {
                     reply
@@ -1646,7 +1659,7 @@ impl CreationService {
                         prompt.push_str(&format!(
                             "
 
-Your previous answer was rejected: {}. Return only a corrected JSON object. An overlay-only change sets viewerOverlay without removing or rewriting any behaviour sentence.",
+Your previous answer was rejected: {}. Return only a corrected JSON object. For styling alone return visualChange with viewerOverlay true. For hiding the whole overlay return viewerOverlay false. Keep behaviour sentences unchanged in both cases.",
                             error.message
                         ));
                         last_error = Some(error);
@@ -2083,7 +2096,20 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. An o
                 GoofError::new("invalid_job", "the job has no staged candidate").with_path(job_id)
             })?;
         let candidate = self.goofs.candidate(&candidate_id)?;
-        let locked = if revision {
+        let styling_only = contract.visual_change.is_some()
+            && base_contract.as_ref().is_some_and(|base| {
+                base.viewer_overlay == Some(true) && base.items == contract.items
+            });
+        let locked = if styling_only {
+            let installed = self.goofs.record(&goof_id)?;
+            let view = installed.authoring.files().view;
+            installed
+                .files
+                .into_iter()
+                .map(|file| file.path)
+                .filter(|path| path != &view)
+                .collect()
+        } else if revision {
             Vec::new()
         } else {
             vec![build::ACCEPTANCE_TEST_FILE.to_string()]
@@ -2253,6 +2279,9 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. An o
             }
         }
         let mut last_signature: Option<String> = None;
+        let visual_base = styling_only
+            .then(|| self.goofs.validate_with_seed(&goof_id, 1))
+            .transpose()?;
         let mut verification_round = 0u32;
         loop {
             let current = self.job(job_id)?;
@@ -2289,6 +2318,7 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. An o
                 &candidate_id,
                 &contract,
                 base_contract.as_ref(),
+                visual_base.as_ref().map(|base| &base.report),
             )?;
             verification_round = verification_round.saturating_add(1);
             self.add_event(
@@ -2739,7 +2769,7 @@ fn revision_interpret_prompt(
         })
         .collect::<Vec<_>>();
     format!(
-        "Target-goof mode. The goof \"{}\" exists with this approved contract and acceptance tests.\n\nContract description: {}\nPlatforms: {}\nCurrent viewer overlay: {}\n\nApproved contract items:\n{}\n\nAcceptance logic.test.ts:\n\n{}\n\nAvailable host bindings:\n{}\n\nAvailable TTS:\n{}\n\nEarlier change requests, oldest first (context only; resolve references in the latest message using this conversation. Only done changes were installed. Earlier replies may be mistaken):\n{}\n\nStreamer message:\n{}\n\nClassify the message as answer-only (outcome \"answer\" with a reply and no version) or as a contract delta (outcome \"delta\" with changes, removals and additions). Apply the latest request over earlier overlay choices. For a visibility-only removal of all graphics, set viewerOverlay false and preserve behaviour sentences. For conditional graphics, set viewerOverlay true and update the affected sentences with the trigger and timing. Do not claim what the overlay shows from this contract alone. Use blocked or narrow when the request cannot be built. Leave viewerOverlay out unless the message asks to change what viewers see. Return only the JSON object.",
+        "Target-goof mode. The goof \"{}\" exists with this approved contract and acceptance tests.\n\nContract description: {}\nPlatforms: {}\nCurrent viewer overlay: {}\n\nApproved contract items:\n{}\n\nAcceptance logic.test.ts:\n\n{}\n\nAvailable host bindings:\n{}\n\nAvailable TTS:\n{}\n\nEarlier change requests, oldest first (context only; resolve references in the latest message using this conversation. Only done changes were installed. Earlier replies may be mistaken):\n{}\n\nStreamer message:\n{}\n\nClassify the message as answer-only (outcome \"answer\" with a reply and no version) or as a contract delta (outcome \"delta\" with visualChange for styling and changes, removals or additions for behaviour). Apply the latest request over earlier overlay choices. For a visibility-only removal of all graphics, set viewerOverlay false and preserve behaviour sentences. For conditional graphics, set viewerOverlay true and update the affected sentences with the trigger and timing. Do not claim what the overlay shows from this contract alone. Use blocked or narrow when the request cannot be built. Leave viewerOverlay out unless the message asks to change what viewers see. Return only the JSON object.",
         base.goof_id
             .clone()
             .unwrap_or_else(|| job.goof_id.clone().unwrap_or_default()),

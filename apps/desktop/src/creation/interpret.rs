@@ -139,6 +139,8 @@ pub struct RevisionAnswer {
     /// New viewer overlay decision; omitted keeps the current one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub viewer_overlay: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visual_change: Option<super::contract::VisualChange>,
     /// Changed existing items; keep their ids and leave unrelated items untouched.
     #[serde(default)]
     pub changes: Vec<RevisionChange>,
@@ -532,10 +534,22 @@ fn revision_delta(base: &Contract, answer: RevisionAnswer) -> GoofResult<Revisio
     })?;
     let changed = edit.changed();
     let overlay_changed = viewer_overlay.is_some_and(|value| base.viewer_overlay != Some(value));
-    if !changed && !overlay_changed {
+    let mut visual_change = answer.visual_change;
+    if let Some(change) = &mut visual_change {
+        change.direction = change.direction.trim().to_owned();
+        if change.direction.is_empty()
+            || change.direction.chars().count() > MAX_ITEM_CHARS
+            || viewer_overlay.or(base.viewer_overlay) != Some(true)
+        {
+            return Err(GoofError::new("invalid_interpret",
+                format!("visualChange requires a visible overlay and a direction of 1–{MAX_ITEM_CHARS} characters"))
+                .with_path("visualChange"));
+        }
+    }
+    if !changed && !overlay_changed && visual_change.is_none() {
         return Err(GoofError::new(
             "invalid_interpret",
-            "a delta needs at least one change, removal, addition or viewer overlay change",
+            "a delta needs at least one change, removal, addition or viewer overlay change (use visualChange for styling)",
         )
         .with_path("changes"));
     }
@@ -549,6 +563,11 @@ fn revision_delta(base: &Contract, answer: RevisionAnswer) -> GoofResult<Revisio
     }
     if let Some(value) = viewer_overlay {
         contract.viewer_overlay = Some(value);
+    }
+    if contract.viewer_overlay == Some(false) {
+        contract.visual_change = None;
+    } else if visual_change.is_some() {
+        contract.visual_change = visual_change;
     }
     Ok(RevisionOutcome::Delta {
         contract: Box::new(contract),

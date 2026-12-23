@@ -1425,9 +1425,9 @@ impl AgentService {
 
     // ----- the tools ------------------------------------------------------
 
-    fn is_locked_mutation(&self, tool: &WorkspaceTool) -> bool {
+    fn locked_path(&self, tool: &WorkspaceTool) -> Option<&str> {
         if self.inner.locked_paths.is_empty() {
-            return false;
+            return None;
         }
         let paths: Vec<&str> = match tool {
             WorkspaceTool::WriteFile { path, .. } | WorkspaceTool::Delete { path } => {
@@ -1436,12 +1436,19 @@ impl AgentService {
             WorkspaceTool::Move { from, to } => vec![from.as_str(), to.as_str()],
             _ => Vec::new(),
         };
-        paths.into_iter().any(|path| {
+        paths.into_iter().find_map(|path| {
             let normalized = path.trim_start_matches("./");
             self.inner
                 .locked_paths
                 .iter()
-                .any(|locked| locked.trim_start_matches("./") == normalized)
+                .map(String::as_str)
+                .find(|locked| {
+                    let locked = locked.trim_start_matches("./");
+                    locked == normalized
+                        || locked
+                            .strip_prefix(normalized)
+                            .is_some_and(|rest| rest.starts_with('/'))
+                })
         })
     }
 
@@ -1494,10 +1501,10 @@ impl AgentService {
     }
 
     fn run_tool_inner(&self, session_id: &str, tool: &WorkspaceTool) -> AgentResult<ToolFlow> {
-        if self.is_locked_mutation(tool) {
+        if let Some(path) = self.locked_path(tool) {
             return Ok(ToolFlow::Denied(ToolOutcome::failed(
                 "denied",
-                "the acceptance test path is locked for this build",
+                format!("{path} is locked for this build"),
             )));
         }
         let decision = self.inner.policy.decide(tool.action(), &tool.resource());

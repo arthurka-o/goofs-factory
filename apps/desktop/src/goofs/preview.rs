@@ -302,7 +302,7 @@ fn parse_report(dom: &str) -> (Vec<String>, Vec<String>, bool) {
     )
 }
 
-fn overlay_evidence(bytes: &[u8]) -> Option<PreviewOverlayEvidence> {
+fn decode_frame(bytes: &[u8]) -> Option<(png::OutputInfo, Vec<u8>)> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().ok()?;
@@ -312,6 +312,11 @@ fn overlay_evidence(bytes: &[u8]) -> Option<PreviewOverlayEvidence> {
     }
     let mut pixels = vec![0; size];
     let frame = reader.next_frame(&mut pixels).ok()?;
+    Some((frame, pixels))
+}
+
+fn overlay_evidence(bytes: &[u8]) -> Option<PreviewOverlayEvidence> {
+    let (frame, pixels) = decode_frame(bytes)?;
     let total_pixels = u64::from(frame.width) * u64::from(frame.height);
     let mut visible_pixels = total_pixels;
     let mut opaque_pixels = total_pixels;
@@ -332,6 +337,44 @@ fn overlay_evidence(bytes: &[u8]) -> Option<PreviewOverlayEvidence> {
         total_pixels,
         debug_ui: false,
     })
+}
+
+fn screenshot_pixels(state: &PreviewStateReport) -> Option<Vec<u8>> {
+    let data = state
+        .screenshot
+        .as_ref()?
+        .strip_prefix("data:image/png;base64,")?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .ok()?;
+    let (frame, pixels) = decode_frame(&bytes)?;
+    (frame.color_type == png::ColorType::Rgba
+        && frame.width == PREVIEW_WIDTH
+        && frame.height == PREVIEW_HEIGHT)
+        .then_some(pixels)
+}
+
+// Compare boundaries between flat regions so a palette swap retains the same geometry.
+pub(crate) fn changed_edges(
+    before: &PreviewStateReport,
+    after: &PreviewStateReport,
+) -> Option<(usize, usize)> {
+    let before = screenshot_pixels(before)?;
+    let after = screenshot_pixels(after)?;
+    let mut changed = 0;
+    let mut total = 0;
+    for offset in [4, PREVIEW_WIDTH as usize * 4] {
+        for i in (offset..before.len()).step_by(4) {
+            if offset == 4 && i.is_multiple_of(PREVIEW_WIDTH as usize * 4) {
+                continue;
+            }
+            let old = before[i..i + 4] != before[i - offset..i - offset + 4];
+            let new = after[i..i + 4] != after[i - offset..i - offset + 4];
+            total += usize::from(old || new);
+            changed += usize::from(old != new);
+        }
+    }
+    Some((changed, total))
 }
 
 fn capture_state(
