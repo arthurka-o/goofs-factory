@@ -25,7 +25,17 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # A delayed version job must not enqueue obsolete packages after a newer merge.
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)
+            if [[ "$head" != "$GITHUB_SHA" ]]; then
+              echo "Superseded by $head; skipping packages."
+              exit 0
+            fi
+          fi
           # First-parent distance keeps reruns on the same version and ignores merged branch size.
           base=444f62e093bdc9533e2999c87611d1c744991bb7
           git merge-base --is-ancestor "$base" HEAD
@@ -33,6 +43,10 @@ jobs:
 
   package:
     needs: version
+    if: needs.version.outputs.version != ''
+    concurrency:
+      group: beta-package-${{ matrix.os }}-${{ github.event_name == 'push' && github.run_attempt == '1' && github.ref || github.run_id }}
+      cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
