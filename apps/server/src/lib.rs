@@ -12,6 +12,7 @@ pub mod diagnostics;
 pub mod gateway;
 pub mod http;
 pub mod library;
+mod reports;
 pub mod stripe;
 pub mod test_mode;
 pub mod updates;
@@ -158,6 +159,9 @@ async fn sweep(state: Arc<AppState>, mut stop: watch::Receiver<bool>) {
             _ = ticker.tick() => {
                 if let Err(error) = gateway::expire_reservations(&state).await {
                     tracing::warn!(error = %error, "reservation sweep failed");
+                }
+                if let Err(error) = reports::purge(&state).await {
+                    tracing::warn!(error = %error, "beta report purge failed");
                 }
                 if let Err(error) = auth::purge_expired(&state).await {
                     tracing::warn!(error = %error, "auth sweep failed");

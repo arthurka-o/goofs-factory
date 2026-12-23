@@ -255,6 +255,7 @@ pub async fn read_json<T: DeserializeOwned>(req: Request, limit: usize) -> Resul
 pub fn router(state: Arc<AppState>) -> Router {
     let mut app = Router::new()
         .route("/healthz", get(health))
+        .route("/v1/beta/reports", post(crate::reports::submit))
         .route("/v1/beta/twitch", post(auth::beta::twitch))
         .route("/v1/auth/token", post(auth::token))
         .route("/auth/token", post(auth::token_any))

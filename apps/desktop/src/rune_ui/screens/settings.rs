@@ -68,7 +68,15 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         {
             cards = cards.child(crate::rune_ui::beta::account(state, pal));
         }
-        SettingsPage::General => cards = cards.child(general_card(state, pal)),
+        SettingsPage::General => {
+            cards = cards.child(general_card(state, pal));
+            if crate::integrations::server::beta_url().is_some()
+                && state.snapshot.integrations.server.connected
+                && !state.snapshot.integrations.server.account_id.is_empty()
+            {
+                cards = cards.child(diagnostics_card(state, pal));
+            }
+        }
         SettingsPage::Appearance => cards = cards.child(appearance_card(state, pal)),
         SettingsPage::Shortcuts => cards = cards.child(shortcuts_card(state, pal)),
         SettingsPage::Twitch => cards = cards.child(twitch_card(state, pal)),
@@ -287,6 +295,35 @@ fn general_card(state: &Ui, pal: &Pal) -> El {
         },
     ));
     out
+}
+
+fn diagnostics_card(state: &Ui, pal: &Pal) -> El {
+    let account = &state.snapshot.integrations.server.account_id;
+    let selected = crate::telemetry::enabled(account);
+    let mut choices = row().gap(4.);
+    for (enabled, label) in [(false, tr("Off")), (true, tr("On"))] {
+        let account = account.clone();
+        choices = choices.child(choice_chip(pal, label, selected == enabled).on_press(
+            move |s: &mut Ui| {
+                if selected != enabled {
+                    s.dispatch(
+                        "telemetry",
+                        Command::SetTelemetry {
+                            account: account.clone(),
+                            enabled,
+                        },
+                    );
+                }
+            },
+        ));
+    }
+    titled_card(
+        pal,
+        tr("Crash and error reports"),
+        Some(tr("Automatically share the app version, operating system, screen name and error type with Goofs Factory for this beta account. Reports exclude messages and screenshots.")),
+    )
+    .child(text(tr("Crash reports are sent the next time you sign in after restarting. Turning this off clears pending reports.")).font(UI_SMALL).color(pal.text_muted).w_full().wrap())
+    .child(choices)
 }
 
 fn appearance_card(state: &Ui, pal: &Pal) -> El {

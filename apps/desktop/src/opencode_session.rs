@@ -203,6 +203,9 @@ fn send(target: &Target, payload: &Value) {
 }
 
 fn submit(file: &str, line: u32, title: &str, detail: &str, context: &str, blocking: bool) {
+    if crate::integrations::server::beta_url().is_some() {
+        return;
+    }
     if cfg!(feature = "headless") && env_value(ENV_SESSION).is_none() {
         return;
     }

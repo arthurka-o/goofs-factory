@@ -658,6 +658,51 @@ impl ServerClient {
         serde_json::from_value(body.get("dailyTokens")?.clone()).ok()
     }
 
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn submit_report(
+        &self,
+        report: &goofs_protocol::BetaReportRequest,
+        expected_account: &str,
+    ) -> bool {
+        let Some(base) = beta_url() else { return false };
+        if expected_account.is_empty()
+            || report.validate().is_err()
+            || self.ensure_session().is_err()
+        {
+            return false;
+        }
+        let token = {
+            let Ok(_guard) = SESSION_LOCK.lock() else {
+                return false;
+            };
+            if self
+                .meta()
+                .is_none_or(|meta| meta.account_id != expected_account)
+            {
+                return false;
+            }
+            self.secrets.get(&Self::session_key()).ok().flatten()
+        };
+        let (Some(token), Ok(http)) = (token, self.http.as_ref()) else {
+            return false;
+        };
+        let request = http
+            .post(join_url(&base, "/v1/beta/reports"))
+            .bearer_auth(token)
+            .json(report);
+        let receipt = run_blocking(async move {
+            let response = request.send().await.ok()?;
+            if !response.status().is_success() {
+                return None;
+            }
+            response
+                .json::<goofs_protocol::BetaReportResponse>()
+                .await
+                .ok()
+        });
+        matches!(receipt, Ok(Some(response)) if response.report_id == report.report_id)
+    }
+
     fn account_get(&self, path: &str) -> Result<Value, ServerError> {
         let token = self
             .secrets

@@ -41,7 +41,7 @@ pub fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
         if state.toasts.iter().any(|t| t.title == "Update postponed") {
             gate = gate.child(toast_stack(state, &pal, win_w));
         }
-        return gate;
+        return super::feedback::overlay(gate, state, &pal, win_w, win_h);
     }
     let mut root = col()
         .w_full()
@@ -111,7 +111,7 @@ pub fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
         let (scrim, dialog) = super::palette::view(state, &pal, win_w, win_h);
         root = root.child(scrim).child(dialog);
     }
-    root
+    super::feedback::overlay(root, state, &pal, win_w, win_h)
 }
 
 fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
@@ -120,6 +120,7 @@ fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
     } else {
         tr("Search goofs and commands")
     };
+    let beta = crate::integrations::server::beta_url().is_some();
     let mut search = row()
         .h(28.0)
         .min_w(0.0)
@@ -130,18 +131,23 @@ fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
         .fill(pal.layer1)
         .border(1.0, pal.border_base)
         .child(icon_color(IconName::Search, 16.0, pal.icon_muted))
-        .child(text(search_text).font(UI).color(pal.text_muted).truncate())
-        .child(el().grow(1.0))
-        .child(keycap(pal, &state.shortcut_label(KEY_SHORTCUT_PALETTE)))
         .hover(pal.hover)
         .press(pal.pressed)
         .clickable(pal, tr("Search goofs and commands"))
         .on_press(|s: &mut Ui| s.open_palette());
-    search = if layout.narrow() {
-        search.grow(1.0).max_w(280.0)
+    if beta && layout.width < 520. {
+        search = search.w(32.).justify_center();
     } else {
-        search.w(280.0)
-    };
+        search = search
+            .child(text(search_text).font(UI).color(pal.text_muted).truncate())
+            .child(el().grow(1.0))
+            .child(keycap(pal, &state.shortcut_label(KEY_SHORTCUT_PALETTE)));
+        search = if layout.narrow() {
+            search.grow(1.0).max_w(280.0)
+        } else {
+            search.w(280.0)
+        };
+    }
 
     let alert_count = state.snapshot.alerts.len();
     let alert_label = if alert_count > 0 {
@@ -223,6 +229,9 @@ fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
         && let Some(action) = update_button(state, pal)
     {
         out = out.child(action);
+    }
+    if beta {
+        out = out.child(super::feedback::trigger(state, pal));
     }
     out.child(bell)
 }

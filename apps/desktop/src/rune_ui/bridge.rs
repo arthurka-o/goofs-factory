@@ -169,6 +169,11 @@ pub enum Command {
     BetaOpen,
     BetaExchange(Invite),
     BetaUsage,
+    SetTelemetry {
+        account: String,
+        enabled: bool,
+    },
+    SubmitReport(super::reports::Report),
     BetaLogout,
     TwitchPoll,
     TwitchDisconnect,
@@ -264,6 +269,7 @@ pub enum Level {
 /// Everything the core tells the window.
 #[derive(Debug)]
 pub enum Event {
+    ReportSubmitted(bool),
     QuitAfterUpdate,
     #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
     Preview(Option<super::preview::Endpoint>),
@@ -352,6 +358,7 @@ impl Notice {
 fn emit_notices(events: &Sender<Event>, notices: Vec<Notice>) {
     for notice in notices {
         if notice.level == Level::Error && notice.report {
+            crate::telemetry::error(notice.file, notice.line);
             crate::opencode_session::report(
                 notice.file,
                 notice.line,
@@ -503,6 +510,7 @@ impl Worker {
             }
         }
         for job in failed {
+            crate::telemetry::error(file!(), line!());
             let detail = job
                 .error
                 .clone()
@@ -766,7 +774,7 @@ impl Worker {
                     Err(e) => vec![Notice::error("Control refused", e.message.to_string())],
                 }
             }
-            Command::LoadRewards(_) => Vec::new(),
+            Command::LoadRewards(_) | Command::SubmitReport(_) => Vec::new(),
             Command::ToggleAudience(draft, id, role) => {
                 if let Some(setup) = self.setup.as_mut().filter(|s| s.draft == draft) {
                     setup.toggle_audience(&id, &role);
@@ -990,6 +998,16 @@ impl Worker {
             Command::BetaDevice => self.beta_device_login(),
             Command::BetaOpen => self.beta_open(),
             Command::BetaExchange(invite) => self.beta_exchange(invite),
+            Command::SetTelemetry { account, enabled } => {
+                if crate::telemetry::set_enabled(&account, enabled) {
+                    vec![]
+                } else {
+                    vec![Notice::warning(
+                        "Could not save diagnostics preferences",
+                        "",
+                    )]
+                }
+            }
             Command::BetaUsage => {
                 self.probe.daily_tokens = self.state.services().server.daily_tokens();
                 vec![]
@@ -3315,6 +3333,10 @@ fn publish(worker: &Arc<Mutex<Worker>>, events: &Sender<Event>, waker: &WakerSlo
     if events.send(Event::Snapshot(Box::new(snapshot))).is_err() {
         return;
     }
+    wake(waker);
+}
+
+fn wake(waker: &WakerSlot) {
     if let Ok(slot) = waker.lock()
         && let Some(waker) = slot.as_ref()
     {
@@ -3375,6 +3397,16 @@ async fn run(
                 let worker = worker.clone();
                 let events = events.clone();
                 let waker = waker.clone();
+                if let Command::SubmitReport(report) = command {
+                    // A slow upload must leave the worker free to stop a live goof.
+                    tokio::task::spawn_blocking(move || {
+                        let server = worker.lock().expect("worker lock").state.services().server.clone();
+                        let success = server.submit_report(&report.request, &report.account);
+                        let _ = events.send(Event::ReportSubmitted(success));
+                        wake(&waker);
+                    });
+                    continue;
+                }
                 if let Command::LoadRewards(draft)=command{
                     tokio::task::spawn_blocking(move ||load_rewards(worker,events,waker,draft));
                     continue;

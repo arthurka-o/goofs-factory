@@ -56,6 +56,7 @@ impl Screen {
 
 /// The page under the current route.
 pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
+    crate::telemetry::screen(state.screen.label());
     let page = match state.screen {
         Screen::Dashboard => dashboard::view(state, pal, layout),
         Screen::Workbench => workbench::view(state, pal, layout),

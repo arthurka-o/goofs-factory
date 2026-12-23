@@ -20,7 +20,10 @@ pub(super) struct Device {
 
 impl Worker {
     fn beta_step(&mut self, step: BetaStep, error: Option<&'static str>) -> Vec<Notice> {
-        if step != BetaStep::Ready {
+        if step == BetaStep::Ready {
+            crate::telemetry::connect(&self.state);
+        } else {
+            crate::telemetry::disconnect();
             self.probe.daily_tokens = None;
         }
         self.probe.beta = step;
@@ -193,6 +196,7 @@ impl Worker {
     }
 
     pub(super) fn beta_logout(&mut self) -> Vec<Notice> {
+        crate::telemetry::disconnect();
         self.cancel_browser();
         if self.state.services().server_logout().is_err() {
             return self.beta_step(
