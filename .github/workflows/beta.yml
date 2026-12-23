@@ -1,17 +1,7 @@
-name: beta
+name: Windows titlebar QA
 on:
-  schedule:
-    - cron: '0 10 * * *'
-      timezone: Europe/Warsaw
-  workflow_dispatch:
-    inputs:
-      publish:
-        description: Publish an urgent beta from master
-        type: boolean
-        default: false
-concurrency:
-  group: beta-${{ github.event_name == 'workflow_dispatch' && !inputs.publish && github.run_id || 'release' }}
-  cancel-in-progress: false
+  push:
+    branches: [ci/windows-drag-qa]
 permissions:
   contents: read
 env:
@@ -20,13 +10,7 @@ env:
   GOOFS_UPDATE_URL: https://github.com/arthurka-o/goofs-factory/releases/latest/download/beta.json
   GOOFS_BETA_URL: https://goofs.arthurka.eu
 jobs:
-  check:
-    needs: version
-    if: needs.version.outputs.version != ''
-    uses: ./.github/workflows/check.yml
-
   version:
-    if: github.repository == 'arthurka-o/goofs-factory' && (github.ref == 'refs/heads/master' || (github.event_name == 'workflow_dispatch' && !inputs.publish))
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -39,7 +23,7 @@ jobs:
       - id: version
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE: ${{ github.event_name == 'schedule' || inputs.publish }}
+          RELEASE: 'false'
         run: |
           if [[ "$RELEASE" == true ]]; then
             latest=$(gh release view --json tagName,publishedAt)
@@ -62,44 +46,12 @@ jobs:
           git merge-base --is-ancestor "$base" HEAD
           echo "version=0.3.$((3 + $(git rev-list --first-parent --count "$base..HEAD")))" >> "$GITHUB_OUTPUT"
 
-  notes:
-    needs: version
-    if: github.ref == 'refs/heads/master' && needs.version.outputs.previous != ''
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    environment: beta-release
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 26
-      - name: Summarize merged PRs in English and Russian
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_NOTES_TOKEN: ${{ secrets.RELEASE_NOTES_TOKEN }}
-          PREVIOUS_BETA: ${{ needs.version.outputs.previous }}
-          GOOFS_UPDATE_VERSION: ${{ needs.version.outputs.version }}
-        run: node scripts/generate-release-notes.mjs
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: beta-notes
-          path: changelog.json
-          retention-days: 7
-          if-no-files-found: error
-
   package:
-    needs: [version, notes]
-    if: ${{ !cancelled() && needs.version.outputs.version != '' && (needs.version.outputs.previous == '' || needs.notes.result == 'success') }}
+    needs: version
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, ubuntu-24.04]
+        os: [windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
@@ -124,18 +76,6 @@ jobs:
           key: beta-release-parallel
           cache-on-failure: true
           cache-workspace-crates: true
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        if: needs.notes.result == 'success'
-        with:
-          name: beta-notes
-          path: ${{ runner.temp }}/notes
-      - if: needs.notes.result == 'success'
-        shell: bash
-        env:
-          NOTES: ${{ runner.temp }}/notes/changelog.json
-        run: |
-          node scripts/release-notes.mjs "$NOTES"
-          echo "GOOFS_CHANGELOG=$NOTES" >> "$GITHUB_ENV"
       - run: rustup toolchain install
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:harness
@@ -154,107 +94,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libasound2-dev libxkbcommon-x11-0 xvfb xauth
-      - run: cargo build --locked --release -p goofs-desktop --bin goofs-factory
-      - if: runner.os == 'Windows'
-        name: Install and launch the Windows beta
+      - name: Build offline QA desktop
         run: |
-          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
-          if (!(Test-Path $nsis)) { choco install nsis -y --no-progress }
-          $dir = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\assets").FullName
-          $setup = "$dir\Goofs-Factory-Beta.exe"
-          $binary = Get-Item -ErrorAction Stop target\x86_64-pc-windows-msvc\release\goofs-factory.exe
-          $imports = & llvm-readobj --coff-imports $binary.FullName
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if ($imports -match 'Name: (VCRUNTIME|MSVCP|CONCRT)14') { throw 'Windows runtime dependency' }
-          & $nsis /V2 /DEMBEDDED_RESOURCES "/DPACKAGE=$($binary.DirectoryName)" "/DOUTPUT=$setup" packaging\windows-beta.nsi
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $install = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
-          if ($install.ExitCode) { exit $install.ExitCode }
-          $exe = "$env:LOCALAPPDATA\Programs\Goofs Factory Beta\app\goofs-factory.exe"
-          if ((Get-FileHash $exe).Hash -ne (Get-FileHash $binary.FullName).Hash) { throw 'Installer mismatch' }
-          Copy-Item $exe "$dir\Goofs-Factory-Beta.bin"
-          node e2e/beta-package.mjs "$exe"
-      - if: runner.os == 'Windows'
-        name: Run bundled and generated goofs with the embedded Windows resources
-        timeout-minutes: 25
-        run: |
-          pnpm exec playwright install --only-shell chromium
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          # The installer and OTA binary are already isolated in assets. Reuse release dependencies and the same zip.
           Remove-Item Env:GOOFS_BETA_URL
           Remove-Item Env:GOOFS_CHROMIUM, Env:GOOFS_BROWSER, Env:PLAYWRIGHT_BROWSERS_PATH -ErrorAction SilentlyContinue
           cargo build --locked --release -p goofs-desktop --bin goofs-factory --features headless,test-tooling
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:GOOFS_DESKTOP_BIN = "$env:RUNNER_TEMP\goofs-test.exe"
           Copy-Item -ErrorAction Stop target\x86_64-pc-windows-msvc\release\goofs-factory.exe $env:GOOFS_DESKTOP_BIN
-          $env:GOOFS_E2E_NO_BUILD = '1'
-          node e2e/run.mjs beta-goofs
-      - if: runner.os == 'Linux'
-        name: Package and launch the Linux beta
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cd "$RUNNER_TEMP"
-          gh api -H 'Accept: application/octet-stream' repos/AppImage/appimagetool/releases/assets/715388534 > tool
-          gh api -H 'Accept: application/octet-stream' repos/AppImage/type2-runtime/releases/assets/657374641 > runtime
-          echo 'e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03  tool' | sha256sum -c -
-          echo '617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46  runtime' | sha256sum -c -
-          unset GH_TOKEN
-          chmod +x tool runtime
-          export APPIMAGETOOL="$PWD/tool" APPIMAGE_RUNTIME="$PWD/runtime"
-          cd "$GITHUB_WORKSPACE"
-          node scripts/package-desktop.mjs --bin target/release/goofs-factory --out "$RUNNER_TEMP/package"
-          mkdir "$RUNNER_TEMP/assets"
-          image="$RUNNER_TEMP/assets/Goofs-Factory-Beta.AppImage"
-          mv "$RUNNER_TEMP/package/GoofsFactory-x86_64.AppImage" "$image"
-          xvfb-run -a node e2e/beta-package.mjs "$image"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: beta-${{ runner.os }}
-          path: ${{ runner.temp }}/assets
-          retention-days: 7
+          name: offline-test-desktop
+          path: ${{ runner.temp }}/goofs-test.exe
+          retention-days: 1
           if-no-files-found: error
-          compression-level: 0
 
-  publish:
-    needs: [check, version, notes, package]
-    env:
-      GOOFS_UPDATE_VERSION: ${{ needs.version.outputs.version }}
-      PREVIOUS_BETA: ${{ needs.version.outputs.previous }}
-    if: github.ref == 'refs/heads/master' && (github.event_name == 'schedule' || inputs.publish)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    environment: beta-release
-    permissions:
-      contents: write
-    concurrency: beta-publication
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 26
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          pattern: beta-*
-          merge-multiple: true
-          path: assets
-      - name: Sign both OTA targets with the existing beta identity
-        env:
-          SIGNING_KEY: ${{ secrets.BETA_SIGNING_KEY }}
-        run: |
-          set -eu
-          keys=$(mktemp -d)
-          trap 'rm -f "$keys/beta.pem"; rmdir "$keys"' EXIT
-          umask 077
-          printf '%s\n' "${SIGNING_KEY:?Set BETA_SIGNING_KEY in beta-release}" > "$keys/beta.pem"
-          unset SIGNING_KEY
-          base="https://github.com/$GITHUB_REPOSITORY/releases/download/v$GOOFS_UPDATE_VERSION/"
-          node scripts/update-feed.mjs sign beta "$keys" "$GOOFS_UPDATE_VERSION" \
-            "$((${GOOFS_UPDATE_VERSION##*.} + 1))" "$base" \
-            linux-x86_64=assets/Goofs-Factory-Beta.AppImage windows-x86_64=assets/Goofs-Factory-Beta.bin > assets/beta.json
-      - name: Verify the draft before making it Latest
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/publish-beta.sh
