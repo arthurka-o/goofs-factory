@@ -1,4 +1,5 @@
-use rune::{El, col, el, row, text};
+use crate::rune_ui::widgets::text;
+use rune::{El, col, el, row};
 
 use super::bridge::Invite;
 use super::i18n::{self, Language, tr};
@@ -74,6 +75,10 @@ pub(super) fn view(state: &Ui, pal: &Pal, width: f32) -> El {
             "Closed beta",
             "Connect the Twitch account you stream with. Goofs Factory verifies your Twitch token and saves your Twitch ID and login to track beta access and usage.",
         ),
+        BetaStep::Browser => (
+            "Finish signing in on Twitch",
+            "Approve access in your browser. This window will continue automatically.",
+        ),
         BetaStep::Device => (
             "Confirm on Twitch",
             "Enter this code at twitch.tv/activate. This window will continue automatically.",
@@ -108,12 +113,24 @@ pub(super) fn view(state: &Ui, pal: &Pal, width: f32) -> El {
                 ),
             );
         }
+        BetaStep::Browser => {
+            actions = actions.child(neutral_button(pal, tr("Cancel")).on_press(logout));
+        }
         BetaStep::Device => {
-            body = body.child(
-                text(twitch.user_code.as_deref().unwrap_or_default())
-                    .font(H1)
-                    .color(pal.text),
-            );
+            if let Some(code) = twitch.user_code.as_deref() {
+                body = body.child(
+                    row()
+                        .gap(12.)
+                        .items_center()
+                        .flex_wrap()
+                        .child(text(code).key("twitch.code").font(H1).color(pal.text))
+                        .child(super::widgets::copy_code(
+                            pal,
+                            code,
+                            state.code_copied_until.is_some(),
+                        )),
+                );
+            }
             actions = actions
                 .child(neutral_button(pal, tr("Cancel")).on_press(logout))
                 .child(
@@ -148,6 +165,15 @@ pub(super) fn view(state: &Ui, pal: &Pal, width: f32) -> El {
             }
         }
         _ => {}
+    }
+    if matches!(twitch.beta, BetaStep::Connect | BetaStep::Browser) {
+        actions = actions.child(
+            neutral_button_state(pal, tr("Use a code"), state.is_pending("beta-device")).on_press(
+                |s: &mut Ui| {
+                    s.dispatch("beta-device", Command::BetaDevice);
+                },
+            ),
+        );
     }
     if let Some(error) = twitch.beta_error {
         body = body.child(

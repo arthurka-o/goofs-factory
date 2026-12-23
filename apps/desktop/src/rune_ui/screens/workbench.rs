@@ -1,7 +1,8 @@
 //! The Workbench: history of goof work and agent sessions, with a way back into unfinished jobs.
 
 use crate::rune_ui::i18n::{message, tr};
-use rune::{El, col, el, row, text};
+use crate::rune_ui::widgets::text;
+use rune::{El, col, el, row};
 
 use crate::rune_ui::app::page_header;
 use crate::rune_ui::model::{CreationRow, SessionRow};

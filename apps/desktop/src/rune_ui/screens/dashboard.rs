@@ -1,7 +1,8 @@
 //! The dashboard: the workspace landing page.
 
 use crate::rune_ui::i18n::{message, tr};
-use rune::{El, Icon, Key, TextStyle, col, el, row, text};
+use crate::rune_ui::widgets::text;
+use rune::{El, Icon, Key, TextStyle, col, el, row};
 
 use crate::rune_ui::cards::{self, CONTENT_MAX_W, CardData, GRID_GAP, PAGE_PAD_X};
 use crate::rune_ui::model::MAX_GOOFS;

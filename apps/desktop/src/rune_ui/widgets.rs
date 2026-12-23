@@ -1,13 +1,30 @@
 //! Shared controls painted with the OpenCode v2 tokens: cards, rows, buttons, inputs and badges.
 
 use rune::{
-    Beat, Color, Easing, El, Icon, Sequence, TextEdit, TextStyle, col, el, hairline, row, text,
+    Beat, Color, Easing, El, Icon, Sequence, TextEdit, TextStyle, col, el, hairline, row,
     text_input,
 };
 
 use super::theme::{
     BADGE, CARD_RADIUS, GROUP, H3, MD, Pal, ROW_H, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL,
 };
+
+pub fn text(content: impl rune::IntoTextStr) -> El {
+    rune::text(content).selectable(true)
+}
+
+pub fn copy_code(pal: &Pal, code: &str, copied: bool) -> El {
+    let code = code.to_owned();
+    let label = if copied {
+        super::i18n::tr("Copied")
+    } else {
+        super::i18n::tr("Copy code")
+    };
+    neutral_button(pal, label).on_press(move |s: &mut super::Ui, tx: &mut rune::Tx| {
+        tx.copy(code.clone());
+        s.code_copied_until = Some(s.now + 2.0);
+    })
+}
 
 /// The minimal line icons of the app chrome, drawn on OpenCode's 16 px grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,7 +287,8 @@ pub trait Clickable {
 
 impl Clickable for El {
     fn clickable(self, pal: &Pal, label: impl Into<String>) -> Self {
-        self.role("button")
+        self.selection_enabled(false)
+            .role("button")
             .label(label)
             .focusable(true)
             .tab_always(true)

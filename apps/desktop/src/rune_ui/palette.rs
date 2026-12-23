@@ -1,7 +1,8 @@
 //! The modal command palette: grouped fuzzy results over goofs, instances and pages.
 
 use crate::rune_ui::i18n::{message, tr};
-use rune::{El, Key, KeyEvent, Tx, col, el, row, text};
+use crate::rune_ui::widgets::text;
+use rune::{El, Key, KeyEvent, Tx, col, el, row};
 
 use crate::desktop::placement::PlacementAction;
 

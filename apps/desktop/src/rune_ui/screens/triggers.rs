@@ -1,11 +1,12 @@
 use crate::instances::setup::{Field, Setup};
 use crate::rune_ui::i18n::{message, tr};
+use crate::rune_ui::widgets::text;
 use crate::rune_ui::{
     Command, Ui,
     theme::{H2, Pal, UI_MED, UI_SMALL},
     widgets::{Clickable, divider, field_at_height, neutral_button},
 };
-use rune::{El, col, el, row, text};
+use rune::{El, col, el, row};
 use serde_json::Value;
 
 pub(super) fn key(setup: &Setup) -> String {

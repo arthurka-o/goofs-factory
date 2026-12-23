@@ -4,8 +4,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use crate::rune_ui::widgets::text;
 use goofs_protocol::{PanelManifest, PanelNodeKind, PanelPropValue, PanelTree, PanelUiNode};
-use rune::{El, Image, ScrollSpec, col, el, row, spacer, text};
+use rune::{El, Image, ScrollSpec, col, el, row, spacer};
 use serde_json::{Value, json};
 
 pub use crate::goofs::panel::PANEL_FILE;

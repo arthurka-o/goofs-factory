@@ -1,11 +1,12 @@
 use crate::rune_ui::i18n::{message, tr};
+use crate::rune_ui::widgets::text;
 use crate::rune_ui::{
     Command, Ui,
     model::GoofRow,
     theme::{Pal, UI_MED},
     widgets::{Clickable, button, neutral_button, neutral_button_state, prose},
 };
-use rune::{El, row, text};
+use rune::{El, row};
 
 #[path = "triggers.rs"]
 mod triggers;

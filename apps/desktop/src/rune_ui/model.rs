@@ -334,6 +334,7 @@ pub enum BetaStep {
     #[default]
     Checking,
     Connect,
+    Browser,
     Device,
     Invite,
     Retry,

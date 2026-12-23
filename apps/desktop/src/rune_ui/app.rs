@@ -1,7 +1,8 @@
 //! The shell of the window: the titlebar, the sidebar, the main panel and the palette.
 
 use crate::rune_ui::i18n::{message, tr};
-use rune::{Cx, El, col, el, row, text};
+use crate::rune_ui::widgets::text;
+use rune::{Cx, El, col, el, row};
 
 use super::screens::{Screen, SettingsPage};
 use super::shortcuts::{KEY_SHORTCUT_PALETTE, KEY_SHORTCUT_SETTINGS};

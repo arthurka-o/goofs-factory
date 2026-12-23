@@ -33,6 +33,30 @@ impl Worker {
         if self.probe.beta != BetaStep::Connect {
             return vec![];
         }
+        self.beta_step(BetaStep::Browser, None);
+        self.twitch_begin("");
+        vec![]
+    }
+
+    pub(super) fn beta_browser_failed(&mut self) -> Vec<Notice> {
+        self.beta_step(
+            BetaStep::Connect,
+            Some("Browser sign-in failed. Try again or use a code."),
+        )
+    }
+
+    fn cancel_browser(&mut self) {
+        if let Some(super::PendingTwitch::Loopback { authorization, .. }) = self.pending.take() {
+            authorization.cancel();
+        }
+        self.probe.twitch_verification_uri = None;
+    }
+
+    pub(super) fn beta_device_login(&mut self) -> Vec<Notice> {
+        if !matches!(self.probe.beta, BetaStep::Connect | BetaStep::Browser) {
+            return vec![];
+        }
+        self.cancel_browser();
         let auth = self
             .oauth()
             .ok()
@@ -103,21 +127,25 @@ impl Worker {
                 );
             }
             Ok(token) => {
-                let identity = self.twitch_identity("");
-                self.probe.twitch_error = None;
-                let notices = self.finish_twitch_token(&identity, token);
-                if self.probe.twitch_error.is_none()
-                    && notices.iter().any(|n| n.level == super::Level::Error)
-                {
-                    self.beta_step(
-                        BetaStep::Connect,
-                        Some("Could not save your sign-in on this device."),
-                    );
-                    return;
-                }
-                self.beta_exchange(Invite::default());
+                self.beta_token(token);
             }
         }
+    }
+
+    pub(super) fn beta_token(&mut self, token: super::TwitchToken) -> Vec<Notice> {
+        let identity = self.twitch_identity("");
+        self.probe.twitch_error = None;
+        self.probe.twitch_verification_uri = None;
+        let notices = self.finish_twitch_token(&identity, token);
+        if self.probe.twitch_error.is_none()
+            && notices.iter().any(|n| n.level == super::Level::Error)
+        {
+            return self.beta_step(
+                BetaStep::Connect,
+                Some("Could not save your sign-in on this device."),
+            );
+        }
+        self.beta_exchange(Invite::default())
     }
 
     pub(super) fn beta_exchange(&mut self, invite: Invite) -> Vec<Notice> {
@@ -162,6 +190,7 @@ impl Worker {
     }
 
     pub(super) fn beta_logout(&mut self) -> Vec<Notice> {
+        self.cancel_browser();
         if self.state.services().server_logout().is_err() {
             return self.beta_step(
                 BetaStep::Retry,

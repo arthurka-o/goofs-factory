@@ -2,6 +2,7 @@
 
 use crate::instances::rehearsal::{Action, CROWD, Role, Subscription, View, viewer_name};
 use crate::rune_ui::i18n::{message, tr};
+use crate::rune_ui::widgets::text;
 use crate::rune_ui::{
     Command, PanelTarget, Ui,
     model::GoofRow,
@@ -10,7 +11,7 @@ use crate::rune_ui::{
         Clickable, badge, button, divider, field_at_height, neutral_button, prose, titled_card,
     },
 };
-use rune::{El, ScrollSpec, col, el, row, text};
+use rune::{El, ScrollSpec, col, el, row};
 use serde_json::{Value, json};
 
 fn actions() -> El {

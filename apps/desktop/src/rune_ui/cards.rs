@@ -1,7 +1,8 @@
 //! Shared goof cards and responsive grid helpers for the Dashboard and Library.
 
 use crate::rune_ui::i18n::{message, tr};
-use rune::{Color, El, Icon, col, el, row, text};
+use crate::rune_ui::widgets::text;
+use rune::{Color, El, Icon, col, el, row};
 
 use super::theme::{CARD_RADIUS, H2, PANEL_INSET, Pal, ROW_RADIUS, Tone, UI_MED, UI_SMALL};
 use super::widgets::{Clickable, badge};

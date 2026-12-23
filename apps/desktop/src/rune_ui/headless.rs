@@ -15,6 +15,10 @@ use super::{Bridge, Ui, WINDOW};
 
 /// One request answered by the headless UI thread.
 enum Request {
+    CopyText {
+        target: String,
+        reply: Sender<Result<Value, String>>,
+    },
     FieldInk {
         key: String,
         reply: Sender<Result<Value, String>>,
@@ -140,6 +144,9 @@ pub fn start(
             let _ = ready.send(snapshot(&mut rt, 20));
             loop {
                 match receiver.recv_timeout(Duration::from_millis(16)) {
+                    Ok(Request::CopyText { target, reply }) => {
+                        let _ = reply.send(copy_text(&mut rt, &target));
+                    }
                     Ok(Request::FieldInk { key, reply }) => {
                         let _ = reply.send(field_ink(&mut rt, &key));
                     }
@@ -251,6 +258,9 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
         }
         thread::sleep(Duration::from_millis(5));
     }
+    let copied_device_code = rt.take_copy_request().is_some_and(|copy| {
+        rt.state.snapshot.integrations.twitch.user_code.as_deref() == Some(&*copy)
+    });
     let shell = rt.take_shell_request().map(|shell| format!("{shell:?}"));
     let (viewport_width, viewport_height) = rt.window_viewport();
     let elements = rt.elements();
@@ -538,6 +548,7 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
         },
         "quitted": rt.quitted(),
         "shell": shell,
+        "copiedDeviceCode": copied_device_code,
         "viewport": {
             "width": viewport_width,
             "height": viewport_height,
@@ -797,6 +808,23 @@ fn selector_index(elements: &[rune::ElementInfo], target: &str) -> Option<usize>
         })
 }
 
+fn copy_text(rt: &mut Runtime<Ui>, target: &str) -> Result<Value, String> {
+    let elements = rt.elements();
+    let index = selector_index(&elements, target).ok_or("text not visible")?;
+    let element = &elements[index];
+    let expected = element.text.as_deref().ok_or("not a text element")?;
+    let [x, y, w, h] = element.rect;
+    let y = y + h / 2.;
+    let _ = rt.take_copy_request();
+    rt.pointer_move(x + 1., y);
+    rt.pointer_down(x + 1., y);
+    rt.pointer_move(x + w - 1., y);
+    rt.pointer_up(x + w - 1., y);
+    rt.frame(1. / 60.);
+    press_key(rt, "cmd+c")?;
+    Ok(json!(rt.take_copy_request().as_deref() == Some(expected)))
+}
+
 fn click_target(rt: &mut Runtime<Ui>, target: &str) -> Result<(), String> {
     let elements = rt.elements();
     let index = selector_index(&elements, target)
@@ -920,6 +948,25 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
                 start(state.clone(), runtime).map_err(|error| RpcError::new("ui_error", error))?;
             *guard = Some(handle_new);
             Ok(first)
+        });
+    }
+    {
+        let handle = handle.clone();
+        registry.register("ui.copyText", move |params| {
+            let target = params
+                .as_ref()
+                .and_then(|v| v.get("target"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| RpcError::new("invalid_request", "target is required"))?;
+            let guard = handle.lock().expect("headless ui lock");
+            let ui = guard
+                .as_ref()
+                .ok_or_else(|| RpcError::new("not_configured", "start the headless UI first"))?;
+            ui.request(|reply| Request::CopyText {
+                target: target.to_owned(),
+                reply,
+            })
+            .map_err(|error| RpcError::new("ui_error", error))
         });
     }
     {

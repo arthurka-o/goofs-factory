@@ -2,9 +2,10 @@ use crate::integrations::twitch::scopes_for_binding;
 use crate::rune_ui::i18n::{message, tr};
 use crate::rune_ui::model::{GoofRow, InstanceRow, wire_name};
 use crate::rune_ui::theme::{Pal, Tone, UI, UI_MED};
+use crate::rune_ui::widgets::text;
 use crate::rune_ui::widgets::{Clickable, neutral_button, prose, status_dot, titled_card};
 use crate::rune_ui::{SettingsPage, Ui};
-use rune::{El, ScrollSpec, col, row, text};
+use rune::{El, ScrollSpec, col, row};
 
 pub(super) fn feed(state: &Ui, pal: &Pal, instance: Option<&InstanceRow>, height: f32) -> El {
     let mut head = row()
