@@ -104,7 +104,17 @@ impl Worker {
             }
             Ok(token) => {
                 let identity = self.twitch_identity("");
-                self.finish_twitch_token(&identity, token);
+                self.probe.twitch_error = None;
+                let notices = self.finish_twitch_token(&identity, token);
+                if self.probe.twitch_error.is_none()
+                    && notices.iter().any(|n| n.level == super::Level::Error)
+                {
+                    self.beta_step(
+                        BetaStep::Connect,
+                        Some("Could not save your sign-in on this device."),
+                    );
+                    return;
+                }
                 self.beta_exchange(Invite::default());
             }
         }
@@ -152,10 +162,7 @@ impl Worker {
     }
 
     pub(super) fn beta_logout(&mut self) -> Vec<Notice> {
-        let services = self.state.services();
-        let twitch = services.twitch.beta_disconnect();
-        let server = services.server.logout();
-        if twitch.is_err() || server.is_err() {
+        if self.state.services().server_logout().is_err() {
             return self.beta_step(
                 BetaStep::Retry,
                 Some("Could not sign out. Try signing out again."),

@@ -1751,8 +1751,7 @@ impl TwitchRuntime {
             .access_token()
     }
 
-    #[cfg(feature = "rune-ui")]
-    pub(crate) fn beta_disconnect(&self) -> Result<bool, TwitchError> {
+    fn beta_disconnect(&self) -> Result<bool, TwitchError> {
         self.disconnect();
         self.live_service()
             .ok_or(TwitchError::NotConnected)?
@@ -3212,7 +3211,11 @@ impl DesktopServices {
 
     /// Signs out and clears stored tokens.
     pub fn server_logout(&self) -> GoofResult<Value> {
+        let twitch = crate::integrations::server::beta_url().map(|_| self.twitch.beta_disconnect());
         let account = self.server.logout().map_err(server_error)?;
+        if let Some(result) = twitch {
+            result.map_err(twitch_error)?;
+        }
         Ok(json!({ "account": account }))
     }
 

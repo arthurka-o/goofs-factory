@@ -1059,7 +1059,6 @@ impl HelixClient {
         Ok(refreshed.access_token)
     }
 
-    #[cfg(feature = "rune-ui")]
     pub(crate) fn forget_token(&self) -> Result<bool, TwitchError> {
         let _guard = self.refresh_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.tokens.clear()

@@ -391,7 +391,9 @@ impl ServerClient {
         self.storage
             .set_setting("integration.llm.mode", "managed")
             .map_err(|_| BetaError::Storage)?;
-        self.save_beta(&token).map_err(|_| BetaError::Storage)
+        self.save_beta(&token)
+            .inspect_err(|_| self.clear_tokens())
+            .map_err(|_| BetaError::Storage)
     }
 
     fn save_beta(&self, token: &TokenResponse) -> Result<(), ServerError> {
@@ -701,12 +703,16 @@ impl ServerClient {
     /// Revokes the server session and clears the stored tokens.
     pub fn logout(&self) -> Result<AccountStatus, ServerError> {
         let _guard = SESSION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(token) = self
+        let token = self
             .secrets
             .get(&Self::session_key())
             .ok()
             .flatten()
-            .filter(|value| !value.is_empty())
+            .filter(|value| !value.is_empty());
+        if beta_url().is_some() {
+            self.delete_beta()?;
+        }
+        if let Some(token) = token
             && let Ok(base) = self.base_url()
         {
             let url = join_url(&base, "/v1/auth/logout");
@@ -715,9 +721,7 @@ impl ServerClient {
                 let _ = http.post(&url).bearer_auth(token).send().await;
             });
         }
-        if beta_url().is_some() {
-            self.delete_beta()?;
-        } else {
+        if beta_url().is_none() {
             self.clear_tokens();
         }
         Ok(self.status())
