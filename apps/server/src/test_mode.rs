@@ -277,6 +277,7 @@ async fn publish_release(
 }
 
 async fn fake_llm(State(state): State<Arc<AppState>>, req: Request) -> Response {
+    let headers = req.headers().clone();
     let Ok(body) = read_body(req, MAX_FAKE_BODY).await else {
         return StatusCode::BAD_REQUEST.into_response();
     };
@@ -290,6 +291,22 @@ async fn fake_llm(State(state): State<Arc<AppState>>, req: Request) -> Response 
             == Some("fixture_write")
     {
         let messages = &wire["messages"];
+        if state.config.opencode_go {
+            let tag = headers
+                .get("x-opencode-session")
+                .and_then(|v| v.to_str().ok());
+            let agent = headers.get("user-agent").and_then(|v| v.to_str().ok());
+            if request.model != crate::config::GO_MODEL
+                || wire["thinking"]["type"] != "disabled"
+                || wire.get("reasoning_effort").is_some()
+                || !agent.is_some_and(|s| s.starts_with("goofs-server/"))
+                || tag.is_none()
+                || tag != messages[0]["content"].as_str()
+                || headers.contains_key("authorization")
+            {
+                return StatusCode::BAD_REQUEST.into_response();
+            }
+        }
         if request.model == "DeepSeek-Flash" && wire["reasoning_effort"] != "none" {
             return Json(json!({"choices":[{"message":{"role":"assistant","content":"unpaired","reasoning_content":"fixture"},"finish_reason":"stop"}]})).into_response();
         }
