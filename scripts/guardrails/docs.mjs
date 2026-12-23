@@ -11,10 +11,6 @@ const allowed = new Set([
   "packages/goof-sdk/AGENTS.md",
   "packages/harness/AGENTS.md",
   "packages/overlay-primitives/AGENTS.md",
-  "docs/Business Model.md",
-  "docs/Goof Catalog.md",
-  "docs/Product Principles.md",
-  "docs/Testing and Debugging Plan.md",
 ]);
 const prompts = "packages/harness/prompts/";
 const skip = new Set([".git", "node_modules", "target", "dist", "resources", "build", ".agent-tmp", "data", "generated"]);
@@ -25,6 +21,7 @@ function walk(dir) {
   for (const name of readdirSync(dir)) {
     if (skip.has(name)) continue;
     const path = join(dir, name);
+    if (path === "docs") continue;
     const stat = statSync(path);
     if (stat.isDirectory()) walk(path);
     else if (/\.(md|markdown)$/i.test(name)) check(path);

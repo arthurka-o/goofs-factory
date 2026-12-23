@@ -5,7 +5,7 @@ description: Reproduce a Goofs Factory bug, verify a Studio generation or revisi
 
 # Goofs QA
 
-Read `AGENTS.md` and `.opencode/skills/goofs-dev/SKILL.md`. Treat `docs/Testing and Debugging Plan.md` as future work.
+Read `AGENTS.md` and `.opencode/skills/goofs-dev/SKILL.md`.
 
 ## 1. Pin one case
 
