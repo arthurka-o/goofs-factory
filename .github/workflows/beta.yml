@@ -94,45 +94,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libasound2-dev libxkbcommon-x11-0 xvfb xauth
-      - run: cargo build --locked --release -p goofs-desktop --bin goofs-factory
-      - if: runner.os == 'Windows'
-        name: Install and launch the Windows beta
+      - name: Build offline QA desktop
         run: |
-          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
-          if (!(Test-Path $nsis)) { choco install nsis -y --no-progress }
-          $dir = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\assets").FullName
-          $setup = "$dir\Goofs-Factory-Beta.exe"
-          $binary = Get-Item -ErrorAction Stop target\x86_64-pc-windows-msvc\release\goofs-factory.exe
-          $imports = & llvm-readobj --coff-imports $binary.FullName
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if ($imports -match 'Name: (VCRUNTIME|MSVCP|CONCRT)14') { throw 'Windows runtime dependency' }
-          & $nsis /V2 /DEMBEDDED_RESOURCES "/DPACKAGE=$($binary.DirectoryName)" "/DOUTPUT=$setup" packaging\windows-beta.nsi
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $install = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
-          if ($install.ExitCode) { exit $install.ExitCode }
-          $exe = "$env:LOCALAPPDATA\Programs\Goofs Factory Beta\app\goofs-factory.exe"
-          if ((Get-FileHash $exe).Hash -ne (Get-FileHash $binary.FullName).Hash) { throw 'Installer mismatch' }
-          Copy-Item $exe "$dir\Goofs-Factory-Beta.bin"
-          node e2e/beta-package.mjs "$exe"
-      - if: runner.os == 'Windows'
-        name: Run bundled and generated goofs with the embedded Windows resources
-        timeout-minutes: 25
-        run: |
-          pnpm exec playwright install --only-shell chromium
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          # The installer and OTA binary are already isolated in assets. Reuse release dependencies and the same zip.
           Remove-Item Env:GOOFS_BETA_URL
           Remove-Item Env:GOOFS_CHROMIUM, Env:GOOFS_BROWSER, Env:PLAYWRIGHT_BROWSERS_PATH -ErrorAction SilentlyContinue
           cargo build --locked --release -p goofs-desktop --bin goofs-factory --features headless,test-tooling
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:GOOFS_DESKTOP_BIN = "$env:RUNNER_TEMP\goofs-test.exe"
           Copy-Item -ErrorAction Stop target\x86_64-pc-windows-msvc\release\goofs-factory.exe $env:GOOFS_DESKTOP_BIN
-          $env:GOOFS_E2E_NO_BUILD = '1'
-          node e2e/run.mjs beta-goofs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
         with:
-          name: qa-installer
-          path: ${{ runner.temp }}/assets/Goofs-Factory-Beta.exe
+          name: offline-test-desktop
+          path: ${{ runner.temp }}/goofs-test.exe
           retention-days: 1
+          if-no-files-found: error
 
