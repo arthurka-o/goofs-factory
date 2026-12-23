@@ -6,13 +6,16 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
+import { checkRelease } from "./release-version.mjs";
+import { copyOverlay, stageResources } from "./release-resources.mjs";
+import { execFileSync } from "node:child_process";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
@@ -26,23 +29,23 @@ const binary = resolve(
         join(repoRoot, "target", "debug", process.platform === "win32" ? "goofs-factory.exe" : "goofs-factory"),
 );
 
-const staged = spawnSync(process.execPath, [join(repoRoot, "scripts", "stage-resources.mjs")], {
-  cwd: repoRoot,
-  stdio: "inherit",
-});
-if (staged.status !== 0) process.exit(staged.status ?? 1);
-if (!existsSync(binary)) {
-  console.error("package: desktop binary not found at " + binary);
-  process.exit(1);
-}
+const channel = process.env.GOOFS_UPDATE_CHANNEL;
+const version = process.env.GOOFS_UPDATE_VERSION;
+const update = channel !== undefined || version !== undefined;
 const resources = join(repoRoot, "apps", "desktop", "resources");
-for (const keyName of ["library.pub", "update.pub"]) {
-  const value = readFileSync(join(resources, keyName), "utf8").trim();
-  if (!/^[0-9a-fA-F]{64}$/.test(value)) {
-    console.error("package: " + keyName + " is not a 32-byte hex public key");
-    process.exit(1);
+if (update) {
+  checkRelease(channel, version);
+  const banner = execFileSync(binary, ["--version"], { encoding: "utf8", timeout: 15000 }).trim();
+  if (banner !== `goofs-factory ${version} (${channel})`) {
+    throw new Error("Rebuild the desktop with this update channel and version before packaging");
   }
+  if (process.platform === "linux" && !process.env.APPIMAGE_RUNTIME) {
+    throw new Error("Set APPIMAGE_RUNTIME to the pinned AppImage runtime file");
+  }
+} else {
+  execFileSync(process.execPath, [join(repoRoot, "scripts", "stage-resources.mjs")], { stdio: "inherit" });
 }
+if (!existsSync(binary)) throw new Error("Missing desktop binary: " + binary);
 
 function writeAppRun(path) {
   const lines = [
@@ -67,13 +70,6 @@ function writeAppRun(path) {
   writeFileSync(path, lines.join("\n") + "\n", { mode: 0o755 });
 }
 
-function copyOverlay(overlay) {
-  mkdirSync(overlay, { recursive: true });
-  for (const asset of ["assets.json", "shell.js", "pixi.backend.js"]) {
-    cpSync(join(repoRoot, "packages", "overlay-runtime", "dist", asset), join(overlay, asset));
-  }
-}
-
 function packageAppImage() {
   const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
   const appDir = mkdtempSync(join(tmpdir(), "goofs-appdir-"));
@@ -89,46 +85,59 @@ function packageAppImage() {
       const helper = join(dirname(binary), "goofs-preview");
       cpSync(helper, join(appDir, "usr", "bin", "goofs-preview"));
     }
-    copyOverlay(join(appDir, "usr", "share", "goofs-factory", "overlay"));
-    cpSync(resources, join(appDir, "usr", "share", "goofs-factory", "resources"), {
-      recursive: true,
-      dereference: true,
-    });
-    cpSync(join(repoRoot, "packaging", "goofs-factory.desktop"), join(appDir, "goofs-factory.desktop"));
+    const share = join(appDir, "usr", "share", "goofs-factory");
+    if (update) {
+      stageResources(join(share, "resources"), join(share, "overlay"));
+      const launcher = readFileSync(join(repoRoot, "packaging", "AppRun"), "utf8")
+        .replaceAll("@CHANNEL@", channel).replace("@VERSION@", version);
+      writeFileSync(join(appDir, "AppRun"), launcher, { mode: 0o755 });
+    } else {
+      copyOverlay(join(share, "overlay"));
+      cpSync(resources, join(share, "resources"), { recursive: true, dereference: true });
+      writeAppRun(join(appDir, "AppRun"));
+    }
+    const desktop = readFileSync(join(repoRoot, "packaging", "goofs-factory.desktop"), "utf8");
+    const entry = channel === "beta" ? desktop.replace("Name=Goofs Factory", "Name=Goofs Factory Beta") : desktop;
+    const desktopPath = join(appDir, "goofs-factory.desktop");
+    writeFileSync(desktopPath, entry.replace(/^TryExec=.*\n/m, ""));
+    cpSync(desktopPath, join(appDir, "usr", "share", "applications", "goofs-factory.desktop"));
     cpSync(join(repoRoot, "assets", "goofs-factory.svg"), join(appDir, "goofs-factory.svg"));
-    cpSync(
-      join(repoRoot, "packaging", "goofs-factory.desktop"),
-      join(appDir, "usr", "share", "applications", "goofs-factory.desktop"),
-    );
+    cpSync(join(repoRoot, "packaging", "goofs-factory.png"), join(appDir, "goofs-factory.png"));
     cpSync(
       join(repoRoot, "assets", "goofs-factory.svg"),
       join(appDir, "usr", "share", "icons", "hicolor", "scalable", "apps", "goofs-factory.svg"),
     );
-    writeAppRun(join(appDir, "AppRun"));
-    spawnSync("chmod", ["-R", "a+rX", appDir], { stdio: "inherit" });
+    execFileSync("chmod", ["-R", "a+rX", appDir]);
     const tool = process.env.APPIMAGETOOL || "appimagetool";
-    const result = spawnSync(tool, ["--no-appstream", appDir, image], {
-      env: { ...process.env, ARCH: arch, APPIMAGE_EXTRACT_AND_RUN: "1" },
+    const runtime = process.env.APPIMAGE_RUNTIME;
+    const flags = runtime ? ["--runtime-file", runtime] : [];
+    execFileSync(tool, ["--no-appstream", ...flags, appDir, image], {
+      env: { SOURCE_DATE_EPOCH: "946684800", ...process.env, ARCH: arch, APPIMAGE_EXTRACT_AND_RUN: "1" },
       stdio: "inherit",
     });
-    if (result.error || result.status !== 0) {
-      console.error("package: appimagetool failed: " + (result.error ? result.error.message : "exit " + result.status));
-      process.exit(1);
-    }
     process.stderr.write("package: wrote " + image + " (" + process.platform + "-" + process.arch + ")\n");
   } finally {
     rmSync(appDir, { recursive: true, force: true });
   }
 }
 
-rmSync(out, { recursive: true, force: true });
-mkdirSync(out, { recursive: true });
+if (update) {
+  mkdirSync(out, { recursive: true });
+  if (readdirSync(out).length) throw new Error("Choose an empty package output directory: " + out);
+} else {
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
+}
 if (process.platform === "linux") {
   packageAppImage();
   process.exit(0);
 }
 const binaryName = process.platform === "win32" ? "goofs-factory.exe" : "goofs-factory";
 cpSync(binary, join(out, binaryName));
+if (process.platform === "win32" && update) {
+  cpSync(binary, join(out, "goofs-factory.bin"));
+  process.exit(0);
+}
 cpSync(resources, join(out, "resources"), { recursive: true, dereference: true });
 if (process.platform === "win32") {
   copyOverlay(join(out, "resources", "overlay"));

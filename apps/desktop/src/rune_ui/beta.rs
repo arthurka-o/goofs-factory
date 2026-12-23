@@ -184,17 +184,19 @@ pub(super) fn view(state: &Ui, pal: &Pal, width: f32) -> El {
                 .color(pal.danger_fg),
         );
     }
+    let mut panel = col()
+        .w((width - 40.).clamp(240., 420.))
+        .gap(16.)
+        .child(header)
+        .child(body.child(actions));
+    if let Some(update) = super::app::update_button(state, pal) {
+        panel = panel.child(row().child(update));
+    }
     col()
         .w_full()
         .h_full()
         .items_center()
         .justify_center()
         .fill(pal.bg_base)
-        .child(
-            col()
-                .w((width - 40.).clamp(240., 420.))
-                .gap(16.)
-                .child(header)
-                .child(body.child(actions)),
-        )
+        .child(panel)
 }

@@ -534,7 +534,7 @@ fn run(state: &mut Ui, entry: &Entry, tx: &mut Tx) {
         Action::GotoSettings(page) => state.goto_settings(*page),
         Action::NewGoof => state.new_goof(),
         Action::ToggleTheme => state.toggle_theme(),
-        Action::Quit => tx.quit(),
+        Action::Quit => state.quit(tx),
         Action::OpenGoof(goof_id) => state.open_goof(goof_id),
         Action::OpenInstance {
             instance_id,

@@ -27,6 +27,8 @@ pub mod storage;
 
 #[cfg(feature = "rune-ui")]
 pub mod rune_ui;
+#[cfg(feature = "rune-ui")]
+pub mod updater;
 
 #[cfg(feature = "test-tooling")]
 pub mod test_rpc;

@@ -1,0 +1,174 @@
+#[cfg(any(windows, target_os = "linux"))]
+use rune_update::machine::Target;
+use rune_update::platform::Platform;
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, mpsc};
+
+#[derive(Default, Clone, Debug, PartialEq)]
+pub enum Status {
+    #[default]
+    Disabled,
+    Idle,
+    Checking,
+    Current,
+    Downloading,
+    Ready(String),
+    Failed(String),
+    Installing,
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+mod native;
+
+static STATUS: Mutex<Status> = Mutex::new(Status::Disabled);
+static WORKER: OnceLock<mpsc::SyncSender<bool>> = OnceLock::new();
+#[cfg(windows)]
+type Backend = rune_update::windows::WindowsPlatform;
+#[cfg(not(windows))]
+type Backend = dyn Platform;
+static PLATFORM: OnceLock<Arc<Backend>> = OnceLock::new();
+
+fn state() -> MutexGuard<'static, Status> {
+    STATUS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn status() -> Status {
+    state().clone()
+}
+
+pub fn start(profile: &Path) {
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        let Some(config) = native::config() else {
+            return;
+        };
+        let (tx, rx) = mpsc::sync_channel(1);
+        let _ = tx.try_send(false);
+        if WORKER.set(tx).is_err() {
+            return;
+        }
+        let profile = profile.to_owned();
+        *state() = Status::Idle;
+        let result = std::thread::Builder::new()
+            .name("desktop-updater".into())
+            .spawn(move || {
+                let interval = config.check_interval;
+                let Some(platform) = native::build(config, &profile) else {
+                    *state() = Status::Disabled;
+                    return;
+                };
+                let _ = PLATFORM.set(platform.clone());
+                loop {
+                    let manual = match rx.recv_timeout(interval) {
+                        Ok(manual) => manual,
+                        Err(mpsc::RecvTimeoutError::Timeout) => false,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    };
+                    {
+                        let mut status = state();
+                        if matches!(*status, Status::Ready(_) | Status::Installing) {
+                            continue;
+                        }
+                        *status = Status::Checking;
+                    }
+                    if manual {
+                        platform.clear_last_apply_failure();
+                    }
+                    let next = stage(platform.as_ref()).unwrap_or_else(Status::Failed);
+                    *state() = next;
+                }
+            });
+        if let Err(error) = result {
+            *state() = Status::Failed(error.to_string());
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let _ = profile;
+}
+
+pub fn check() {
+    if matches!(status(), Status::Idle | Status::Current | Status::Failed(_))
+        && let Some(worker) = WORKER.get()
+    {
+        let _ = worker.try_send(true);
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn stage(platform: &dyn Platform) -> Result<Status, String> {
+    let version = match platform.check()? {
+        Some(Target::Restart(version)) => version,
+        Some(Target::Installed(_)) => return Err("Restart to use the installed version.".into()),
+        Some(Target::External { .. }) => {
+            return Err("This installation cannot update in place.".into());
+        }
+        None => return Ok(Status::Current),
+    };
+    if let Some(failure) = platform.peek_last_apply_failure() {
+        let digest = platform
+            .pending_version_digest()
+            .and_then(|(_, digest)| digest);
+        if failure.version == version && (failure.digest.is_none() || failure.digest == digest) {
+            return Err(failure.message);
+        }
+        platform.clear_last_apply_failure();
+    }
+    *state() = Status::Downloading;
+    platform.stage(&|_, _, _| {})?;
+    let Some((candidate, Some(digest))) = platform.pending_version_digest() else {
+        return Err("Missing signed update digest.".into());
+    };
+    if candidate != version || platform.staged_digest().as_ref() != Some(&digest) {
+        return Err("Staged update differs from the signed release.".into());
+    }
+    Ok(Status::Ready(version))
+}
+
+// Called by the quit gate on a worker. Only the caller may close the window.
+pub fn install(restart: bool) -> bool {
+    let Some(platform) = PLATFORM.get() else {
+        return false;
+    };
+    {
+        let mut status = state();
+        if !matches!(*status, Status::Ready(_)) {
+            return false;
+        }
+        *status = Status::Installing;
+    }
+    #[cfg(windows)]
+    let result = platform.hand_off_child(restart).and_then(|child| {
+        child
+            .map(drop)
+            .ok_or_else(|| "Update was already installed.".to_owned())
+    });
+    #[cfg(not(windows))]
+    let result = if restart {
+        platform.install()
+    } else {
+        platform.install_on_quit();
+        if platform.staged_digest().is_some() || platform.take_last_error().is_some() {
+            Err("Could not hand off the staged update.".to_owned())
+        } else {
+            Ok(())
+        }
+    };
+    if let Err(error) = result {
+        *state() = Status::Failed(error);
+        return false;
+    }
+    true
+}
+
+pub fn run_helper() -> bool {
+    #[cfg(any(windows, target_os = "linux"))]
+    if let Some(config) = native::config() {
+        if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--apply-update")) {
+            native::apply(config);
+            return true;
+        }
+        // The replacement must wait for the supervisor before touching the profile.
+        rune::handoff::enter_if_not_yet();
+    }
+    false
+}

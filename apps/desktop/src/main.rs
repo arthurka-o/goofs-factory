@@ -7,6 +7,10 @@ use std::process::ExitCode;
 use goofs_desktop::Cli;
 
 fn main() -> ExitCode {
+    #[cfg(feature = "rune-ui")]
+    if goofs_desktop::updater::run_helper() {
+        return ExitCode::SUCCESS;
+    }
     let cli = match Cli::parse(std::env::args().skip(1)) {
         Ok(cli) => cli,
         Err(error) => {
@@ -15,7 +19,12 @@ fn main() -> ExitCode {
         }
     };
     if cli.version {
-        println!("goofs-factory {}", goofs_desktop::build_info::VERSION);
+        let version = goofs_desktop::build_info::VERSION;
+        if let Some(channel) = option_env!("GOOFS_UPDATE_CHANNEL") {
+            println!("goofs-factory {version} ({channel})");
+        } else {
+            println!("goofs-factory {version}");
+        }
         return ExitCode::SUCCESS;
     }
     if cli.help {

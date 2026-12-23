@@ -821,95 +821,38 @@ fn library_sync_card(state: &Ui, pal: &Pal) -> El {
 }
 
 fn updates_card(state: &Ui, pal: &Pal) -> El {
-    let mut out = titled_card(
-        pal,
-        tr("Updates"),
-        Some(tr("The signed release channel of the app")),
-    );
-    out = out.child(row().w_full().min_w(0.0).gap(8.0).flex_wrap().child(
-        neutral_button_state(pal, tr("Check updates"), state.is_pending("updates-check")).on_press(
-            |s: &mut Ui| {
-                s.dispatch("updates-check", Command::UpdatesCheck);
-            },
+    use crate::updater::Status;
+    let status = &state.snapshot.update;
+    let detail = match status {
+        Status::Disabled => tr("Automatic updates are off for this build.").to_owned(),
+        Status::Idle => tr("New versions download automatically in the background.").to_owned(),
+        Status::Checking => tr("Checking for updates…").to_owned(),
+        Status::Current => tr("Goofs Factory is up to date.").to_owned(),
+        Status::Downloading => tr("Downloading and verifying the update…").to_owned(),
+        Status::Ready(version) => message(
+            "Version {} is ready. Restart now or quit the app to install it.",
+            &[version],
         ),
+        Status::Installing => tr("Installing update…").to_owned(),
+        Status::Failed(_) => tr("Could not check or download the update. Try again.").to_owned(),
+    };
+    let mut out = titled_card(pal, tr("Updates"), Some(&detail)).child(key_value(
+        pal,
+        tr("Version"),
+        crate::build_info::VERSION,
     ));
-    if let Some(update) = state.snapshot.update.as_ref() {
-        if update.available {
-            out = out.child(key_value(
-                pal,
-                tr("Update"),
-                &message("{} · sequence {}", &[&update.release_id, &update.sequence]),
-            ));
-            if let Some(path) = update.downloaded_path.as_ref() {
-                out = out.child(key_value(pal, tr("Downloaded"), path));
-                out = out.child(
-                    neutral_button_state(pal, tr("Install update"), state.is_pending("updates-install"))
-                        .on_press(|s: &mut Ui| {
-                            s.open_confirm(
-                                tr("Install the downloaded update?"),
-                                tr("The app switches to the new release and keeps the previous one for rollback."),
-                                tr("Confirm install"),
-                                "updates-install",
-                                Command::UpdatesInstall,
-                            );
-                        }),
-                );
-            } else {
-                out = out.child(
-                    neutral_button_state(
-                        pal,
-                        tr("Download update"),
-                        state.is_pending("updates-download"),
-                    )
-                    .on_press(|s: &mut Ui| {
-                        s.dispatch("updates-download", Command::UpdatesDownload);
-                    }),
-                );
-            }
-        } else {
-            out = out.child(status_dot(
-                pal,
-                tr("No newer release on this channel"),
-                Tone::Muted,
-            ));
-        }
-    }
-    if let Some(release) = update_installed_label(state) {
-        out = out.child(key_value(pal, tr("Installed"), &release));
-    }
-    let rollback_available = state
-        .snapshot
-        .update
-        .as_ref()
-        .is_some_and(|update| update.rollback_available);
-    if rollback_available {
+    if let Some(action) = crate::rune_ui::app::update_button(state, pal) {
+        out = out.child(row().child(action));
+    } else if matches!(status, Status::Idle | Status::Current | Status::Failed(_)) {
         out = out.child(
-            neutral_button_state(
-                pal,
-                tr("Roll back update"),
-                state.is_pending("updates-rollback"),
-            )
-            .on_press(|s: &mut Ui| {
-                s.open_confirm(
-                    tr("Roll back to the previous release?"),
-                    tr("The current update is replaced by the previous installed release."),
-                    tr("Confirm roll back"),
-                    "updates-rollback",
-                    Command::UpdatesRollback,
-                );
-            }),
+            row().child(
+                neutral_button(pal, tr("Check updates")).on_press(|_: &mut Ui| {
+                    crate::updater::check();
+                }),
+            ),
         );
     }
     out
-}
-
-fn update_installed_label(state: &Ui) -> Option<String> {
-    let update = state.snapshot.update.as_ref()?;
-    let release = update.installed_release_id.as_ref()?;
-    Some(message(
-        "{} · sequence {}",
-        &[&release, &update.installed_sequence],
-    ))
 }
 
 fn extensions_card(state: &Ui, pal: &Pal) -> El {

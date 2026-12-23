@@ -1,0 +1,53 @@
+#!/bin/sh
+set -eu
+HERE="$(dirname "$(readlink -f "$0")")"
+BIN="$HERE/usr/bin/goofs-factory"
+case "${1-}" in
+  ""|--headless|--reopen|--live|--profile|--profile=*|--print-url|--port|--port=*|--test-mode|--test-rpc|--) ;;
+  *) exec "$BIN" "$@" ;;
+esac
+umask 077
+BASE="${XDG_DATA_HOME:-$HOME/.local/share}/goofs-factory"
+PROFILE="$BASE"
+if [ "@CHANNEL@" = beta ]; then
+  BASE="$BASE-beta"
+  PROFILE="$BASE/profile"
+  export GOOFS_WORKSPACE="$BASE/Goofs"
+fi
+# Rune replays the profile argument on relaunch. Keep the original argument list intact.
+explicit=false
+pending=false
+for arg in "$@"; do
+  if "$pending"; then
+    value="$arg"
+    pending=false
+  else
+    case "$arg" in
+      --) break ;;
+      --profile) pending=true; continue ;;
+      --profile=*) value="${arg#--profile=}" ;;
+      --version|-V|--help|-h|--apply-update) exec "$BIN" "$@" ;;
+      *) continue ;;
+    esac
+  fi
+  if "$explicit" || [ "$value" != "$PROFILE" ]; then
+    echo "Expected a single --profile matching $PROFILE" >&2
+    exit 2
+  fi
+  explicit=true
+done
+if "$pending"; then echo "Missing --profile value" >&2; exit 2; fi
+if [ "@CHANNEL@" = beta ]; then mkdir -p "$GOOFS_WORKSPACE"; fi
+RES="$PROFILE/resources/@VERSION@"
+if [ ! -d "$RES" ]; then
+  mkdir -p "$PROFILE/resources"
+  staged="$(mktemp -d "$PROFILE/resources/.stage.XXXXXX")"
+  trap 'rm -rf "$staged"' EXIT
+  cp -R "$HERE/usr/share/goofs-factory/resources/." "$staged/"
+  chmod -R u+rwX "$staged"
+  mv -Tn "$staged" "$RES"
+  rm -rf "$staged"
+  trap - EXIT
+fi
+if "$explicit"; then exec "$BIN" "$@"; fi
+exec "$BIN" --profile "$PROFILE" "$@"

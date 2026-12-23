@@ -243,7 +243,13 @@ impl AppCore {
         let secrets: Arc<dyn SecretStore> = if options.mode.test_mode || force_file_store {
             Arc::new(FileSecretStore::new(paths.secrets.clone()))
         } else if KeychainSecretStore::available() {
-            Arc::new(KeychainSecretStore::new("goofs-factory"))
+            let service =
+                if cfg!(target_os = "linux") && crate::integrations::server::beta_url().is_some() {
+                    "goofs-factory-beta"
+                } else {
+                    "goofs-factory"
+                };
+            Arc::new(KeychainSecretStore::new(service))
         } else {
             tracing::warn!("no OS keychain available; secrets fall back to the profile file store");
             Arc::new(FileSecretStore::new(paths.secrets.clone()))
@@ -470,7 +476,39 @@ pub(crate) fn profile_root(profile: Option<&Path>) -> Result<PathBuf> {
     }
 }
 
+#[cfg(update_windows)]
 fn resource_dir(root: &Path) -> Result<PathBuf> {
+    let resources = root.join("resources").join(crate::build_info::VERSION);
+    if resources.is_dir() {
+        return Ok(resources);
+    }
+    // A single signed executable carries the matching compiler, overlay and examples.
+    let bytes = include_bytes!(env!("GOOFS_UPDATE_RESOURCES"));
+    let staged = root.join(format!(".resources-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&staged)?;
+    let result = (|| -> Result<()> {
+        zip::ZipArchive::new(std::io::Cursor::new(bytes.as_slice()))?.extract(&staged)?;
+        anyhow::ensure!(
+            staged.join("overlay/assets.json").is_file(),
+            "missing packaged overlay"
+        );
+        std::fs::create_dir_all(root.join("resources"))?;
+        std::fs::rename(&staged, &resources)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&staged);
+        result?;
+    }
+    Ok(resources)
+}
+
+#[cfg(not(update_windows))]
+fn resource_dir(root: &Path) -> Result<PathBuf> {
+    #[cfg(target_os = "linux")]
+    if let Some(version) = option_env!("GOOFS_UPDATE_VERSION") {
+        return Ok(root.join("resources").join(version));
+    }
     #[cfg(windows)]
     if let Some(dir) = std::env::current_exe()?.parent() {
         let bundled = dir.join("resources");

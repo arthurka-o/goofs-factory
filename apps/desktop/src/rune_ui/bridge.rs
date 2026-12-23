@@ -31,7 +31,7 @@ use crate::storage::{TwitchTokenMeta, now_ms};
 use super::model::{
     self, CandidatePreviewStateRow, CandidateRow, CoreCtx, CreationItemRow, CreationRow,
     CuratedRow, ExtensionRow, Focus, GoofRow, ImportRow, KEY_LLM_BUDGET, KEY_OBS_MODE, KEY_OBS_URL,
-    KEY_THEME, KEY_TTS_BUDGET, KEY_TWITCH_IDENTITY, ObsPendingRow, Probe, Snapshot, UpdateRow,
+    KEY_THEME, KEY_TTS_BUDGET, KEY_TWITCH_IDENTITY, ObsPendingRow, Probe, Snapshot,
 };
 use super::panel_host::{PanelEntry, PanelTarget};
 
@@ -175,7 +175,9 @@ pub enum Command {
     ServerSignOut,
     ServerRefresh,
     LibrarySync,
-    UpdatesCheck,
+    ApplyUpdate {
+        restart: bool,
+    },
     PanelReload,
     PanelAction {
         target: PanelTarget,
@@ -238,9 +240,6 @@ pub enum Command {
         tree_sha256: String,
         granted: bool,
     },
-    UpdatesDownload,
-    UpdatesInstall,
-    UpdatesRollback,
     TtsInstall {
         model_id: String,
     },
@@ -264,6 +263,7 @@ pub enum Level {
 /// Everything the core tells the window.
 #[derive(Debug)]
 pub enum Event {
+    QuitAfterUpdate,
     #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
     Preview(Option<super::preview::Endpoint>),
     Snapshot(Box<Snapshot>),
@@ -409,7 +409,6 @@ struct Worker {
     obs_watch_port: Option<u16>,
     obs_retry_after: i64,
     server_pending: bool,
-    update_manifest: Option<Value>,
     reported_creations: std::collections::HashSet<String>,
     creation_failures_seeded: bool,
 }
@@ -437,7 +436,6 @@ impl Worker {
             obs_watch_port: None,
             obs_retry_after: 0,
             server_pending: false,
-            update_manifest: None,
             reported_creations: std::collections::HashSet::new(),
             creation_failures_seeded: false,
         }
@@ -676,7 +674,7 @@ impl Worker {
         Vec::new()
     }
 
-    fn apply(&mut self, command: Command) -> Vec<Notice> {
+    fn apply(&mut self, command: Command, events: &Sender<Event>) -> Vec<Notice> {
         match command {
             Command::Media(change) => {
                 use crate::instances::media::manage::{Change, update};
@@ -998,7 +996,18 @@ impl Worker {
             Command::ServerSignOut => self.server_sign_out(),
             Command::ServerRefresh => self.server_refresh(),
             Command::LibrarySync => self.library_sync(),
-            Command::UpdatesCheck => self.updates_check(),
+            Command::ApplyUpdate { restart } => {
+                let blocked = self.update_blocker();
+                let handed_off = blocked.is_none() && crate::updater::install(restart);
+                if handed_off || !restart {
+                    let _ = events.send(Event::QuitAfterUpdate);
+                    return vec![];
+                }
+                vec![Notice::warning(
+                    "Update postponed",
+                    blocked.unwrap_or("Could not start the update. Try again."),
+                )]
+            }
             Command::PanelReload => {
                 self.panels_at = 0;
                 Vec::new()
@@ -1039,9 +1048,6 @@ impl Worker {
                 tree_sha256,
                 granted,
             } => self.extension_consent(&id, &version, &tree_sha256, granted),
-            Command::UpdatesDownload => self.updates_download(),
-            Command::UpdatesInstall => self.updates_install(),
-            Command::UpdatesRollback => self.updates_rollback(),
             Command::TtsInstall { model_id } => self.tts_install(&model_id),
             Command::TtsUse { model_id } => self.tts_use(&model_id),
             Command::TtsOpenLink { model_id } => self.tts_open_link(&model_id),
@@ -2576,152 +2582,37 @@ impl Worker {
         }
     }
 
-    fn updates_check(&mut self) -> Vec<Notice> {
-        match self.state.services().server_updates_check(0, "stable") {
-            Ok(value) => {
-                let available = value
-                    .get("updateAvailable")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                let release = value
-                    .get("releaseId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                let sequence = value.get("sequence").and_then(Value::as_i64).unwrap_or(0);
-                self.update_manifest = value.get("manifest").cloned();
-                let installed = self.state.services().server_updates_status();
-                let installed_state = installed.get("installed").cloned().unwrap_or(Value::Null);
-                let mut row = UpdateRow {
-                    release_id: release.clone(),
-                    sequence,
-                    available,
-                    downloaded_path: None,
-                    installed_release_id: installed_state
-                        .get("releaseId")
-                        .and_then(Value::as_str)
-                        .map(str::to_string),
-                    installed_sequence: installed_state
-                        .get("sequence")
-                        .and_then(Value::as_i64)
-                        .unwrap_or(0),
-                    rollback_available: installed_state
-                        .get("previous")
-                        .is_some_and(|value| !value.is_null()),
-                };
-                if let Some(previous) = self.probe.update.as_ref() {
-                    row.downloaded_path = previous.downloaded_path.clone();
-                }
-                self.probe.update = Some(row);
-                if available {
-                    vec![Notice::info(
-                        "Update available",
-                        if release.is_empty() {
-                            "new release".to_string()
-                        } else {
-                            release
-                        },
-                    )]
-                } else {
-                    vec![Notice::info("Goofs Factory is current", String::new())]
-                }
-            }
-            Err(error) => vec![Notice::error("The update check failed", error.to_string())],
+    fn update_blocker(&self) -> Option<&'static str> {
+        if self.rehearsal.is_some()
+            || !self
+                .ctx
+                .storage
+                .instances()
+                .is_ok_and(|items| items.iter().all(|i| i.status != "running"))
+        {
+            return Some("Stop running goofs and rehearsals before updating.");
         }
-    }
-
-    fn updates_download(&mut self) -> Vec<Notice> {
-        let Some(manifest) = self.update_manifest.clone() else {
-            return vec![Notice::error(
-                "No checked update",
-                "Check for updates before downloading a release.".to_string(),
-            )];
-        };
-        match self.state.services().server_updates_download(&manifest) {
-            Ok(value) => {
-                let path = value
-                    .get("path")
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-                if let Some(update) = self.probe.update.as_mut() {
-                    update.downloaded_path = path.clone();
-                }
-                vec![Notice::success(
-                    "Update downloaded and verified",
-                    path.unwrap_or_default(),
-                )]
-            }
-            Err(error) => vec![Notice::error(
-                "The update download failed",
-                error.to_string(),
-            )],
+        if !self
+            .ctx
+            .storage
+            .sessions()
+            .is_ok_and(|sessions| sessions.iter().all(|s| s.status != "running"))
+            || !self
+                .state
+                .services()
+                .creation
+                .jobs()
+                .is_ok_and(|jobs| jobs.iter().all(|job| !job.stage.is_active()))
+        {
+            return Some("Wait for goof creation to finish before updating.");
         }
-    }
-
-    fn updates_install(&mut self) -> Vec<Notice> {
-        let Some(manifest) = self.update_manifest.clone() else {
-            return vec![Notice::error(
-                "No checked update",
-                "Check for updates before installing a release.".to_string(),
-            )];
-        };
-        match self.state.services().server_updates_install(&manifest) {
-            Ok(value) => {
-                let release = value
-                    .get("releaseId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                let sequence = value.get("sequence").and_then(Value::as_i64).unwrap_or(0);
-                if let Some(update) = self.probe.update.as_mut() {
-                    update.available = value
-                        .get("alreadyInstalled")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    update.installed_release_id = Some(release.clone());
-                    update.installed_sequence = sequence;
-                    update.rollback_available = value
-                        .get("previousReleaseId")
-                        .is_some_and(|value| !value.is_null());
-                }
-                vec![Notice::success(
-                    "Update installed",
-                    format!("{release} · sequence {sequence}"),
-                )]
-            }
-            Err(error) => vec![Notice::error(
-                "The update install failed",
-                error.to_string(),
-            )],
+        if self.probe.obs_streaming
+            || self.probe.obs_recording
+            || crate::integrations::obs_local::running()
+        {
+            return Some("Close OBS before updating to keep your stream uninterrupted.");
         }
-    }
-
-    fn updates_rollback(&mut self) -> Vec<Notice> {
-        match self.state.services().server_updates_rollback() {
-            Ok(value) => {
-                let release = value
-                    .get("releaseId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                let sequence = value.get("sequence").and_then(Value::as_i64).unwrap_or(0);
-                if let Some(update) = self.probe.update.as_mut() {
-                    update.available = false;
-                    update.downloaded_path = None;
-                    update.installed_release_id = Some(release.clone());
-                    update.installed_sequence = sequence;
-                    update.rollback_available = false;
-                }
-                vec![Notice::success(
-                    "Update rolled back",
-                    format!("{release} · sequence {sequence}"),
-                )]
-            }
-            Err(error) => vec![Notice::error(
-                "The update rollback failed",
-                error.to_string(),
-            )],
-        }
+        None
     }
 
     fn goof_export(&mut self, goof_id: &str) -> Vec<Notice> {
@@ -3500,7 +3391,7 @@ async fn run(
                         Command::Placement{instance_id,request:Some(request),..}=>Some((instance_id.clone(),*request)),
                         _=>None,
                     };
-                    let notices=guard.apply(command);
+                    let notices=guard.apply(command, &events);
                     if let Some(instance)=replay && notices.is_empty() && let Some(s)=&guard.rehearsal {
                         let _=events.send(Event::Replayed(s.view.goof_id.clone(),instance));
                     }

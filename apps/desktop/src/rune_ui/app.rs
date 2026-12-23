@@ -31,7 +31,17 @@ pub fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
     let layout = Layout::new(win_w, win_h, state.sidebar_collapsed());
     let pal = Pal::new(state.dark(cx.system_dark()));
     if super::beta::gated(state) {
-        return super::beta::view(state, &pal, win_w);
+        let mut gate = super::beta::view(state, &pal, win_w);
+        if let Some(confirm) = &state.confirm
+            && matches!(confirm.command, super::Command::ApplyUpdate { .. })
+        {
+            let (scrim, dialog) = confirm_view(confirm, &pal, win_w, win_h);
+            gate = gate.child(scrim).child(dialog);
+        }
+        if state.toasts.iter().any(|t| t.title == "Update postponed") {
+            gate = gate.child(toast_stack(state, &pal, win_w));
+        }
+        return gate;
     }
     let mut root = col()
         .w_full()
@@ -207,8 +217,37 @@ fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
                 .truncate(),
         )
         .child(search);
-    out = out.child(el().grow(1.0)).child(bell);
-    out
+    out = out.child(el().grow(1.0));
+    if !(state.screen == Screen::Settings && state.settings_page == SettingsPage::Updates)
+        && let Some(action) = update_button(state, pal)
+    {
+        out = out.child(action);
+    }
+    out.child(bell)
+}
+
+pub(super) fn update_button(state: &Ui, pal: &Pal) -> Option<El> {
+    let crate::updater::Status::Ready(version) = &state.snapshot.update else {
+        return None;
+    };
+    let title = message("Restart to install {}?", &[version]);
+    let detail =
+        tr("Goofs Factory will close and reopen. Your goofs and settings stay on this device.")
+            .to_owned();
+    let confirm = tr("Restart now").to_owned();
+    Some(
+        button(pal, tr("Restart to update"))
+            .key("update-ready")
+            .on_press(move |s: &mut Ui| {
+                s.open_confirm(
+                    title.clone(),
+                    detail.clone(),
+                    confirm.clone(),
+                    "apply-update",
+                    super::Command::ApplyUpdate { restart: true },
+                );
+            }),
+    )
 }
 
 fn compact_nav(state: &Ui, pal: &Pal) -> El {
@@ -596,6 +635,9 @@ fn toast_stack(state: &Ui, pal: &Pal, win_w: f32) -> El {
         .w(width)
         .gap(8.0);
     for toast in state.toasts.iter().rev() {
+        if super::beta::gated(state) && toast.title != "Update postponed" {
+            continue;
+        }
         let tone = toast_tone(toast.level);
         let id = toast.id;
         let mut header = row()

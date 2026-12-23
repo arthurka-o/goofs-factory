@@ -445,6 +445,14 @@ impl Ui {
         true
     }
 
+    fn quit(&mut self, tx: &mut Tx) {
+        if matches!(crate::updater::status(), crate::updater::Status::Ready(_)) {
+            self.dispatch("apply-update", Command::ApplyUpdate { restart: false });
+        } else {
+            tx.quit();
+        }
+    }
+
     /// Shows a confirmation for a destructive command.
     pub fn open_confirm(
         &mut self,
@@ -949,6 +957,7 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
         match event {
             #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
             Event::Preview(endpoint) => state.preview.endpoint = endpoint,
+            Event::QuitAfterUpdate => tx.quit(),
             Event::Snapshot(snapshot) => {
                 if state.snapshot.rehearsal.as_ref().map(|r| &r.id)
                     != snapshot.rehearsal.as_ref().map(|r| &r.id)
@@ -1302,14 +1311,14 @@ fn setup(state: &mut Ui, waker: Waker) {
 
 /// The shortcuts and modal keys of the window.
 fn on_key(state: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if beta::gated(state) || state.picker.is_some() {
-        return false;
-    }
     if state.confirm.is_some() {
         if event.key == Key::Escape {
             state.cancel_confirm();
             return true;
         }
+        return false;
+    }
+    if beta::gated(state) || state.picker.is_some() {
         return false;
     }
     if event.key == Key::Escape && state.alerts_open {
@@ -1351,7 +1360,7 @@ fn on_key(state: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if shortcuts::matches(&rows, shortcuts::KEY_SHORTCUT_QUIT, event, tx) {
-        tx.quit();
+        state.quit(tx);
         return true;
     }
     if !tx.text_focused()
@@ -1378,6 +1387,9 @@ pub async fn run_native(state: AppState, args: Vec<String>) -> Result<()> {
     let ctx = tokio::task::spawn_blocking(move || CoreCtx::from_state(&state_for_ctx))
         .await
         .context("the view context did not open")?;
+    if !ctx.test_mode {
+        crate::updater::start(&ctx.paths.root);
+    }
     let bridge = Bridge::start(&tokio::runtime::Handle::current(), state, ctx);
     let state = Ui::new(bridge);
     #[cfg(all(feature = "embedded-preview", target_os = "linux"))]

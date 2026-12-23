@@ -269,7 +269,7 @@ export default async function run() {
     await waitSnapshot(s => !s.palette && s.texts.includes("Язык"), "Russian palette opens General");
     await clickWait("English", s => s.texts.includes("Language"), "restore English");
     const updatesPage = await openSettings("Library & Updates");
-    assert(updatesPage.texts.includes("Updates") && updatesPage.texts.includes("Check updates"), "Library & Updates keeps sync and update actions on its own page");
+    assert(updatesPage.texts.includes("Updates") && updatesPage.texts.includes("Automatic updates are off for this build.") && !updatesPage.texts.includes("Check updates") && !updatesPage.updateReady, "development builds keep library sync separate from release updates");
     assert(!updatesPage.texts.includes("Language model"), "Settings renders only one page at a time");
     const ttsPage = await openSettings("TTS");
     assert(ttsPage.texts.includes("Install new TTS") && ttsPage.texts.includes("Managed"), "TTS settings expose the engine modes and the catalog action");
