@@ -249,6 +249,15 @@ fn settings_tabs(state: &Ui, pal: &Pal) -> El {
     out
 }
 
+fn version_row(pal: &Pal, version: &str) -> El {
+    let line = key_value(pal, tr("Version"), version);
+    if !crate::rune_ui::changelog::available() {
+        return line;
+    }
+    line.items_center()
+        .child(crate::rune_ui::changelog::trigger(pal))
+}
+
 fn general_card(state: &Ui, pal: &Pal) -> El {
     let profile = &state.snapshot.profile;
     let mut out = titled_card(
@@ -280,7 +289,7 @@ fn general_card(state: &Ui, pal: &Pal) -> El {
             .child(el().grow(1.))
             .child(choices),
     );
-    out = out.child(key_value(pal, tr("Version"), &profile.version));
+    out = out.child(version_row(pal, &profile.version));
     out = out.child(key_value(pal, tr("Profile"), &profile.root));
     out = out.child(key_value(pal, tr("Server"), &profile.url));
     out = out.child(key_value(
@@ -875,11 +884,8 @@ fn updates_card(state: &Ui, pal: &Pal) -> El {
         Status::Installing => tr("Installing update…").to_owned(),
         Status::Failed(_) => tr("Could not check or download the update. Try again.").to_owned(),
     };
-    let mut out = titled_card(pal, tr("Updates"), Some(&detail)).child(key_value(
-        pal,
-        tr("Version"),
-        crate::build_info::VERSION,
-    ));
+    let mut out = titled_card(pal, tr("Updates"), Some(&detail))
+        .child(version_row(pal, crate::build_info::VERSION));
     if let Some(action) = crate::rune_ui::app::update_button(state, pal) {
         out = out.child(row().child(action));
     } else if matches!(status, Status::Idle | Status::Current | Status::Failed(_)) {

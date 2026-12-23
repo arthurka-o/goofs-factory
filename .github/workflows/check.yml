@@ -1,6 +1,8 @@
 name: check
 on:
   workflow_call:
+  push:
+    branches: [master]
   pull_request:
     branches: [master]
     types: [opened, synchronize, reopened, ready_for_review]
@@ -11,8 +13,8 @@ on:
         type: boolean
         default: false
 concurrency:
-  group: check-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_attempt != '1' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+  group: check-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 permissions:
   contents: read
 jobs:

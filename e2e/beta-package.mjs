@@ -18,6 +18,10 @@ if (!windows) {
   execFileSync(exe, ["--appimage-extract"], { cwd: root, stdio: "ignore", timeout: 60000 });
   exe = join(root, "squashfs-root/AppRun");
 }
+if (process.env.GOOFS_CHANGELOG) {
+  const binary = windows ? exe : join(root, "squashfs-root/usr/bin/goofs-factory");
+  assert(readFileSync(binary).includes(readFileSync(process.env.GOOFS_CHANGELOG)), "embedded release notes match the release artifact");
+}
 const port = await freePort();
 env.GOOFS_LAUNCH_START_MS = String(Date.now());
 const child = spawn(exe, ["--port", String(port)], { cwd: root, env, stdio: "inherit" });

@@ -9,6 +9,7 @@ const run = (cmd, args, opts = {}) => {
 };
 run(process.execPath, ["scripts/generate.mjs", "--check"]);
 run(process.execPath, ["scripts/guardrails/run.mjs"]);
+run(process.execPath, ["scripts/release-notes.mjs", "e2e/fixtures/changelog.json"]);
 if (existsSync("node_modules/.bin/tsc")) {
   const tsconfigs = ["packages/protocol/tsconfig.json", "packages/goof-sdk/tsconfig.json", "packages/harness/tsconfig.json", "packages/overlay-primitives/tsconfig.json", "packages/overlay-runtime/tsconfig.json", "e2e/tsconfig.json"].filter(existsSync);
   for (const t of tsconfigs) run(process.execPath, ["node_modules/typescript/bin/tsc", "-p", t, "--noEmit"]);

@@ -13,6 +13,8 @@ Implement only the scope of the current task.
   before and after views for visual changes. Use an isolated profile with sample data
   and check that the images render on GitHub. For nonvisual changes, give verification
   evidence instead and say why screenshots don't apply.
+- Start each PR's “What changed” with the tester-visible effect in plain language.
+  `scripts/generate-release-notes.mjs` uses that section and the PR title to write both translations.
 - Send Arthur the PR link, address feedback in the same PR and leave the merge to him.
 
 ## Working here
