@@ -1,0 +1,18 @@
+{
+  "goofApi": 1,
+  "id": "prize-wheel",
+  "name": "Prize Wheel",
+  "description": "Draw a winner from editable wheel slices. Repeat a name to increase its odds.",
+  "version": "1.0.0",
+  "license": "MIT",
+  "entry": "logic.ts",
+  "state": "state.ts",
+  "controls": "controls.ts",
+  "view": "view.tsx",
+  "panel": "panel.tsx",
+  "permissions": [],
+  "integrations": [],
+  "scenarios": [
+    "logic.test.ts"
+  ]
+}

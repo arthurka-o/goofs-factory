@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { GOOF_API, PANEL_NODE_KINDS } from "./metadata.ts"
+import { CONTROL_KINDS, GOOF_API, MAX_COLLECTION_ITEMS, MAX_COLLECTION_TEXT, PANEL_NODE_KINDS } from "./metadata.ts"
 import {
   BoundedArray,
   BoundedInt,
@@ -60,7 +60,7 @@ export const StateCompatibility = Schema.Struct({
 }).annotate({ identifier: "StateCompatibility" })
 
 /** Kind of a declared control. */
-export const ControlKind = Schema.Literals(["slider", "toggle", "select", "button", "text"]).annotate({
+export const ControlKind = Schema.Literals(CONTROL_KINDS).annotate({
   identifier: "ControlKind",
 })
 
@@ -69,6 +69,7 @@ export const ControlValue = Schema.TaggedUnion({
   text: { value: BoundedString(4096) },
   number: { value: BoundedNumber(-1_000_000_000_000, 1_000_000_000_000) },
   boolean: { value: Schema.Boolean },
+  collection: { value: BoundedArray(BoundedString(MAX_COLLECTION_TEXT), MAX_COLLECTION_ITEMS) },
   choice: { value: BoundedString(128) },
 }).annotate({ identifier: "ControlValue" })
 

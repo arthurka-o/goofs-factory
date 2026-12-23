@@ -144,6 +144,11 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
             body = body.child(counter(setup, field, &source, action, pal));
             continue;
         }
+        if let Some(bounds) = field.collection {
+            let key = format!("setting.{}.{}", setup.draft, field.id);
+            body = body.child(collection(state, pal, key, &field.label, bounds));
+            continue;
+        }
         let title = match field.group.as_str() {
             "audio" => tr("Audio clip"),
             "image" => tr("Image"),
@@ -277,8 +282,8 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
     let fields: Vec<_> = setup
         .fields
         .iter()
-        .filter(|f| f.input())
-        .map(|f| f.id.clone())
+        .filter(|f| f.input() || f.collection.is_some())
+        .map(|f| (f.id.clone(), f.collection))
         .collect();
     footer = footer.child(rune::el().grow(1.)).child(
         crate::rune_ui::widgets::button_state(
@@ -295,10 +300,18 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
         .on_press(move |s: &mut Ui| {
             let edits = fields
                 .iter()
-                .filter_map(|id| {
-                    s.inputs
-                        .get(&format!("setting.{draft}.{id}"))
-                        .map(|t| (id.clone(), t.text.clone()))
+                .filter_map(|(id, bounds)| {
+                    let key = format!("setting.{draft}.{id}");
+                    let value = if let Some((_, max)) = bounds {
+                        let entries = (0..*max)
+                            .map_while(|i| s.inputs.get(&format!("{key}.{i}")))
+                            .map(|t| serde_json::Value::String(t.text.clone()))
+                            .collect();
+                        serde_json::Value::Array(entries)
+                    } else {
+                        serde_json::Value::String(s.inputs.get(&key)?.text.clone())
+                    };
+                    Some((id.clone(), value))
                 })
                 .collect();
             s.dispatch(
@@ -343,6 +356,112 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
         .gap(20.)
         .child(side)
         .child(body.w(470.).min_w(0.).shrink().grow(1.))
+}
+
+fn collection(state: &Ui, pal: &Pal, key: String, label: &str, (min, max): (usize, usize)) -> El {
+    let count = (0..max)
+        .take_while(|i| state.inputs.contains_key(&format!("{key}.{i}")))
+        .count();
+    let mut list = rune::col().w_full().min_w(0.).gap(6.).child(
+        row()
+            .w_full()
+            .items_center()
+            .gap(10.)
+            .child(text(label).font(UI_MED).color(pal.text).min_w(0.).wrap())
+            .child(
+                text(format!("{count} / {max}"))
+                    .font(UI_MED)
+                    .color(pal.text_muted),
+            ),
+    );
+    for i in 0..count {
+        let n = i + 1;
+        let input = format!("{key}.{i}");
+        let mut line = row()
+            .w_full()
+            .min_w(0.)
+            .gap(6.)
+            .items_center()
+            .child(
+                text(n.to_string())
+                    .w(22.)
+                    .font(UI_MED)
+                    .color(pal.text_muted),
+            )
+            .child(
+                crate::rune_ui::widgets::field(pal, state.input(&input), &format!("{label} {n}"))
+                    .key(input.clone())
+                    .min_w(0.)
+                    .grow(1.)
+                    .shrink()
+                    .on_edit(move |s: &mut Ui| s.input_mut(&input)),
+            );
+        for (symbol, action, disabled, target) in [
+            (
+                "↑",
+                message("Move {} {} up", &[&label, &n]),
+                i == 0,
+                Some(i.saturating_sub(1)),
+            ),
+            (
+                "↓",
+                message("Move {} {} down", &[&label, &n]),
+                n == count,
+                Some(n),
+            ),
+            (
+                "×",
+                message("Remove {} {}", &[&label, &n]),
+                count <= min,
+                None,
+            ),
+        ] {
+            let key = key.clone();
+            line = line.child(
+                row()
+                    .size(32., 32.)
+                    .radius(6.)
+                    .items_center()
+                    .justify_center()
+                    .hover(pal.hover)
+                    .clickable(pal, action)
+                    .disabled(disabled)
+                    .child(text(symbol).font(UI_MED).color(if disabled {
+                        pal.text_faint
+                    } else {
+                        pal.text
+                    }))
+                    .on_press(move |s: &mut Ui| {
+                        let from = format!("{key}.{i}");
+                        if let Some(target) = target {
+                            let to = format!("{key}.{target}");
+                            if let Some(entry) = s.inputs.remove(&to) {
+                                let old = s.inputs.insert(from, entry).unwrap_or_default();
+                                s.inputs.insert(to, old);
+                            }
+                        } else {
+                            for j in n..count {
+                                let entry =
+                                    s.inputs.remove(&format!("{key}.{j}")).unwrap_or_default();
+                                s.inputs.insert(format!("{key}.{}", j - 1), entry);
+                            }
+                            s.inputs.remove(&format!("{key}.{}", count - 1));
+                        }
+                    }),
+            );
+        }
+        list = list.child(line);
+    }
+    list.child(
+        row().child(
+            neutral_button(pal, tr("Add entry"))
+                .label(message("Add entry to {}", &[&label]))
+                .disabled(count >= max)
+                .on_press(move |s: &mut Ui| {
+                    s.inputs.entry(format!("{key}.{count}")).or_default();
+                }),
+        ),
+    )
 }
 
 fn media_picker(

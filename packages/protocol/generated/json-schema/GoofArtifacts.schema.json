@@ -189,7 +189,8 @@
         "toggle",
         "select",
         "button",
-        "text"
+        "text",
+        "collection"
       ]
     },
     "ControlSnapshot": {
@@ -302,6 +303,30 @@
             },
             "value": {
               "type": "boolean"
+            }
+          },
+          "required": [
+            "_tag",
+            "value"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 2
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "collection"
+            },
+            "value": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              "maxItems": 64
             }
           },
           "required": [

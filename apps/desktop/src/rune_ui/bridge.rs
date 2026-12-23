@@ -53,7 +53,7 @@ pub enum Command {
     ToggleAudience(uuid::Uuid, String, String),
     InspectSetup(String),
     ResetSetup(String, String),
-    SaveSetup(String, String, bool, uuid::Uuid, Vec<(String, String)>),
+    SaveSetup(String, String, bool, uuid::Uuid, Vec<(String, Value)>),
     LiveControl(String, String, Value),
     Media(crate::instances::media::manage::Change),
     ImportMedia(String, String, String, std::path::PathBuf),
@@ -713,8 +713,8 @@ impl Worker {
                 };
                 let mut setup = setup;
                 let instances = &self.state.services().instances;
-                for (id, text) in edits {
-                    if let Err(e) = instances.edit_setup(&mut setup, &id, text) {
+                for (id, value) in edits {
+                    if let Err(e) = instances.edit_setup(&mut setup, &id, value) {
                         return vec![Notice::error("Settings not saved", e.message.to_string())];
                     }
                 }

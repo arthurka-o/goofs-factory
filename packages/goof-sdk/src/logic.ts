@@ -87,10 +87,22 @@ export interface ActionDefinition {
   readonly bindings: readonly ActionDefinitionBinding[];
 }
 
-/** One control in the goofy control panel. */
-export interface ControlDef {
+/** Ordered, editable text entries. Read as string[] in ctx.controls at startup. */
+export interface CollectionControl {
   readonly id: string;
-  readonly kind: ControlKind;
+  readonly label?: string;
+  readonly kind: "collection";
+  readonly group: "ready.setting";
+  readonly min: number;
+  readonly max: number;
+  readonly default: readonly string[];
+}
+
+export type ControlDef = CollectionControl | ScalarControl;
+
+export interface ScalarControl {
+  readonly id: string;
+  readonly kind: Exclude<ControlKind, "collection">;
   readonly group?: string;
   readonly label?: string;
   readonly min?: number;

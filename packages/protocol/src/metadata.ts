@@ -181,8 +181,10 @@ export const MAX_SCHEMA_PROPERTIES = 128;
 export const MAX_SCHEMA_DEPTH = 12;
 export const MAX_ENUM_ITEMS = 64;
 export const MAX_STRING_LENGTH = 4096;
-export const CONTROL_KINDS = ["slider", "toggle", "select", "button", "text"] as const;
+export const CONTROL_KINDS = ["slider", "toggle", "select", "button", "text", "collection"] as const;
 
+export const MAX_COLLECTION_ITEMS = 64;
+export const MAX_COLLECTION_TEXT = 128;
 export const MAX_CONTROLS = 64;
 export const MAX_CONTROL_OPTIONS = 64;
 export const MAX_CONTROL_ID_LENGTH = 64;

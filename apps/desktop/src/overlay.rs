@@ -1127,6 +1127,7 @@ fn generated_controls_frame(instance: &str, frame: &Value) -> Option<Value> {
                 json!({ "_tag": "number", "value": value })
             }
             Value::String(text) => json!({ "_tag": "text", "value": text }),
+            Value::Array(items) => json!({ "_tag": "collection", "value": items }),
             _ => continue,
         };
         values.insert(key.clone(), converted);
