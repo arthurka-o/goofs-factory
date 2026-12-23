@@ -30,6 +30,11 @@ const cleanFiles = {
 };
 
 const guardrailPlants = {
+  "field-centering.mjs": [
+    { name: "raw textbox", files: { "apps/desktop/src/rune_ui/raw.rs": "text_input(edit, UI).single_line().h(28.)" }, message: "use widgets::field" },
+    { name: "field height override", files: { "apps/desktop/src/rune_ui/custom.rs": 'field(p, s.input("key"), label).key("key").h(34.)' }, message: "pass the height" },
+    { name: "missing centering", files: { "apps/desktop/src/rune_ui/widgets.rs": "text_input(edit, MD).min_h(56.); text_input(edit, style).single_line().h(height)" }, message: "Center the Rune line box" },
+  ],
   "locales.mjs": [
     { name: "missing placeholder", files: { [catalog]: JSON.stringify({ "Open {}": "Открыть" }, null, 2) + "\n" }, message: "preserve placeholders" },
   ],

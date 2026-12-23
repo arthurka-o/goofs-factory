@@ -1,7 +1,7 @@
 //! Studio prepares private practice on entry. Live starts only by explicit request.
 
 use crate::rune_ui::i18n::{message, tr};
-use rune::{El, col, el, row, text, text_input};
+use rune::{El, col, el, row, text};
 use serde_json::Value;
 
 use crate::rune_ui::model::{CreationRow, GoofRow, InstanceRow};
@@ -480,11 +480,10 @@ fn rename_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
         )),
     );
     out = out.child(
-        text_input(state.input("studio.name"), MD)
+        crate::rune_ui::widgets::single_line(state.input("studio.name"), MD, 32.0)
             .key("studio.name")
             .w_full()
             .min_w(0.0)
-            .h(32.0)
             .px(8.0)
             .radius(ROW_RADIUS)
             .fill(pal.bg_base)
@@ -632,11 +631,10 @@ fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
     if !active {
         let placeholder = "e.g. make the winner's name bigger and clear it after 10s";
         out = out.child(
-            text_input(&state.composer, MD)
+            crate::rune_ui::widgets::text_area(&state.composer, 56.0)
                 .key("studio.change")
                 .w_full()
                 .min_w(0.0)
-                .min_h(56.0)
                 .max_h(140.0)
                 .px(8.0)
                 .py(6.0)

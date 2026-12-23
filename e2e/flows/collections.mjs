@@ -2,7 +2,7 @@ import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { WsClient } from "../lib/ws.mjs";
 import { repoRoot, startDesktop } from "../lib/desktop.mjs";
-import { assert, assertEqual, assertNoOverflow, expectRpcError, waitFor } from "../lib/util.mjs";
+import { assert, assertEqual, assertFieldCentered, assertNoOverflow, expectRpcError, waitFor } from "../lib/util.mjs";
 
 export default async function run() {
   const d = await startDesktop();
@@ -43,6 +43,13 @@ export default async function run() {
     await click("Open Prize Wheel");
     const ready = await screen("default slices", s => entry(s, 4));
     assertNoOverflow(ready, "Wheel settings");
+    await assertFieldCentered(d, entry(ready, 2).key);
+    await click("Rename");
+    await screen("rename goof", s => s.texts.includes("Rename goof"));
+    await assertFieldCentered(d, "studio.name");
+    await d.rpc("ui.setInput", { key: "studio.name", value: "Призовой круг" });
+    await assertFieldCentered(d, "studio.name");
+    await click("Cancel name");
     assert(button(ready, "Move Wheel slices 1 up").disabled, "first slice stays in bounds");
     assert(button(ready, "Move Wheel slices 4 down").disabled, "last slice stays in bounds");
     await click("Remove Wheel slices 3");

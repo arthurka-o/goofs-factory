@@ -15,6 +15,10 @@ use super::{Bridge, Ui, WINDOW};
 
 /// One request answered by the headless UI thread.
 enum Request {
+    FieldInk {
+        key: String,
+        reply: Sender<Result<Value, String>>,
+    },
     Snapshot {
         wait_ms: u64,
         reply: Sender<Result<Value, String>>,
@@ -136,6 +140,9 @@ pub fn start(
             let _ = ready.send(snapshot(&mut rt, 20));
             loop {
                 match receiver.recv_timeout(Duration::from_millis(16)) {
+                    Ok(Request::FieldInk { key, reply }) => {
+                        let _ = reply.send(field_ink(&mut rt, &key));
+                    }
                     Ok(Request::Snapshot { wait_ms, reply }) => {
                         let _ = reply.send(Ok(snapshot(&mut rt, wait_ms)));
                     }
@@ -193,6 +200,46 @@ pub fn start(
         },
         first,
     ))
+}
+
+fn field_ink(rt: &mut Runtime<Ui>, key: &str) -> Result<Value, String> {
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    if !rt
+        .elements()
+        .iter()
+        .any(|e| e.key.as_deref() == Some(key) && e.role == "textbox")
+    {
+        return Err(format!("missing textbox: {key}"));
+    }
+    let pixels = rt.capture_subtree_pixels(key)?;
+    pixels
+        .with_rgba(|w, h, bytes| {
+            if w < 24 || h < 8 {
+                return None;
+            }
+            let stride = w as usize * 4;
+            let bg = &bytes[(h as usize / 2 * stride + 16)..][..3];
+            // Ignore the border, rounded corners and thin caret; report margins only, never pixels.
+            let mut rows = bytes
+                .chunks_exact(stride)
+                .enumerate()
+                .filter_map(|(y, row)| {
+                    if y < 2 || y + 2 >= h as usize {
+                        return None;
+                    }
+                    let (pixels, _) = row.as_chunks::<4>();
+                    let mut ink = pixels[6..pixels.len() - 6].iter().filter(|px| {
+                        px[3] > 128 && px[..3].iter().zip(bg).any(|(a, b)| a.abs_diff(*b) > 40)
+                    });
+                    ink.nth(2).map(|_| y)
+                });
+            let top = rows.next()?;
+            let bottom = h as usize - 1 - rows.next_back()?;
+            Some(json!({"top":top,"bottom":bottom,"height":h}))
+        })
+        .flatten()
+        .ok_or_else(|| format!("no measurable text in {key}"))
 }
 
 fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
@@ -873,6 +920,25 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
                 start(state.clone(), runtime).map_err(|error| RpcError::new("ui_error", error))?;
             *guard = Some(handle_new);
             Ok(first)
+        });
+    }
+    {
+        let handle = handle.clone();
+        registry.register("ui.fieldInk", move |params| {
+            let key = params
+                .as_ref()
+                .and_then(|v| v.get("key"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| RpcError::new("invalid_request", "key is required"))?;
+            let guard = handle.lock().expect("headless ui lock");
+            let ui = guard
+                .as_ref()
+                .ok_or_else(|| RpcError::new("not_configured", "start the headless UI first"))?;
+            ui.request(|reply| Request::FieldInk {
+                key: key.to_owned(),
+                reply,
+            })
+            .map_err(|error| RpcError::new("ui_error", error))
         });
     }
     {

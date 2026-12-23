@@ -2,7 +2,7 @@ import { cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { repoRoot, startDesktop } from "../lib/desktop.mjs";
-import { assert, assertEqual, assertNoOverflow, sha256Hex, waitFor } from "../lib/util.mjs";
+import { assert, assertEqual, assertFieldCentered, assertNoOverflow, sha256Hex, waitFor } from "../lib/util.mjs";
 import { buildZip, readZip } from "../lib/zip.mjs";
 
 // Seeds an OBS stream stop Studio and opens a manual review candidate. It runs on an
@@ -197,6 +197,7 @@ export default async function run() {
     assert(palette.palette === true && palette.texts.join("\n").includes("Go to Settings"), "the configured Rune keyboard shortcut opens the command palette");
     assert(palette.paletteQuery === "" && palette.paletteSelected === 0 && palette.paletteResults > 1, "the palette opens with a clean query and the first row selected");
     assert(palette.focusedKey === "palette.input", "the palette autofocuses its search field");
+    await assertFieldCentered(desktop, "palette.input");
     for (const group of ["Commands", "Goofs", "Instances", "Settings", "Integrations"]) {
       assert(palette.texts.includes(group), "the palette groups results including " + group);
     }

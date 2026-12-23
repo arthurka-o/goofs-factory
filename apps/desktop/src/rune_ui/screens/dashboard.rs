@@ -1,11 +1,11 @@
 //! The dashboard: the workspace landing page.
 
 use crate::rune_ui::i18n::{message, tr};
-use rune::{El, Icon, Key, TextStyle, col, el, row, text, text_input};
+use rune::{El, Icon, Key, TextStyle, col, el, row, text};
 
 use crate::rune_ui::cards::{self, CONTENT_MAX_W, CardData, GRID_GAP, PAGE_PAD_X};
 use crate::rune_ui::model::MAX_GOOFS;
-use crate::rune_ui::theme::{MD, Pal, ROW_RADIUS, Tone};
+use crate::rune_ui::theme::{Pal, ROW_RADIUS, Tone};
 use crate::rune_ui::widgets::{Clickable, IconName, icon_color};
 use crate::rune_ui::{Layout, Ui};
 
@@ -53,11 +53,10 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         .fill(pal.layer1)
         .border(1.0, pal.border_base)
         .child(
-            text_input(&state.dashboard_prompt, MD)
+            crate::rune_ui::widgets::text_area(&state.dashboard_prompt, 74.0)
                 .key("dashboard.prompt")
                 .w_full()
                 .min_w(0.0)
-                .min_h(74.0)
                 .max_h(74.0)
                 .px(4.0)
                 .py(2.0)

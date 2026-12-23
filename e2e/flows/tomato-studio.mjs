@@ -2,7 +2,7 @@ import { cpSync, writeFileSync, mkdirSync, mkdtempSync, readFileSync, symlinkSyn
 import { join } from "node:path";
 import { launchBrowser } from "../lib/browser.mjs";
 import { ensureResourcesStaged, repoRoot, startDesktop } from "../lib/desktop.mjs";
-import { assert, assertNoOverflow, expectRpcError, waitFor } from "../lib/util.mjs";
+import { assert, assertFieldCentered, assertNoOverflow, expectRpcError, waitFor } from "../lib/util.mjs";
 
 function linkedProfile() {
   if (process.platform !== "linux") return undefined;
@@ -190,6 +190,7 @@ export default async function run() {
       assert(field, "editable " + id);
       await set(field.key,value);
     };
+    await assertFieldCentered(d, editor.elements.find(e => e.key?.endsWith(".chat_command")).key);
     await edit("chat_command","bad command");
     await click("Save changes");
     await screen("invalid command refused", s => s.toasts.some(t => t.title === "Settings not saved" && t.detail.includes("!")));
@@ -246,6 +247,7 @@ export default async function run() {
     await click("VIP");
     await click("Done");
     await set("practice.message","!tomato");
+    await assertFieldCentered(d, "practice.message");
     await click("Send test message");
     await screen("old command tried", s => s.texts.includes("!tomato"));
     await click("Send example");
