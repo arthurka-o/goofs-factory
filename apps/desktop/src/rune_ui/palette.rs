@@ -1,5 +1,6 @@
 //! The modal command palette: grouped fuzzy results over goofs, instances and pages.
 
+use crate::rune_ui::i18n::{message, tr};
 use rune::{El, Key, KeyEvent, Tx, col, el, row, text, text_input};
 
 use crate::desktop::placement::PlacementAction;
@@ -100,29 +101,29 @@ fn settings_pages() -> [SettingsPage; 11] {
 fn all_entries(state: &Ui) -> Vec<Entry> {
     let mut entries = Vec::new();
     for (label, shortcut, action) in [
-        ("Go to Dashboard", None, Action::Goto(Screen::Dashboard)),
-        ("Go to Workbench", None, Action::Goto(Screen::Workbench)),
-        ("Go to Library", None, Action::Goto(Screen::Library)),
-        ("Go to Goof Studio", None, Action::Goto(Screen::Studio)),
-        ("Open alerts", None, Action::OpenAlerts),
+        (tr("Go to Dashboard"), None, Action::Goto(Screen::Dashboard)),
+        (tr("Go to Workbench"), None, Action::Goto(Screen::Workbench)),
+        (tr("Go to Library"), None, Action::Goto(Screen::Library)),
+        (tr("Go to Goof Studio"), None, Action::Goto(Screen::Studio)),
+        (tr("Open alerts"), None, Action::OpenAlerts),
         (
-            "Go to Settings",
+            tr("Go to Settings"),
             Some(state.shortcut_label(KEY_SHORTCUT_SETTINGS)),
             Action::Goto(Screen::Settings),
         ),
         (
-            "New goof",
+            tr("New goof"),
             Some(state.shortcut_label(KEY_SHORTCUT_NEW_GOOF)),
             Action::NewGoof,
         ),
         (
-            "Reload the panels",
+            tr("Reload the panels"),
             None,
             Action::Command(Command::PanelReload),
         ),
-        ("Toggle the appearance", None, Action::ToggleTheme),
+        (tr("Toggle the appearance"), None, Action::ToggleTheme),
         (
-            "Quit Goofs Factory",
+            tr("Quit Goofs Factory"),
             Some(state.shortcut_label(KEY_SHORTCUT_QUIT)),
             Action::Quit,
         ),
@@ -135,19 +136,19 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
     }
     for (label, workspace, detail) in [
         (
-            "Configure goof",
+            tr("Configure goof"),
             Workspace::Configure,
-            "Studio · configure and check the focused goof",
+            tr("Studio · configure and check the focused goof"),
         ),
         (
-            "Go to Rehearse",
+            tr("Go to Rehearse"),
             Workspace::Rehearse,
-            "Studio · try a private simulated copy",
+            tr("Studio · try a private simulated copy"),
         ),
         (
-            "Go to Live",
+            tr("Go to Live"),
             Workspace::Live,
-            "Studio · operate the focused goof",
+            tr("Studio · operate the focused goof"),
         ),
     ] {
         entries.push(
@@ -167,26 +168,28 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
             Entry::new(
                 "Commands",
                 if visible {
-                    "Show events only"
+                    tr("Show events only")
                 } else {
-                    "Show all live chat"
+                    tr("Show all live chat")
                 },
                 Action::SetChatVisible(!visible),
             )
-            .detail("Live · Chat & activity")
+            .detail(tr("Live · Chat & activity"))
             .keywords("chat twitch live optional hide show"),
         );
     }
 
     for goof in &state.snapshot.goofs {
-        let detail = format!(
+        let detail = message(
             "Open goof · {} · {}",
-            if goof.origin == "workspace" {
-                "workspace"
-            } else {
-                "curated"
-            },
-            goof.version
+            &[
+                &if goof.origin == "workspace" {
+                    "workspace"
+                } else {
+                    "curated"
+                },
+                &goof.version,
+            ],
         );
         entries.push(
             Entry::new(
@@ -208,33 +211,33 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
         entries.push(
             Entry::new(
                 "Instances",
-                format!("Open {name}"),
+                message("Open {name}", &[&name]),
                 Action::OpenInstance {
                     instance_id: instance.id.clone(),
                     goof_id: instance.goof_id.clone(),
                 },
             )
-            .detail(format!("Instance · {}", instance.status))
+            .detail(message("Instance · {}", &[&tr(&instance.status)]))
             .keywords("instance open studio control live"),
         );
         if instance.status == "running" {
             entries.push(
                 Entry::new(
                     "Instances",
-                    format!("Stop {name}"),
+                    message("Stop {name}", &[&name]),
                     Action::StopInstance(instance.id.clone()),
                 )
-                .detail(format!("Instance · {}", instance.status))
+                .detail(message("Instance · {}", &[&tr(&instance.status)]))
                 .keywords("instance stop live"),
             );
         } else {
             entries.push(
                 Entry::new(
                     "Instances",
-                    format!("Start {name}"),
+                    message("Start {name}", &[&name]),
                     Action::StartInstance(instance.goof_id.clone(), instance.id.clone()),
                 )
-                .detail(format!("Instance · {}", instance.status))
+                .detail(message("Instance · {}", &[&tr(&instance.status)]))
                 .keywords("instance start live"),
             );
         }
@@ -249,19 +252,19 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
                 entries.push(
                     Entry::new(
                         "Instances",
-                        format!("Open overlay {name}"),
+                        message("Open overlay {name}", &[&name]),
                         Action::OpenOverlay(instance.id.clone()),
                     )
-                    .detail("Instance · open the overlay URL")
+                    .detail(tr("Instance · open the overlay URL"))
                     .keywords("instance overlay browser open"),
                 );
                 entries.push(
                     Entry::new(
                         "Instances",
-                        format!("Copy overlay URL {name}"),
+                        message("Copy overlay URL {name}", &[&name]),
                         Action::CopyText(instance.overlay_url.clone()),
                     )
-                    .detail("Instance · copy the browser source URL")
+                    .detail(tr("Instance · copy the browser source URL"))
                     .keywords("instance overlay url copy browser source"),
                 );
             }
@@ -269,20 +272,20 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
                 entries.push(
                     Entry::new(
                         "Instances",
-                        format!("Disarm stream stop {name}"),
+                        message("Disarm stream stop {name}", &[&name]),
                         Action::DisarmStreamStop(instance.id.clone()),
                     )
-                    .detail("Instance · cancel the armed stream stop")
+                    .detail(tr("Instance · cancel the armed stream stop"))
                     .keywords("instance stream stop disarm obs"),
                 );
             } else if instance.can_arm_stream_stop {
                 entries.push(
                     Entry::new(
                         "Instances",
-                        format!("Arm stream stop {name}"),
+                        message("Arm stream stop {name}", &[&name]),
                         Action::ArmStreamStop(instance.id.clone()),
                     )
-                    .detail("Instance · allow one OBS stream stop")
+                    .detail(tr("Instance · allow one OBS stream stop"))
                     .keywords("instance stream stop arm obs"),
                 );
             }
@@ -296,16 +299,16 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
                     Entry::new(
                         "Instances",
                         if instance.placement.following {
-                            format!("Stop OBS placement {name}")
+                            message("Stop OBS placement {name}", &[&name])
                         } else {
-                            format!("Choose OBS source {name}")
+                            message("Choose OBS source {name}", &[&name])
                         },
                         Action::Placement {
                             instance_id: instance.id.clone(),
                             action,
                         },
                     )
-                    .detail("Instance · overlay placement in OBS")
+                    .detail(tr("Instance · overlay placement in OBS"))
                     .keywords("instance placement obs source browser follow"),
                 );
             }
@@ -316,10 +319,10 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
         entries.push(
             Entry::new(
                 "Settings",
-                format!("Settings: {}", page.label()),
+                message("Settings: {}", &[&page.label()]),
                 Action::GotoSettings(page),
             )
-            .detail("Open settings page")
+            .detail(tr("Open settings page"))
             .keywords("settings preferences configuration"),
         );
     }
@@ -327,91 +330,95 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
     let integrations = &state.snapshot.integrations;
     for (label, keywords, page, detail) in [
         (
-            "Open OBS settings",
+            tr("Open OBS settings"),
             "obs streaming studio websocket",
             SettingsPage::Obs,
-            format!(
+            message(
                 "Integration · OBS {}",
-                if integrations.obs.online {
-                    "online"
+                &[&if integrations.obs.online {
+                    tr("online")
                 } else {
-                    "offline"
-                }
+                    tr("offline")
+                }],
             ),
         ),
         (
-            "Open Twitch settings",
+            tr("Open Twitch settings"),
             "twitch chat channel oauth",
             SettingsPage::Twitch,
-            format!(
+            message(
                 "Integration · Twitch {}",
-                if integrations.twitch.connected {
-                    "connected"
+                &[&if integrations.twitch.connected {
+                    tr("connected")
                 } else {
-                    "not connected"
-                }
+                    tr("not connected")
+                }],
             ),
         ),
         (
-            "Open Library & Updates",
+            tr("Open Library & Updates"),
             "library sync updates release curated",
             SettingsPage::Updates,
-            "Integration · curated library and updates".to_string(),
+            tr("Integration · curated library and updates").to_string(),
         ),
         (
-            "Open AI service",
+            tr("Open AI service"),
             "ai service managed direct minimax deepseek flash api key credentials model provider account managed self-hosted sign in sign out",
             SettingsPage::Models,
             if integrations.llm.mode.eq_ignore_ascii_case("managed") {
-                format!(
+                message(
                     "AI · Managed MiniMax {} · {}",
-                    integrations.llm.model,
-                    if integrations.server.connected {
-                        "signed in"
-                    } else {
-                        "signed out"
-                    }
+                    &[
+                        &integrations.llm.model,
+                        &if integrations.server.connected {
+                            tr("signed in")
+                        } else {
+                            tr("signed out")
+                        },
+                    ],
                 )
             } else {
-                format!(
+                message(
                     "AI · Direct MiniMax {} · {}",
-                    integrations.llm.model,
-                    if integrations.llm.key_set {
-                        "key stored"
-                    } else {
-                        "no key"
-                    }
+                    &[
+                        &integrations.llm.model,
+                        &if integrations.llm.key_set {
+                            tr("key stored")
+                        } else {
+                            tr("no key")
+                        },
+                    ],
                 )
             },
         ),
         (
-            "Open TTS settings",
+            tr("Open TTS settings"),
             "tts text to speech voice local model download piper kokoro offline speech",
             SettingsPage::Tts,
             match integrations.tts.mode.as_str() {
-                "local" => format!(
+                "local" => message(
                     "Integration · local {}",
-                    integrations
+                    &[&integrations
                         .tts_local
                         .active_name
                         .as_deref()
-                        .unwrap_or("no model installed")
+                        .unwrap_or(tr("no model installed"))],
                 ),
-                "byok" => format!("Integration · API key {}", integrations.tts.vendor),
-                _ => "Integration · managed gateway".to_string(),
+                "byok" => message("Integration · API key {}", &[&integrations.tts.vendor]),
+                _ => tr("Integration · managed gateway").to_string(),
             },
         ),
         (
-            "Open Local service",
+            tr("Open Local service"),
             "local service port pairing rotate capability overlay",
             SettingsPage::Service,
-            format!("Integration · {}", integrations.service.url),
+            message("Integration · {}", &[&integrations.service.url]),
         ),
         (
-            "Open Extensions",
+            tr("Open Extensions"),
             "extensions packs consent install",
             SettingsPage::Extensions,
-            "Integration · extension packs".to_string(),
+            tr("Integration · extension packs").to_string(),
         ),
     ] {
         entries.push(
@@ -425,7 +432,7 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
 }
 
 fn subsequence_score(query: &str, text: &str) -> Option<i32> {
-    let mut chars = text.char_indices();
+    let mut chars = text.chars().enumerate();
     let mut last: Option<usize> = None;
     let mut score = 0i32;
     for qc in query.chars().filter(|c| !c.is_whitespace()) {
@@ -458,7 +465,7 @@ fn score(query: &str, entry: &Entry) -> Option<i32> {
         return Some(1000);
     }
     if label.starts_with(query) {
-        return Some(920 - label.len().min(80) as i32);
+        return Some(920 - label.chars().count().min(80) as i32);
     }
     if label
         .split(|c: char| c.is_whitespace() || c == ':' || c == '-')
@@ -467,11 +474,11 @@ fn score(query: &str, entry: &Entry) -> Option<i32> {
         return Some(880);
     }
     if let Some(at) = label.find(query) {
-        return Some(820 - at.min(80) as i32);
+        return Some(820 - label[..at].chars().count().min(80) as i32);
     }
     let combined = format!(
         "{} {} {} {} {}",
-        entry.group.to_lowercase(),
+        tr(entry.group).to_lowercase(),
         label,
         entry.detail.as_deref().unwrap_or_default().to_lowercase(),
         entry.keywords.to_lowercase(),
@@ -481,6 +488,10 @@ fn score(query: &str, entry: &Entry) -> Option<i32> {
 }
 
 fn filtered(state: &Ui) -> Vec<Entry> {
+    super::i18n::with_language(state.snapshot.profile.language, || localized_results(state))
+}
+
+fn localized_results(state: &Ui) -> Vec<Entry> {
     let query = state.palette_query.text.trim().to_lowercase();
     let entries = all_entries(state);
     let mut out = Vec::new();
@@ -564,9 +575,9 @@ fn run(state: &mut Ui, entry: &Entry, tx: &mut Tx) {
         }
         Action::ArmStreamStop(instance_id) => {
             state.open_confirm(
-                "Arm stream stop for this goof?",
-                "This goof can end your live OBS broadcast once. This can’t be undone.",
-                "Arm stream stop",
+                tr("Arm stream stop for this goof?"),
+                tr("This goof can end your live OBS broadcast once. This can’t be undone."),
+                tr("Arm stream stop"),
                 format!("stream-stop:{instance_id}"),
                 Command::InstanceStreamStop {
                     instance_id: instance_id.clone(),
@@ -685,7 +696,7 @@ pub fn view(state: &Ui, pal: &Pal, win_w: f32, win_h: f32) -> (El, El) {
                     .h(30.0)
                     .px(8.0)
                     .items_center()
-                    .child(text(entry.group).font(GROUP).color(pal.text_faint)),
+                    .child(text(tr(entry.group)).font(GROUP).color(pal.text_faint)),
             );
         }
         let active = index == selected;
@@ -741,7 +752,7 @@ pub fn view(state: &Ui, pal: &Pal, win_w: f32, win_h: f32) -> (El, El) {
         }));
     }
     if empty_list {
-        list = list.child(empty(pal, "No result matches the search"));
+        list = list.child(empty(pal, tr("No result matches the search")));
     }
 
     let input = text_input(&state.palette_query, UI)
@@ -755,9 +766,9 @@ pub fn view(state: &Ui, pal: &Pal, win_w: f32, win_h: f32) -> (El, El) {
         .fill(pal.layer1)
         .border(1.0, pal.border_base)
         .color(pal.text)
-        .placeholder("Search goofs, commands and settings", pal.text_faint)
+        .placeholder(tr("Search goofs, commands and settings"), pal.text_faint)
         .role("textbox")
-        .label("Search goofs, commands and settings")
+        .label(tr("Search goofs, commands and settings"))
         .focus_ring(2.0, 1.0, pal.border_focus)
         .autofocus()
         .on_edit(|s: &mut Ui| &mut s.palette_query)
@@ -785,11 +796,11 @@ pub fn view(state: &Ui, pal: &Pal, win_w: f32, win_h: f32) -> (El, El) {
         .flex_wrap()
         .child(keycap(pal, "↑"))
         .child(keycap(pal, "↓"))
-        .child(text("Navigate").font(UI_SMALL).color(pal.text_faint))
+        .child(text(tr("Navigate")).font(UI_SMALL).color(pal.text_faint))
         .child(keycap(pal, "Enter"))
-        .child(text("Open").font(UI_SMALL).color(pal.text_faint))
+        .child(text(tr("Open")).font(UI_SMALL).color(pal.text_faint))
         .child(keycap(pal, "Esc"))
-        .child(text("Close").font(UI_SMALL).color(pal.text_faint));
+        .child(text(tr("Close")).font(UI_SMALL).color(pal.text_faint));
 
     let width = (win_w - 32.0).clamp(0.0, PALETTE_W);
     let height = (win_h - 96.0).clamp(0.0, PALETTE_H);
@@ -806,7 +817,7 @@ pub fn view(state: &Ui, pal: &Pal, win_w: f32, win_h: f32) -> (El, El) {
     let dialog = col()
         .key("palette-dialog")
         .role("dialog")
-        .label("Command palette")
+        .label(tr("Command palette"))
         .absolute(left, top)
         .w(width)
         .h(height)

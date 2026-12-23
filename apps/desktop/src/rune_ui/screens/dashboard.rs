@@ -1,5 +1,6 @@
 //! The dashboard: the workspace landing page.
 
+use crate::rune_ui::i18n::{message, tr};
 use rune::{El, Icon, Key, TextStyle, col, el, row, text, text_input};
 
 use crate::rune_ui::cards::{self, CONTENT_MAX_W, CardData, GRID_GAP, PAGE_PAD_X};
@@ -40,7 +41,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         .fill(submit_bg)
         .hover(pal.hover)
         .press(pal.pressed)
-        .clickable(pal, "Build it")
+        .clickable(pal, tr("Build it"))
         .child(icon_color(IconName::ArrowUp, 16.0, submit_ink))
         .on_press(|s: &mut Ui| s.build_goof());
     let prompt = col()
@@ -65,11 +66,11 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                 .border(1.0, pal.layer1)
                 .color(pal.text)
                 .placeholder(
-                    "What viewers type, what appears on stream, what it sounds like",
+                    tr("What viewers type, what appears on stream, what it sounds like"),
                     pal.text_faint,
                 )
                 .role("textbox")
-                .label("Describe the goof you want")
+                .label(tr("Describe the goof you want"))
                 .focus_ring(2.0, 1.0, pal.border_focus)
                 .on_edit(|s: &mut Ui| &mut s.dashboard_prompt)
                 .on_input_key(|s: &mut Ui, event, _tx| {
@@ -95,7 +96,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         .min_w(0.0)
         .gap(8.0)
         .child(
-            text("Hello! Ask me to create something for you")
+            text(tr("Hello! Ask me to create something for you"))
                 .font(HERO_TITLE)
                 .color(pal.text)
                 .min_w(0.0)
@@ -137,11 +138,11 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                 .iter()
                 .any(|instance| instance.goof_id == goof.id && instance.status == "running");
             let label = if running {
-                "Running".to_string()
+                tr("Running").to_string()
             } else if goof.lineage.is_some() {
-                "Forked".to_string()
+                tr("Forked").to_string()
             } else {
-                "Created".to_string()
+                tr("Created").to_string()
             };
             cards::goof_card(
                 pal,
@@ -180,7 +181,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                 name: goof.name.clone(),
                 description: cards::snippet(&goof.description, 78),
                 version: goof.version.clone(),
-                label: "Curated".to_string(),
+                label: tr("Curated").to_string(),
                 tone: Tone::Muted,
             },
         ));
@@ -191,7 +192,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         }
         let index = feed_cards.len();
         let label = if item.channel.is_empty() || item.channel == "curated" {
-            "Library".to_string()
+            tr("Library").to_string()
         } else {
             item.channel.clone()
         };
@@ -203,7 +204,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
             &CardData {
                 id: item.id.clone(),
                 name: cards::pretty_id(&item.id),
-                description: "Curated goof from the server library".to_string(),
+                description: tr("Curated goof from the server library").to_string(),
                 version: item.version.clone(),
                 label,
                 tone: Tone::Muted,
@@ -221,7 +222,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
     if your_cards.is_empty() {
         your_grid = your_grid.child(cards::empty_hint(
             pal,
-            "Nothing yet. Describe a goof above and it appears here.",
+            tr("Nothing yet. Describe a goof above and it appears here."),
         ));
     } else {
         your_grid = your_grid.children(your_cards);
@@ -237,7 +238,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
     if feed_cards.is_empty() {
         feed_grid = feed_grid.child(cards::empty_hint(
             pal,
-            "Curated goofs from the library will show up here.",
+            tr("Curated goofs from the library will show up here."),
         ));
     } else {
         feed_grid = feed_grid.children(feed_cards);
@@ -270,9 +271,9 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                 .gap(10.0)
                 .child(cards::section_header(
                     pal,
-                    "Your goofs",
+                    tr("Your goofs"),
                     if your_count > 0 {
-                        Some(format!("{your_count} goofs"))
+                        Some(message("{your_count} goofs", &[&your_count]))
                     } else {
                         None
                     },
@@ -285,7 +286,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                 .w_full()
                 .min_w(0.0)
                 .gap(10.0)
-                .child(cards::section_header(pal, "Goofs for you", None))
+                .child(cards::section_header(pal, tr("Goofs for you"), None))
                 .child(feed_grid),
         );
 

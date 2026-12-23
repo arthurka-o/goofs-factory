@@ -159,6 +159,7 @@ pub struct ProfileRow {
     pub live: bool,
     pub version: String,
     pub theme: String,
+    pub language: super::i18n::Language,
     pub sidebar_collapsed: bool,
     pub shortcuts: Vec<ShortcutRow>,
 }
@@ -822,6 +823,7 @@ fn profile_row(ctx: &CoreCtx) -> ProfileRow {
         live: ctx.live,
         version: crate::build_info::VERSION.to_string(),
         theme: setting_or(ctx, KEY_THEME, "system"),
+        language: super::i18n::Language::from_code(&setting_or(ctx, super::i18n::KEY, "en")),
         sidebar_collapsed: setting_or(ctx, KEY_SIDEBAR, "false") == "true",
         shortcuts: crate::rune_ui::shortcuts::rows(ctx),
     }

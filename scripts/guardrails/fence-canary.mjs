@@ -11,7 +11,10 @@ const fail = (message) => {
 };
 const RUNE_REV = "ea3b36fa0ac1277c6a35733481398c9e045311f8";
 
+const catalog = "apps/desktop/src/rune_ui/locales/ru/common.json";
 const cleanFiles = {
+  "apps/desktop/src/rune_ui/i18n.rs": 'include_str!("locales/ru/common.json")\n',
+  [catalog]: JSON.stringify({ "Open {}": "Открыть {}" }, null, 2) + "\n",
   "Cargo.toml": '[workspace.dependencies]\nrune = { git = "https://github.com/anomalyco/rune", rev = "' + RUNE_REV + '" }\n',
   "pnpm-workspace.yaml": 'packages:\n  - "packages/*"\n',
   "README.md": "# Clean control\n",
@@ -27,6 +30,9 @@ const cleanFiles = {
 };
 
 const guardrailPlants = {
+  "locales.mjs": [
+    { name: "missing placeholder", files: { [catalog]: JSON.stringify({ "Open {}": "Открыть" }, null, 2) + "\n" }, message: "preserve placeholders" },
+  ],
   "boundaries.mjs": [
     { name: "desktop package.json", files: { "apps/desktop/package.json": "{}\n" }, message: "apps/desktop must not have a Node package.json" },
     { name: "desktop TypeScript", files: { "apps/desktop/src/main.ts": "export const bad = true;\n" }, message: "Rust app workspaces must not contain TypeScript source" },

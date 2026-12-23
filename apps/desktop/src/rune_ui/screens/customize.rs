@@ -1,5 +1,6 @@
 //! The creation view: one goof being described, approved and built from the Dashboard prompt.
 
+use crate::rune_ui::i18n::{message, tr};
 use rune::{El, col, el, row, text, text_input};
 use serde_json::Value;
 
@@ -19,9 +20,9 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let job = job.clone();
     let mut body = col().w_full().min_w(0.0).gap(10.0);
     let title = if job.mode == "revise" {
-        "Updating your goof"
+        tr("Updating your goof")
     } else {
-        "Creating your goof"
+        tr("Creating your goof")
     };
     let mut header = col()
         .w_full()
@@ -53,8 +54,8 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         && !job.is_open()
         && let Some(goof_id) = job.goof_id.clone()
     {
-        meta =
-            meta.child(button(pal, "Open goof").on_press(move |s: &mut Ui| s.open_goof(&goof_id)));
+        meta = meta
+            .child(button(pal, tr("Open goof")).on_press(move |s: &mut Ui| s.open_goof(&goof_id)));
     }
     header = header.child(meta);
     body = body.child(header);
@@ -63,8 +64,8 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         "interpreting" => {
             body = body.child(waiting_card(
                 pal,
-                "Understanding your request…",
-                "Thinking through what could work on your stream.",
+                tr("Understanding your request…"),
+                tr("Thinking through what could work on your stream."),
                 "creation-interpreting",
             ));
         }
@@ -74,8 +75,8 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         "accepting" => {
             body = body.child(waiting_card(
                 pal,
-                "Writing the acceptance tests…",
-                "Every approved sentence gets a scenario the build must pass.",
+                tr("Writing the acceptance tests…"),
+                tr("Every approved sentence gets a scenario the build must pass."),
                 "creation-accepting",
             ));
         }
@@ -83,9 +84,9 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
             body = body.child(waiting_card(
                 pal,
                 if job.stage == "verifying" {
-                    "Checking the build…"
+                    tr("Checking the build…")
                 } else {
-                    "Building your goof…"
+                    tr("Building your goof…")
                 },
                 "The builder works on a private copy; your goof changes when it passes.",
                 "creation-building",
@@ -108,8 +109,8 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         }
         "cancelled" => {
             body = body.child(
-                titled_card(pal, "Cancelled", Some("Nothing was changed.")).child(
-                    button(pal, "Back to Dashboard")
+                titled_card(pal, tr("Cancelled"), Some(tr("Nothing was changed."))).child(
+                    button(pal, tr("Back to Dashboard"))
                         .on_press(|s: &mut Ui| s.goto(Screen::Dashboard)),
                 ),
             );
@@ -117,8 +118,8 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         _ => {
             body = body.child(waiting_card(
                 pal,
-                "Working on it…",
-                "Please wait.",
+                tr("Working on it…"),
+                tr("Please wait."),
                 "creation-working",
             ));
         }
@@ -139,16 +140,15 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
                 .items_center()
                 .child(el().grow(1.0))
                 .child(
-                    neutral_button_state(pal, "Cancel", state.is_pending(&cancel_key)).on_press(
-                        move |s: &mut Ui| {
+                    neutral_button_state(pal, tr("Cancel"), state.is_pending(&cancel_key))
+                        .on_press(move |s: &mut Ui| {
                             s.dispatch(
                                 format!("creation-cancel:{}", cancel_id),
                                 Command::CreationCancel {
                                     job_id: cancel_id.clone(),
                                 },
                             );
-                        },
-                    ),
+                        }),
                 ),
         );
     }
@@ -163,7 +163,7 @@ fn waiting_card(pal: &Pal, title: &str, hint: &str, key: impl Into<String>) -> E
             .gap(8.0)
             .items_center()
             .child(waiting_dots(pal, key))
-            .child(text("Working…").font(UI_SMALL).color(pal.text_muted)),
+            .child(text(tr("Working…")).font(UI_SMALL).color(pal.text_muted)),
     )
 }
 
@@ -178,9 +178,9 @@ fn review_chat(pal: &Pal, job: &CreationRow) -> Vec<El> {
                 continue;
             }
             let (label, tone) = if role == "user" {
-                ("You", Tone::Info)
+                (tr("You"), Tone::Info)
             } else {
-                ("Goofs", Tone::Success)
+                (tr("Goofs"), Tone::Success)
             };
             out.push(
                 col()
@@ -211,15 +211,15 @@ fn feedback_box(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let brainstorming = job.stage == "brainstorming";
     let (action_label, placeholder, input_label) = if brainstorming {
         (
-            "Send reply",
-            "Pick a direction, change it or ask for more ideas",
-            "Reply to the ideas",
+            tr("Send reply"),
+            tr("Pick a direction, change it or ask for more ideas"),
+            tr("Reply to the ideas"),
         )
     } else {
         (
-            "Update goof",
-            "Tell me what else it should do, or what to change",
-            "Tell me what to add or change",
+            tr("Update goof"),
+            tr("Tell me what else it should do, or what to change"),
+            tr("Tell me what to add or change"),
         )
     };
     let feedback_key = format!("creation.feedback.{}", job.id);
@@ -237,7 +237,7 @@ fn feedback_box(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         .child(el().grow(1.0));
     if brainstorming {
         actions = actions.child(
-            neutral_button_state(pal, "Cancel", cancel_pending)
+            neutral_button_state(pal, tr("Cancel"), cancel_pending)
                 .on_press(move |s: &mut Ui| s.creation_cancel(&cancel_id)),
         );
     }
@@ -276,8 +276,10 @@ fn feedback_box(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
 fn brainstorm_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let mut out = titled_card(
         pal,
-        "Explore ideas",
-        Some("Talk it through with me. Nothing is built until you approve a plan."),
+        tr("Explore ideas"),
+        Some(tr(
+            "Talk it through with me. Nothing is built until you approve a plan.",
+        )),
     );
     for message in review_chat(pal, job) {
         out = out.child(message);
@@ -292,14 +294,16 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let mut out = titled_card(
         pal,
         if revision {
-            "Check the change"
+            tr("Check the change")
         } else {
-            "Check what your goof will do"
+            tr("Check what your goof will do")
         },
         Some(if revision {
-            "Tell me in your own words if anything should change, then approve the change."
+            tr("Tell me in your own words if anything should change, then approve the change.")
         } else {
-            "This is what your goof will do. Add or change anything in your own words, then approve to build."
+            tr(
+                "This is what your goof will do. Add or change anything in your own words, then approve to build.",
+            )
         }),
     );
     for message in review_chat(pal, job) {
@@ -308,9 +312,11 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     out = out.child(divider(pal));
     if let Some(visible) = job.viewer_overlay {
         let label = if visible {
-            "This goof draws an overlay. After starting it, choose an OBS source in Studio or position it manually. Goof tests check behaviour, not OBS placement."
+            tr(
+                "This goof draws an overlay. After starting it, choose an OBS source in Studio or position it manually. Goof tests check behaviour, not OBS placement.",
+            )
         } else {
-            "Nothing will appear over the stream."
+            tr("Nothing will appear over the stream.")
         };
         out = out.child(
             text(label)
@@ -348,7 +354,11 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         out = out.child(row_item);
     }
     if !any {
-        out = out.child(status_dot(pal, "No behaviour sentences yet.", Tone::Muted));
+        out = out.child(status_dot(
+            pal,
+            tr("No behaviour sentences yet."),
+            Tone::Muted,
+        ));
     }
     let removed: Vec<_> = job
         .items
@@ -360,7 +370,7 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         for item in removed {
             out = out.child(status_dot(
                 pal,
-                &format!("Removed: {}", item.text),
+                &message("Removed: {}", &[&item.text]),
                 Tone::Muted,
             ));
         }
@@ -373,14 +383,14 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     {
         out = out.child(divider(pal)).child(prose(
             pal,
-            "Check how viewers join. Keep the rule above, or edit it below before approving.",
+            tr("Check how viewers join. Keep the rule above, or edit it below before approving."),
         ));
         let mut choices = row().w_full().gap(8.0).flex_wrap();
         let options = [
-            ("Every message", "Trigger on every chat message."),
+            (tr("Every message"), tr("Trigger on every chat message.")),
             (
-                "Use a command",
-                "Trigger only when someone types !go in chat.",
+                tr("Use a command"),
+                tr("Trigger only when someone types !go in chat."),
             ),
         ];
         for (label, rule) in options {
@@ -404,9 +414,9 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let approve_pending = state.is_pending(&format!("creation-approve:{}", job.id));
     let cancel_pending = state.is_pending(&format!("creation-cancel:{}", job.id));
     let approve_label = if revision {
-        "Approve change"
+        tr("Approve change")
     } else {
-        "Approve & build"
+        tr("Approve & build")
     };
     let draft = !state
         .input_text(&format!("creation.feedback.{}", job.id))
@@ -420,14 +430,14 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         .flex_wrap()
         .child(el().grow(1.0))
         .child(
-            neutral_button_state(pal, "Cancel", cancel_pending).on_press(move |s: &mut Ui| {
+            neutral_button_state(pal, tr("Cancel"), cancel_pending).on_press(move |s: &mut Ui| {
                 s.creation_cancel(&cancel_id);
             }),
         );
     if draft {
         out = out.child(prose(
             pal,
-            "Send your edits or clear the draft before approving.",
+            tr("Send your edits or clear the draft before approving."),
         ));
     } else {
         actions = actions.child(
@@ -440,11 +450,13 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
 
 fn delivered_card(pal: &Pal, job: &CreationRow) -> El {
     let hint = if job.viewer_overlay == Some(true) {
-        "Installed. Rehearse privately in Studio, then start the goof and check Overlay placement."
+        tr(
+            "Installed. Rehearse privately in Studio, then start the goof and check Overlay placement.",
+        )
     } else {
-        "Installed. Open Studio to rehearse privately or start the goof."
+        tr("Installed. Open Studio to rehearse privately or start the goof.")
     };
-    let mut out = titled_card(pal, "Your goof is ready", Some(hint));
+    let mut out = titled_card(pal, tr("Your goof is ready"), Some(hint));
     if let Some(summary) = job.result_text("summary")
         && !summary.trim().is_empty()
     {
@@ -453,8 +465,9 @@ fn delivered_card(pal: &Pal, job: &CreationRow) -> El {
     if let Some(reply) = job.result_text("reply")
         && !reply.trim().is_empty()
     {
-        out = out
-            .child(titled_card(pal, "Answered", Some("Nothing changed.")).child(prose(pal, reply)));
+        out = out.child(
+            titled_card(pal, tr("Answered"), Some(tr("Nothing changed."))).child(prose(pal, reply)),
+        );
     }
     if let Some(caveats) = job.result.get("caveats").and_then(Value::as_array) {
         for caveat in caveats.iter().filter_map(Value::as_str) {
@@ -471,10 +484,10 @@ fn delivered_card(pal: &Pal, job: &CreationRow) -> El {
         .flex_wrap();
     if let Some(goof_id) = job.goof_id.clone() {
         actions = actions
-            .child(button(pal, "Open goof").on_press(move |s: &mut Ui| s.open_goof(&goof_id)));
+            .child(button(pal, tr("Open goof")).on_press(move |s: &mut Ui| s.open_goof(&goof_id)));
     }
     actions = actions.child(
-        neutral_button(pal, "Back to Dashboard")
+        neutral_button(pal, tr("Back to Dashboard"))
             .on_press(move |s: &mut Ui| s.goto(Screen::Dashboard)),
     );
     out.child(actions)
@@ -491,7 +504,7 @@ pub fn outcome_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         let narrow_pending = state.is_pending(&format!("creation-narrow:{}", job.id));
         let cancel_id = job.id.clone();
         let cancel_pending = state.is_pending(&format!("creation-cancel:{}", job.id));
-        let mut out = titled_card(pal, "Part of that is not buildable", None)
+        let mut out = titled_card(pal, tr("Part of that is not buildable"), None)
             .key("creation-narrow-card")
             .min_w(0.0)
             .child(
@@ -517,7 +530,7 @@ pub fn outcome_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
                             .fill(Tone::Warning.fg(pal)),
                     )
                     .child(
-                        text(format!("Left out: {dropped}"))
+                        text(message("Left out: {dropped}", &[&dropped]))
                             .key("creation-narrow-dropped")
                             .font(UI_SMALL)
                             .color(pal.text_muted)
@@ -531,8 +544,8 @@ pub fn outcome_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
             out = out.child(
                 titled_card(
                     pal,
-                    "What can be built",
-                    Some("Use this narrower request instead."),
+                    tr("What can be built"),
+                    Some(tr("Use this narrower request instead.")),
                 )
                 .child(prose(pal, &buildable)),
             );
@@ -546,14 +559,14 @@ pub fn outcome_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
                 .flex_wrap()
                 .child(el().grow(1.0))
                 .child(
-                    neutral_button_state(pal, "Cancel", cancel_pending).on_press(
+                    neutral_button_state(pal, tr("Cancel"), cancel_pending).on_press(
                         move |s: &mut Ui| {
                             s.creation_cancel(&cancel_id);
                         },
                     ),
                 )
                 .child(
-                    button_state(pal, "Use that instead", narrow_pending).on_press(
+                    button_state(pal, tr("Use that instead"), narrow_pending).on_press(
                         move |s: &mut Ui| {
                             s.creation_narrow(&job_id);
                         },
@@ -563,11 +576,11 @@ pub fn outcome_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     }
     let cancel_id = job.id.clone();
     let cancel_pending = state.is_pending(&format!("creation-cancel:{}", job.id));
-    let mut out = titled_card(pal, "We cannot build that", Some(&reason));
+    let mut out = titled_card(pal, tr("We cannot build that"), Some(&reason));
     if !missing.is_empty() {
         out = out.child(status_dot(
             pal,
-            &format!("Missing: {missing}"),
+            &message("Missing: {missing}", &[&missing]),
             Tone::Warning,
         ));
     }
@@ -580,12 +593,15 @@ pub fn outcome_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
             .flex_wrap()
             .child(el().grow(1.0))
             .child(
-                neutral_button_state(pal, "Cancel", cancel_pending).on_press(move |s: &mut Ui| {
-                    s.creation_cancel(&cancel_id);
-                }),
+                neutral_button_state(pal, tr("Cancel"), cancel_pending).on_press(
+                    move |s: &mut Ui| {
+                        s.creation_cancel(&cancel_id);
+                    },
+                ),
             )
             .child(
-                button(pal, "Back to Dashboard").on_press(|s: &mut Ui| s.goto(Screen::Dashboard)),
+                button(pal, tr("Back to Dashboard"))
+                    .on_press(|s: &mut Ui| s.goto(Screen::Dashboard)),
             ),
     )
 }
@@ -594,19 +610,20 @@ fn failed_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let detail = job
         .error
         .clone()
-        .unwrap_or_else(|| "The build did not finish.".to_string());
-    let mut out = titled_card(pal, "That did not finish", Some(&detail));
+        .unwrap_or_else(|| tr("The build did not finish.").to_string());
+    let mut out = titled_card(pal, tr("That did not finish"), Some(&detail));
     if let Some(tag) = job.error_tag.as_deref()
         && tag == "budget_exhausted"
     {
         out = out.child(status_dot(
             pal,
-            "The build ran out of room. Try a smaller change.",
+            tr("The build ran out of room. Try a smaller change."),
             Tone::Warning,
         ));
     }
-    out = out
-        .child(button(pal, "Back to Dashboard").on_press(|s: &mut Ui| s.goto(Screen::Dashboard)));
+    out = out.child(
+        button(pal, tr("Back to Dashboard")).on_press(|s: &mut Ui| s.goto(Screen::Dashboard)),
+    );
     let _ = state;
     out
 }
@@ -618,8 +635,10 @@ fn interrupted_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let cancel_pending = state.is_pending(&format!("creation-cancel:{}", job.id));
     titled_card(
         pal,
-        "The build was interrupted",
-        Some("The app closed before this finished. You can pick it up where it stopped."),
+        tr("The build was interrupted"),
+        Some(tr(
+            "The app closed before this finished. You can pick it up where it stopped.",
+        )),
     )
     .child(
         row()
@@ -630,15 +649,19 @@ fn interrupted_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
             .flex_wrap()
             .child(el().grow(1.0))
             .child(
-                neutral_button_state(pal, "Cancel", cancel_pending).on_press(move |s: &mut Ui| {
-                    s.creation_cancel(&cancel_id);
-                }),
+                neutral_button_state(pal, tr("Cancel"), cancel_pending).on_press(
+                    move |s: &mut Ui| {
+                        s.creation_cancel(&cancel_id);
+                    },
+                ),
             )
-            .child(button_state(pal, "Resume build", resume_pending).on_press(
-                move |s: &mut Ui| {
-                    s.creation_resume(&resume_id);
-                },
-            )),
+            .child(
+                button_state(pal, tr("Resume build"), resume_pending).on_press(
+                    move |s: &mut Ui| {
+                        s.creation_resume(&resume_id);
+                    },
+                ),
+            ),
     )
 }
 
@@ -652,9 +675,9 @@ fn has_id(job: &CreationRow, key: &str, id: &str) -> bool {
 
 fn change_marker(job: &CreationRow, id: &str) -> Option<&'static str> {
     if has_id(job, "addedIds", id) {
-        Some("New")
+        Some(tr("New"))
     } else if has_id(job, "changedIds", id) {
-        Some("Changed")
+        Some(tr("Changed"))
     } else {
         None
     }
@@ -662,19 +685,19 @@ fn change_marker(job: &CreationRow, id: &str) -> Option<&'static str> {
 
 fn stage_label(stage: &str) -> &str {
     match stage {
-        "interpreting" => "Understanding",
-        "brainstorming" => "Ideas",
-        "awaiting_contract" => "Review",
-        "accepting" => "Acceptance",
-        "building" => "Building",
-        "verifying" => "Checking",
-        "done" => "Ready",
-        "answered" => "Answered",
-        "blocked" => "Needs your choice",
-        "failed" => "Failed",
-        "cancelled" => "Cancelled",
-        "interrupted" => "Interrupted",
-        _ => "Working",
+        "interpreting" => tr("Understanding"),
+        "brainstorming" => tr("Ideas"),
+        "awaiting_contract" => tr("Review"),
+        "accepting" => tr("Acceptance"),
+        "building" => tr("Building"),
+        "verifying" => tr("Checking"),
+        "done" => tr("Ready"),
+        "answered" => tr("Answered"),
+        "blocked" => tr("Needs your choice"),
+        "failed" => tr("Failed"),
+        "cancelled" => tr("Cancelled"),
+        "interrupted" => tr("Interrupted"),
+        _ => tr("Working"),
     }
 }
 

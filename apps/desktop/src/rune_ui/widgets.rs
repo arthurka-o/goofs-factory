@@ -176,45 +176,84 @@ impl IconName {
 
     /// The icon that fits a navigation row, button or palette command label.
     pub fn for_label(label: &str) -> Option<Self> {
-        let lower = label.trim().to_ascii_lowercase();
-        let name = match lower.as_str() {
-            "dashboard" | "go to dashboard" => IconName::Dashboard,
-            "workbench" | "go to workbench" => IconName::Workbench,
-            "library" | "go to library" => IconName::Library,
-            "goof studio" | "go to goof studio" => IconName::Studio,
-            "customize ai" | "go to customize ai" => IconName::Customize,
-            "alerts"
-            | "open alerts"
-            | "show alerts"
-            | "needs attention"
-            | "go to needs attention"
-            | "open attention" => IconName::Attention,
-            "settings" | "go to settings" | "open settings" | "open updates" | "ai service"
-            | "open ai service" => IconName::Settings,
-            "+ new goof" | "new goof" => IconName::Plus,
-            "refresh" | "refresh the window" | "check again" | "probe" => IconName::Refresh,
-            "reload the panels" => IconName::Reload,
-            "start" | "run" => IconName::Play,
-            "stop" => IconName::Stop,
-            "open overlay" => IconName::External,
-            "open preview" => IconName::Eye,
-            "build it" => IconName::ArrowUp,
-            "copy url" => IconName::Copy,
-            "edit a copy" => IconName::Copy,
-            "validate" => IconName::Check,
-            "accept" | "accept candidate" | "allow" => IconName::Check,
-            "reject" | "deny" | "rollback (withdraw)" | "withdraw" => IconName::Close,
-            "retry" => IconName::Retry,
-            "import goof" | "install" | "install update" | "download update" => IconName::Import,
-            "export" => IconName::Export,
-            "open" | "open goof" | "open session" | "open studio" | "open the library" => {
-                IconName::External
-            }
-            "toggle the appearance" | "light" => IconName::Sun,
-            "dark" => IconName::Moon,
-            _ => return None,
-        };
-        Some(name)
+        const ICONS: &[(IconName, &[&str])] = &[
+            (IconName::Dashboard, &["Dashboard", "Go to Dashboard"]),
+            (IconName::Workbench, &["Workbench", "Go to Workbench"]),
+            (IconName::Library, &["Library", "Go to Library"]),
+            (IconName::Studio, &["Goof Studio", "Go to Goof Studio"]),
+            (IconName::Customize, &["customize ai", "go to customize ai"]),
+            (
+                IconName::Attention,
+                &[
+                    "Alerts",
+                    "Open alerts",
+                    "show alerts",
+                    "needs attention",
+                    "go to needs attention",
+                    "open attention",
+                ],
+            ),
+            (
+                IconName::Settings,
+                &[
+                    "Settings",
+                    "Go to Settings",
+                    "Open settings",
+                    "Open updates",
+                    "AI service",
+                    "Open AI service",
+                ],
+            ),
+            (IconName::Plus, &["+ new goof", "New goof"]),
+            (
+                IconName::Refresh,
+                &["Refresh", "refresh the window", "Check again", "Probe"],
+            ),
+            (IconName::Reload, &["Reload the panels"]),
+            (IconName::Play, &["Start", "Run"]),
+            (IconName::Stop, &["Stop"]),
+            (IconName::External, &["Open overlay"]),
+            (IconName::Eye, &["Open preview"]),
+            (IconName::ArrowUp, &["Build it"]),
+            (IconName::Copy, &["Copy URL"]),
+            (IconName::Copy, &["edit a copy"]),
+            (IconName::Check, &["Validate"]),
+            (IconName::Check, &["Accept", "accept candidate", "Allow"]),
+            (
+                IconName::Close,
+                &["Reject", "Deny", "rollback (withdraw)", "Withdraw"],
+            ),
+            (IconName::Retry, &["retry"]),
+            (
+                IconName::Import,
+                &[
+                    "Import goof",
+                    "Install",
+                    "Install update",
+                    "Download update",
+                ],
+            ),
+            (IconName::Export, &["Export"]),
+            (
+                IconName::External,
+                &[
+                    "Open",
+                    "Open goof",
+                    "open session",
+                    "Open studio",
+                    "open the library",
+                ],
+            ),
+            (IconName::Sun, &["Toggle the appearance", "Light"]),
+            (IconName::Moon, &["Dark"]),
+        ];
+        let label = label.trim();
+        ICONS.iter().find_map(|(icon, aliases)| {
+            aliases
+                .iter()
+                .any(|key| label.eq_ignore_ascii_case(key) || label == super::i18n::tr(key))
+                .then_some(*icon)
+        })
     }
 }
 

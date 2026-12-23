@@ -10,6 +10,7 @@ mod setup;
 mod studio;
 mod workbench;
 
+use crate::rune_ui::i18n::{message, tr};
 use rune::{El, col, el, row, text};
 
 use super::model::CandidateRow;
@@ -85,14 +86,14 @@ pub fn candidate_preview(state: &Ui, pal: &Pal, candidate: &CandidateRow) -> El 
             .gap(6.0)
             .items_center()
             .flex_wrap()
-            .child(text("Preview").font(UI_SMALL).color(pal.text_muted))
+            .child(text(tr("Preview")).font(UI_SMALL).color(pal.text_muted))
             .child(badge(pal, status, tone)),
     );
     if candidate.preview_states.is_empty() {
         let message = match candidate.preview_status.as_str() {
-            "unavailable" => "No browser preview was captured",
-            "failed" => "The preview capture failed",
-            _ => "No preview state captured",
+            "unavailable" => tr("No browser preview was captured"),
+            "failed" => tr("The preview capture failed"),
+            _ => tr("No preview state captured"),
         };
         return out.child(status_dot(pal, message, tone));
     }
@@ -104,10 +105,10 @@ pub fn candidate_preview(state: &Ui, pal: &Pal, candidate: &CandidateRow) -> El 
     if hidden > 0 {
         let all = hidden == candidate.preview_states.len();
         let title = match (all, hidden) {
-            (true, 1) => "The only preview state is transparent".to_string(),
-            (true, count) => format!("All {count} preview states are transparent"),
-            (false, 1) => "1 transparent preview state hidden".to_string(),
-            (false, count) => format!("{count} transparent preview states hidden"),
+            (true, 1) => tr("The only preview state is transparent").to_string(),
+            (true, count) => message("All {count} preview states are transparent", &[&count]),
+            (false, 1) => tr("1 transparent preview state hidden").to_string(),
+            (false, count) => message("{count} transparent preview states hidden", &[&count]),
         };
         out = out.child(status_dot(pal, &title, Tone::Muted));
     }
@@ -116,7 +117,7 @@ pub fn candidate_preview(state: &Ui, pal: &Pal, candidate: &CandidateRow) -> El 
             continue;
         }
         let label = if preview.label.is_empty() {
-            format!("State {}", index + 1)
+            message("State {}", &[&(index + 1)])
         } else {
             preview.label.clone()
         };
@@ -152,7 +153,7 @@ pub fn candidate_preview(state: &Ui, pal: &Pal, candidate: &CandidateRow) -> El 
                     } else if preview.has_screenshot {
                         "screenshot"
                     } else {
-                        "no screenshot"
+                        tr("no screenshot")
                     },
                     if transparent || !preview.has_screenshot {
                         Tone::Warning
@@ -172,14 +173,14 @@ pub fn candidate_preview(state: &Ui, pal: &Pal, candidate: &CandidateRow) -> El 
                     .fill(pal.bg_base)
                     .border(1.0, pal.border_base)
                     .role("image")
-                    .label(format!("Preview screenshot for {label}"))
+                    .label(message("Preview screenshot for {label}", &[&label]))
                     .pixels_fit(image.pixels(), rune::SurfaceFit::Fit);
                 state_card = state_card.child(frame);
             }
             let candidate_id = candidate.id.clone();
             state_card = state_card.child(
-                neutral_button(pal, "Open preview")
-                    .label(format!("Open preview {label}"))
+                neutral_button(pal, tr("Open preview"))
+                    .label(message("Open preview {label}", &[&label]))
                     .on_press(move |s: &mut Ui| {
                         s.send(Command::GoofOpenPreview {
                             candidate_id: candidate_id.clone(),
@@ -190,7 +191,7 @@ pub fn candidate_preview(state: &Ui, pal: &Pal, candidate: &CandidateRow) -> El 
         } else if !preview.has_screenshot {
             state_card = state_card.child(status_dot(
                 pal,
-                "The preview has no screenshot for this state",
+                tr("The preview has no screenshot for this state"),
                 Tone::Warning,
             ));
         }
@@ -208,7 +209,7 @@ pub fn candidate_preview(state: &Ui, pal: &Pal, candidate: &CandidateRow) -> El 
             }
         }
         if !preview.console.is_empty() {
-            state_card = state_card.child(section(pal, "CONSOLE"));
+            state_card = state_card.child(section(pal, tr("CONSOLE")));
             for line in &preview.console {
                 state_card = state_card.child(
                     text(line.clone())

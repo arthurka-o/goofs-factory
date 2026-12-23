@@ -19,6 +19,13 @@ settings and media. Compare observable effects, panel, overlay and resumed state
 fixtures independent of the candidate compiler. Exercise declined upgrades, interrupted
 activation, permission changes and rollback against the [release policy](Product%20Principles.md#updating-the-app-and-updating-a-goof).
 
+## Desktop languages
+
+Start with the [shared Russian terms](../apps/desktop/src/rune_ui/locales/ru/common.json)
+and [language registry](../apps/desktop/src/rune_ui/i18n.rs). Run
+`node scripts/guardrails/locales.mjs` for catalog checks and
+`node e2e/run.mjs rune-ui` for switching languages and searching commands.
+
 ## Offline QA
 
 Extend the [case runner](../scripts/debug/qa/run.mjs) and [launcher](../e2e/lib/desktop.mjs).
