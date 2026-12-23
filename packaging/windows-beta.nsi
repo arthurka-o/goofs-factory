@@ -26,10 +26,10 @@ SetCompressorDictSize 32
 
 Section
   SetOutPath "${APPDIR}"
-  File "${PACKAGE}/goofs-factory.exe"
+  File "${PACKAGE}\goofs-factory.exe"
 !ifndef EMBEDDED_RESOURCES
   SetOutPath "$INSTDIR\resources"
-  File /r "${PACKAGE}/resources/*"
+  File /r "${PACKAGE}\resources\*"
   SetOutPath "$INSTDIR"
 !endif
   WriteUninstaller "$INSTDIR\Uninstall.exe"
