@@ -157,8 +157,17 @@ pub(super) fn view(state: &Ui, pal: &Pal, width: f32) -> El {
     let header = row()
         .w_full()
         .items_center()
-        .child(text("Goofs Factory").font(H3).color(pal.text))
+        .gap(8.)
+        .child(
+            text("Goofs Factory")
+                .font(H3)
+                .color(pal.text)
+                .min_w(0.)
+                .shrink()
+                .truncate(),
+        )
         .child(el().grow(1.))
+        .child(super::feedback::trigger(state, pal))
         .child(
             neutral_button(pal, language.name()).on_press(move |s: &mut Ui| {
                 s.send(Command::SetSetting {

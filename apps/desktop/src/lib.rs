@@ -28,6 +28,8 @@ pub mod storage;
 #[cfg(feature = "rune-ui")]
 pub mod rune_ui;
 #[cfg(feature = "rune-ui")]
+pub mod telemetry;
+#[cfg(feature = "rune-ui")]
 pub mod updater;
 
 #[cfg(feature = "test-tooling")]

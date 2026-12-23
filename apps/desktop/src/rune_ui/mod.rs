@@ -6,6 +6,7 @@ mod beta;
 #[allow(clippy::disallowed_types)]
 mod bridge;
 mod cards;
+mod feedback;
 #[cfg(feature = "test-tooling")]
 pub mod headless;
 mod i18n;
@@ -17,6 +18,7 @@ mod panel_host;
 mod placement;
 #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
 mod preview;
+mod reports;
 mod screens;
 pub(crate) mod shortcuts;
 mod theme;
@@ -215,6 +217,7 @@ pub struct Ui {
     pub panel_inputs: HashMap<String, TextEdit>,
     /// The inputs of the pages, keyed by field name.
     pub inputs: HashMap<String, TextEdit>,
+    feedback: Option<feedback::Draft>,
     /// The notices the window shows, oldest first.
     pub toasts: Vec<Toast>,
     /// The confirmation the window waits on.
@@ -303,6 +306,7 @@ impl Ui {
             creating_title: None,
             panel_blank: TextEdit::default(),
             panel_inputs: HashMap::new(),
+            feedback: None,
             inputs: HashMap::from([
                 ("library.search".to_string(), TextEdit::default()),
                 ("library.importPath".to_string(), TextEdit::default()),
@@ -360,7 +364,13 @@ impl Ui {
     }
 
     /// Sends one command to the worker.
-    pub fn send(&mut self, command: Command) {
+    pub fn send(&mut self, mut command: Command) {
+        reports::record(&command);
+        if let Command::SubmitReport(report) = &mut command {
+            report
+                .account
+                .clone_from(&self.snapshot.integrations.server.account_id);
+        }
         self.bridge.send(command);
     }
 
@@ -420,12 +430,8 @@ impl Ui {
     /// Records a command as pending; returns false while the same action is locked.
     pub fn begin_action(&mut self, key: impl Into<String>) -> bool {
         let key = key.into();
-        if let Some(entry) = self.pending.get(&key) {
-            let age = self.now - entry.started_at;
-            let locked = age <= PENDING_TIMEOUT && (!entry.settled || age < PENDING_HOLD);
-            if locked {
-                return false;
-            }
+        if self.is_pending(&key) {
+            return false;
         }
         self.pending.insert(
             key,
@@ -441,7 +447,8 @@ impl Ui {
     pub fn is_pending(&self, key: &str) -> bool {
         self.pending.get(key).is_some_and(|entry| {
             let age = self.now - entry.started_at;
-            age <= PENDING_TIMEOUT && (!entry.settled || age < PENDING_HOLD)
+            key == "feedback-submit"
+                || age <= PENDING_TIMEOUT && (!entry.settled || age < PENDING_HOLD)
         })
     }
 
@@ -960,7 +967,7 @@ fn notice_action(title: &str) -> Option<ToastAction> {
 /// Drains the worker events into the window state and expires old notices and locks.
 fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
     state.now = now;
-    let mut changed = false;
+    let mut changed = feedback::poll(state, tx);
     let pending_before = state.pending.len();
     for event in state.bridge.drain() {
         match event {
@@ -993,6 +1000,14 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                 {
                     state.code_copied_until = None;
                 }
+                if state.snapshot.integrations.server.account_id
+                    != snapshot.integrations.server.account_id
+                {
+                    if !state.snapshot.integrations.server.account_id.is_empty() {
+                        feedback::reset(state);
+                    }
+                    reports::clear();
+                }
                 state.snapshot = *snapshot;
                 state.focus = state.snapshot.focus.clone();
                 sync_rename_field(state);
@@ -1005,6 +1020,9 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                 title,
                 detail,
             } => {
+                if level == Level::Error {
+                    reports::push("operation_failed");
+                }
                 let action = notice_action(&title);
                 state.push_toast(level, title, detail, action);
                 changed = true;
@@ -1053,6 +1071,11 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                 placement::reply(state, request, *view, error);
                 changed = true;
             }
+            Event::ReportSubmitted(success) => {
+                state.pending.remove("feedback-submit");
+                feedback::submitted(state, success);
+                changed = true;
+            }
             Event::Settled => {
                 for entry in state.pending.values_mut() {
                     entry.settled = true;
@@ -1068,7 +1091,10 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
     if state.toasts.len() != toasts_before {
         changed = true;
     }
-    state.pending.retain(|_, entry| {
+    state.pending.retain(|key, entry| {
+        if key == "feedback-submit" {
+            return true;
+        }
         let age = now - entry.started_at;
         age <= PENDING_TIMEOUT && (!entry.settled || age < PENDING_HOLD)
     });
@@ -1320,6 +1346,13 @@ fn setup(state: &mut Ui, waker: Waker) {
 
 /// The shortcuts and modal keys of the window.
 fn on_key(state: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if feedback::open(state) {
+        if event.key == Key::Escape {
+            feedback::dismiss(state);
+            return true;
+        }
+        return false;
+    }
     if state.confirm.is_some() {
         if event.key == Key::Escape {
             state.cancel_confirm();

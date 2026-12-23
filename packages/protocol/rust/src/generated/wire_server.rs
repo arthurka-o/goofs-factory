@@ -493,6 +493,76 @@ impl AuthAuthorizeResponse {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct BetaDiagnostics {
+    pub version: String,
+    pub platform: String,
+    pub screen: String,
+    pub events: Vec<String>,
+}
+
+impl BetaDiagnostics {
+    pub fn validate(&self) -> Result<(), ContractError> {
+        check_string(&self.version, "version", 1, 64)?;
+        check_string(&self.platform, "platform", 1, 16)?;
+        check_string(&self.screen, "screen", 1, 48)?;
+        check_array_len(&self.events, "events", 20)?;
+        for item in self.events.iter() {
+            check_string(item, "events", 1, 64)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct BetaReportRequest {
+    pub report_id: String,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screenshot_png: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<BetaDiagnostics>,
+}
+
+impl BetaReportRequest {
+    pub fn validate(&self) -> Result<(), ContractError> {
+        check_string(&self.report_id, "reportId", 1, 36)?;
+        check_string(&self.kind, "kind", 1, 16)?;
+        if let Some(value) = &self.message {
+            check_string(value, "message", 1, 4000)?;
+        }
+        if let Some(value) = &self.screenshot_png {
+            check_array_len(&value, "screenshotPng", 43)?;
+            for item in value.iter() {
+                check_string(item, "screenshotPng", 1, 65536)?;
+            }
+        }
+        if let Some(value) = &self.diagnostics {
+            value
+                .validate()
+                .map_err(|error| error.prefix("diagnostics"))?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct BetaReportResponse {
+    pub report_id: String,
+}
+
+impl BetaReportResponse {
+    pub fn validate(&self) -> Result<(), ContractError> {
+        check_string(&self.report_id, "reportId", 1, 36)?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct BetaTwitchRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invite_code: Option<String>,

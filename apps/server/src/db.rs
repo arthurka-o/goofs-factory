@@ -218,6 +218,18 @@ CREATE TABLE IF NOT EXISTS beta_invites (
   CHECK ((account_id IS NULL) = (twitch_login IS NULL))
 );
 
+CREATE TABLE IF NOT EXISTS beta_reports (
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  report_id UUID NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('feedback', 'crash', 'error')),
+  message TEXT,
+  screenshot_png BYTEA,
+  diagnostics JSONB,
+  created_at_ms BIGINT NOT NULL,
+  PRIMARY KEY (account_id, report_id)
+);
+CREATE INDEX IF NOT EXISTS beta_reports_created ON beta_reports (created_at_ms);
+
 CREATE TABLE IF NOT EXISTS beta_daily_limits (
   singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
   user_limit BIGINT NOT NULL DEFAULT 2000000 CHECK (user_limit BETWEEN 0 AND 9007199254740991),

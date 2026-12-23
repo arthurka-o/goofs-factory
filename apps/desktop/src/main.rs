@@ -32,6 +32,9 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     init_tracing();
+    #[cfg(feature = "rune-ui")]
+    goofs_desktop::telemetry::install_panic_hook();
+    #[cfg(not(feature = "rune-ui"))]
     goofs_desktop::opencode_session::install_panic_hook();
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()

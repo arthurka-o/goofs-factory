@@ -208,6 +208,96 @@
       "additionalProperties": false,
       "maxProperties": 4
     },
+    "BetaDiagnostics": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "platform": {
+          "type": "string",
+          "maxLength": 16,
+          "minLength": 1
+        },
+        "screen": {
+          "type": "string",
+          "maxLength": 48,
+          "minLength": 1
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "maxItems": 20
+        }
+      },
+      "required": [
+        "version",
+        "platform",
+        "screen",
+        "events"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "BetaReportRequest": {
+      "type": "object",
+      "properties": {
+        "reportId": {
+          "type": "string",
+          "maxLength": 36,
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "maxLength": 16,
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 4000,
+          "minLength": 1
+        },
+        "screenshotPng": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 65536,
+            "minLength": 1
+          },
+          "maxItems": 43
+        },
+        "diagnostics": {
+          "$ref": "#/$defs/BetaDiagnostics"
+        }
+      },
+      "required": [
+        "reportId",
+        "kind"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 5
+    },
+    "BetaReportResponse": {
+      "type": "object",
+      "properties": {
+        "reportId": {
+          "type": "string",
+          "maxLength": 36,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "reportId"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 1
+    },
     "BetaTwitchRequest": {
       "type": "object",
       "properties": {

@@ -1186,6 +1186,7 @@ dependencies = [
  "goofs-protocol",
  "hex",
  "libc",
+ "png",
  "rand 0.9.5",
  "reqwest",
  "serde",

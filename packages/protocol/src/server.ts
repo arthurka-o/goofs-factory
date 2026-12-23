@@ -200,6 +200,25 @@ export const BetaTwitchRequest = Schema.Struct({
   inviteCode: Optional(BoundedString(256)),
 }).annotate({ identifier: "BetaTwitchRequest" })
 
+export const BetaDiagnostics = Schema.Struct({
+  version: BoundedString(64),
+  platform: BoundedString(16),
+  screen: BoundedString(48),
+  events: BoundedArray(BoundedString(64), 20),
+}).annotate({ identifier: "BetaDiagnostics" })
+
+export const BetaReportRequest = Schema.Struct({
+  reportId: BoundedString(36),
+  kind: BoundedString(16),
+  message: Optional(BoundedString(4000)),
+  screenshotPng: Optional(BoundedArray(BoundedString(65_536), 43)),
+  diagnostics: Optional(BetaDiagnostics),
+}).annotate({ identifier: "BetaReportRequest" })
+
+export const BetaReportResponse = Schema.Struct({
+  reportId: BoundedString(36),
+}).annotate({ identifier: "BetaReportResponse" })
+
 /** Exchange of an authorization code for a session. */
 export const AuthTokenRequest = Schema.Struct({
   code: BoundedString(512),

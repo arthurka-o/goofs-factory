@@ -646,6 +646,25 @@ export interface AuthAuthorizeResponse {
   readonly codeChallenge: string
 }
 
+export interface BetaDiagnostics {
+  readonly version: string
+  readonly platform: string
+  readonly screen: string
+  readonly events: Array<string>
+}
+
+export interface BetaReportRequest {
+  readonly reportId: string
+  readonly kind: string
+  readonly message?: string
+  readonly screenshotPng?: Array<string>
+  readonly diagnostics?: BetaDiagnostics
+}
+
+export interface BetaReportResponse {
+  readonly reportId: string
+}
+
 export interface BetaTwitchRequest {
   readonly inviteCode?: string
 }
@@ -1275,6 +1294,9 @@ export const schemas: Readonly<Record<string, SchemaDescriptor>> = {
   "QuotaStatusResponse": { kind: "object", fields: [{ name: "spendLimitCents", schema: { kind: "number", minimum: 0, maximum: 100000000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: true }, { name: "spendUsedCents", schema: { kind: "number", minimum: 0, maximum: 100000000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: false }, { name: "concurrencyLimit", schema: { kind: "number", minimum: 0, maximum: 10000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: false }, { name: "requestLimitPerMinute", schema: { kind: "number", minimum: 0, maximum: 1000000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: false }, { name: "killSwitch", schema: { kind: "boolean" }, optional: false }], maxProperties: 5 },
   "AuthAuthorizeQuery": { kind: "object", fields: [{ name: "redirectUri", schema: { kind: "string", minLength: 1, maxLength: 512 }, optional: false }, { name: "codeChallenge", schema: { kind: "string", minLength: 1, maxLength: 128 }, optional: false }, { name: "codeChallengeMethod", schema: { kind: "literal", value: "S256" }, optional: false }, { name: "state", schema: { kind: "string", minLength: 1, maxLength: 256 }, optional: true }], maxProperties: 4 },
   "AuthAuthorizeResponse": { kind: "object", fields: [{ name: "authorizationUrl", schema: { kind: "string", minLength: 1, maxLength: 2048 }, optional: false }, { name: "state", schema: { kind: "string", minLength: 1, maxLength: 256 }, optional: false }, { name: "codeChallenge", schema: { kind: "string", minLength: 1, maxLength: 128 }, optional: false }], maxProperties: 3 },
+  "BetaDiagnostics": { kind: "object", fields: [{ name: "version", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: false }, { name: "platform", schema: { kind: "string", minLength: 1, maxLength: 16 }, optional: false }, { name: "screen", schema: { kind: "string", minLength: 1, maxLength: 48 }, optional: false }, { name: "events", schema: { kind: "array", items: { kind: "string", minLength: 1, maxLength: 64 }, minItems: 0, maxItems: 20 }, optional: false }], maxProperties: 4 },
+  "BetaReportRequest": { kind: "object", fields: [{ name: "reportId", schema: { kind: "string", minLength: 1, maxLength: 36 }, optional: false }, { name: "kind", schema: { kind: "string", minLength: 1, maxLength: 16 }, optional: false }, { name: "message", schema: { kind: "string", minLength: 1, maxLength: 4000 }, optional: true }, { name: "screenshotPng", schema: { kind: "array", items: { kind: "string", minLength: 1, maxLength: 65536 }, minItems: 0, maxItems: 43 }, optional: true }, { name: "diagnostics", schema: { kind: "ref", name: "BetaDiagnostics" }, optional: true }], maxProperties: 5 },
+  "BetaReportResponse": { kind: "object", fields: [{ name: "reportId", schema: { kind: "string", minLength: 1, maxLength: 36 }, optional: false }], maxProperties: 1 },
   "BetaTwitchRequest": { kind: "object", fields: [{ name: "inviteCode", schema: { kind: "string", minLength: 1, maxLength: 256 }, optional: true }], maxProperties: 1 },
   "AuthTokenRequest": { kind: "object", fields: [{ name: "code", schema: { kind: "string", minLength: 1, maxLength: 512 }, optional: false }, { name: "codeVerifier", schema: { kind: "string", minLength: 1, maxLength: 256 }, optional: false }, { name: "redirectUri", schema: { kind: "string", minLength: 1, maxLength: 512 }, optional: false }], maxProperties: 3 },
   "AuthTokenResponse": { kind: "object", fields: [{ name: "accountId", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: false }, { name: "sessionToken", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: false }, { name: "refreshToken", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: false }, { name: "expiresAtMs", schema: { kind: "number", minimum: 0, maximum: 4102444800000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: false }], maxProperties: 4 },

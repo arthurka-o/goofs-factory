@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +14,7 @@ export default async function run() {
   const twitch = await startFakeTwitch({ clientId: "n8f90kebuwa61q70177ht8ipeohfk1" });
   let activated = false, redirects = 0, checks = 0, refreshes = 0, logouts = 0;
   let nextFailure = 307;
+  const reports = [];
   const server = createServer(async (req, res) => {
     const reply = (status, data = {}) => {
       res.writeHead(status, { "content-type": "application/json" });
@@ -33,6 +35,12 @@ export default async function run() {
       } });
     }
     if (req.method !== "POST") return reply(405);
+    if (req.url === "/v1/beta/reports") {
+      if (auth !== (body.kind === "crash" ? "Bearer beta-session" : "Bearer rotated")) return reply(401);
+      reports.push(body);
+      if (reports.length === 1) return reply(503);
+      return reply(200, { reportId: body.reportId });
+    }
     if (req.url === "/v1/beta/twitch") {
       if (!["Bearer device-token", "Bearer loopback-token"].includes(auth)) return reply(401);
       if (nextFailure) {
@@ -129,6 +137,37 @@ export default async function run() {
     await desktop.rpc("ui.key", { key: "Enter" });
     await text("37 240 / 2 000 000");
     await text("179 044 / 8 000 000");
+    const feedback = key => desktop.rpc("ui.click", { target: "key:feedback-" + key });
+    const describe = value => desktop.rpc("ui.setInput", { key: "feedback.message", value });
+    await feedback("open");
+    await text("Remove screenshot");
+    await describe("discard this");
+    await feedback("cancel");
+    assertEqual(reports.length, 0, "capture and cancellation stay local");
+    await feedback("open");
+    await text("Remove screenshot");
+    await describe("Window will not move");
+    await feedback("diagnostics");
+    await feedback("send");
+    await text("Retry");
+    await feedback("send");
+    await text("Feedback sent");
+    assertEqual(reports.length, 2, "one manual retry");
+    assertEqual(JSON.stringify(reports[0]), JSON.stringify(reports[1]), "retry keeps the reviewed payload and ID");
+    const report = reports[0];
+    assert(report.kind === "feedback" && report.message === "Window will not move" &&
+      report.diagnostics.screen === "settings", "included feedback details");
+    assertEqual(Buffer.from(report.screenshotPng.join(""), "base64").subarray(1, 4).toString(), "PNG", "app screenshot");
+    assert(!JSON.stringify(report.diagnostics).includes("BetaAccess"), "diagnostics exclude invitation");
+    await click("Done");
+    await feedback("open");
+    await text("Remove screenshot");
+    await feedback("remove");
+    await describe("Just text");
+    await feedback("send");
+    await text("Feedback sent");
+    assertEqual(Object.keys(reports[2]).sort().join(","), "kind,message,reportId", "text-only feedback");
+    await click("Done");
     await click("Sign out");
     const signedOut = await text("Connect Twitch");
     assert(!signedOut.account.connected && !signedOut.twitchConnected && logouts === 1, "both sessions ended");
@@ -147,6 +186,34 @@ export default async function run() {
     assertEqual((await fetch(callback)).status, 200, "Twitch callback");
     await ready();
     assertEqual(checks, 3, "returning Twitch account signs in without a second invite");
+    const general = async () => {
+      await desktop.rpc("ui.key", { key: "cmd+k" });
+      await desktop.rpc("ui.setInput", { key: "palette", value: "Settings: General" });
+      await screen("General settings", s => s.paletteLabel === "Settings: General");
+      await desktop.rpc("ui.key", { key: "Enter" });
+      await text("Crash and error reports");
+    };
+    const account = "http://127.0.0.1:" + env.GOOFS_TEST_BETA_PORT + "\0twitch:12345";
+    const stem = join(profile, "beta-analytics-" + sha256Hex(account));
+    const consent = stem + ".consent", pending = stem + ".pending";
+    await general();
+    assert(!existsSync(consent), "automatic diagnostics start off");
+    await click("On");
+    await waitFor(() => existsSync(consent), { label: "diagnostics opt-in" });
+    await desktop.close({ keepProfile: true });
+    const marker = { id: randomUUID(), run: randomUUID(), version: "0.3.2", screen: "studio", site: "abcdef123456" };
+    writeFileSync(pending, JSON.stringify(marker));
+    await start();
+    await ready();
+    await waitFor(() => reports.length === 4 && !existsSync(pending), { label: "acknowledged crash after restart" });
+    const crash = reports[3];
+    assert(crash.kind === "crash" && crash.reportId === marker.id && crash.diagnostics.events[1] === "site_" + marker.site,
+      "crash grouped by site");
+    assertEqual(Object.keys(crash).sort().join(","), "diagnostics,kind,reportId", "no feedback attachments in automatic reports");
+    await general();
+    writeFileSync(pending, JSON.stringify(marker));
+    await click("Off");
+    await waitFor(() => !existsSync(consent) && !existsSync(pending), { label: "revocation removes queued diagnostics" });
     await desktop.close({ keepProfile: true });
     desktop = null;
     pg = await startPostgres();
@@ -168,6 +235,12 @@ export default async function run() {
     await enter("BetaConnected");
     await click("Redeem code");
     await ready();
+    await feedback("open");
+    await text("Remove screenshot");
+    await describe("Real server transport");
+    await feedback("send");
+    await text("Feedback sent");
+    await click("Done");
     const completion = await desktop.rpc("llm.complete", { prompt: "hello managed beta" });
     assert(completion.mode === "managed" && completion.text.includes("deepseek-v4.1-flash"),
       "the real beta server accepts the desktop session and serves the metered fake provider");
