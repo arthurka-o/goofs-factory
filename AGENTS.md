@@ -6,6 +6,16 @@ Start with `apps/desktop/src/desktop.rs` for wiring and `packages/protocol/src/`
 Use [Product Principles](docs/Product%20Principles.md) for intent and future work. Treat plans as
 proposals until verified, and implement only the scope of the current task.
 
+## Feature review
+
+- Implement each feature on a branch from the latest `origin/master`. Verify it, push the
+  branch and open a pull request against `master` for Arthur to review.
+- Embed screenshots from the running app in the PR body. Show the changed states, with
+  before and after views for visual changes. Use an isolated profile with sample data
+  and check that the images render on GitHub. For nonvisual changes, give verification
+  evidence instead and say why screenshots don't apply.
+- Send Arthur the PR link, address feedback in the same PR and leave the merge to him.
+
 ## Working here
 
 - For bug reproduction, job-ID investigations and visual QA, follow `.opencode/skills/goofs-qa/SKILL.md`.
