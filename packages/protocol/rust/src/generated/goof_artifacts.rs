@@ -114,6 +114,8 @@ pub enum ControlKind {
     Button,
     #[serde(rename = "text")]
     Text,
+    #[serde(rename = "collection")]
+    Collection,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -125,6 +127,8 @@ pub enum ControlValue {
     Number { value: f64 },
     #[serde(rename = "boolean")]
     Boolean { value: bool },
+    #[serde(rename = "collection")]
+    Collection { value: Vec<String> },
     #[serde(rename = "choice")]
     Choice { value: String },
 }
@@ -139,6 +143,12 @@ impl ControlValue {
                 check_number(&value, "value", -1000000000000.0, 1000000000000.0)?;
             }
             Self::Boolean { value: _ } => {}
+            Self::Collection { value } => {
+                check_array_len(&value, "value", 64)?;
+                for item in value.iter() {
+                    check_string(item, "value", 1, 128)?;
+                }
+            }
             Self::Choice { value } => {
                 check_string(&value, "value", 1, 128)?;
             }

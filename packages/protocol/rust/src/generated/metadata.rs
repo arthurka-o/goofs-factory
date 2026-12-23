@@ -371,6 +371,8 @@ pub const PANEL_NODE_SPECS: &[PanelNodeSpec] = &[
     },
 ];
 
+pub const MAX_COLLECTION_ITEMS: usize = 64;
+pub const MAX_COLLECTION_TEXT: usize = 128;
 pub const MAX_CONTROL_ID_LENGTH: usize = 64;
 pub const CONTROL_ID_INITIAL: &str = "abcdefghijklmnopqrstuvwxyz0123456789";
 pub const CONTROL_ID_CONTINUATION: &str = "abcdefghijklmnopqrstuvwxyz0123456789_";

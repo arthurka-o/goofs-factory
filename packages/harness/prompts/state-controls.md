@@ -43,6 +43,17 @@ selects, give each role distinct voice aliases and pass the selected alias to ct
 as voice. Choose valid defaults. Read assignments from ctx.controls; use separate buttons
 for live triggers. Configure choices apply to new rehearsals and fresh starts.
 
+For editable wheel slices, prizes or prompts, declare one ordered text collection:
+
+    { id: "slices", label: "Wheel slices", group: "ready.setting", kind: "collection",
+      min: 2, max: 24, default: ["Encore", "Swap seats", "Wild card"] }
+
+Use integer counts 1 <= min < max <= 64 and a default array within those bounds.
+Each entry is one nonblank line up to 128 UTF-16 units. Configure lets the streamer
+add, remove, reorder and rename entries. Read ctx.controls.slices as string[].
+Derive the draw range and displayed slices from the same pinned list. Preserve
+duplicates by index and render entries as plain text.
+
 For a behavior with a variable amount, expose one action with bounded integer parameters.
 Alongside controls, export static actions matching ActionDefinition. Use editable: true for
 approved command and Twitch reward triggers; leave other command and reward bindings static. For example:

@@ -705,9 +705,11 @@ var MAX_SCHEMA_PROPERTIES = 128;
 var MAX_SCHEMA_DEPTH = 12;
 var MAX_ENUM_ITEMS = 64;
 var MAX_STRING_LENGTH = 4096;
-var CONTROL_KINDS = ["slider", "toggle", "select", "button", "text"];
+var CONTROL_KINDS = ["slider", "toggle", "select", "button", "text", "collection"];
 var MAX_CONTROLS = 64;
 var MAX_CONTROL_OPTIONS = 64;
+var MAX_COLLECTION_ITEMS = 64;
+var MAX_COLLECTION_TEXT = 128;
 var MAX_CONTROL_ID_LENGTH = 64;
 var CONTROL_ID_INITIAL = "abcdefghijklmnopqrstuvwxyz0123456789";
 var CONTROL_ID_CONTINUATION = "abcdefghijklmnopqrstuvwxyz0123456789_";
@@ -2672,6 +2674,19 @@ function extractControls(sf, filePath) {
     if (typeof group === "string") control.group = group;
     const defaultValue = entry["default"];
     if (defaultValue !== void 0) control.default = defaultValue;
+    if (kind === "collection") {
+      const { min, max } = entry;
+      if (group !== "ready.setting" || !integer(min) || !integer(max) || min < 1 || min >= max || max > MAX_COLLECTION_ITEMS || !Array.isArray(defaultValue) || defaultValue.length < min || defaultValue.length > max || defaultValue.some((item) => typeof item !== "string" || !item.trim() || item.length > MAX_COLLECTION_TEXT || /[\r\n\0]/.test(item))) {
+        diagnostics.push(diagnostic(
+          "control_collection",
+          id + ": use ready.setting, whole counts 1 <= min < max <= " + MAX_COLLECTION_ITEMS + " and a default array in range with nonblank single-line strings up to " + MAX_COLLECTION_TEXT + " characters",
+          { path: filePath }
+        ));
+        return;
+      }
+      control.min = min;
+      control.max = max;
+    }
     if (kind === "slider") {
       const min = entry["min"];
       const max = entry["max"];

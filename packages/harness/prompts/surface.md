@@ -3,7 +3,7 @@
 State schema keywords: type, properties, required, additionalProperties, items, enum, const, default, description, title, minimum, maximum, exclusiveMinimum, exclusiveMaximum, minLength, maxLength, nullable
 State types: object, array, string, number, integer, boolean, null
 Maximum depth 12, properties 128, enum entries 64.
-Control kinds: slider, toggle, select, button, text. Maximum controls 64, options 64.
+Control kinds: slider, toggle, select, button, text, collection. Maximum controls 64, options 64.
 Control ids: at most 64 characters, the first from `abcdefghijklmnopqrstuvwxyz0123456789`, each later one from `abcdefghijklmnopqrstuvwxyz0123456789_`.
 Use authorId for viewer identity when present. Role badges and subscription are independent.
 Treat an absent subscriptionTier as unknown, even for subscribers. A first message may precede tier lookup.

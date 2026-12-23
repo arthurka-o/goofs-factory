@@ -1132,6 +1132,19 @@ fn seed_fields(state: &mut Ui) {
         }
     }
     if let Some(setup) = state.snapshot.setup.as_ref() {
+        for f in setup.fields.iter().filter(|f| f.collection.is_some()) {
+            let key = format!("setting.{}.{}", setup.draft, f.id);
+            if !state.inputs.contains_key(&format!("{key}.0"))
+                && let Some(entries) = setup.selected(f).as_array()
+            {
+                for (i, entry) in entries.iter().enumerate() {
+                    state.inputs.insert(
+                        format!("{key}.{i}"),
+                        TextEdit::new(entry.as_str().unwrap_or_default()),
+                    );
+                }
+            }
+        }
         for f in setup.fields.iter().filter(|f| f.input()) {
             state
                 .inputs

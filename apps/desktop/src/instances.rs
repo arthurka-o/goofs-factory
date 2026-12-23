@@ -3196,11 +3196,22 @@ fn validate_controls(control_defs: &Value, controls: &Value) -> GoofResult<()> {
     Ok(())
 }
 
+fn collection_bounds(def: &Value) -> Option<(usize, usize)> {
+    let min = usize::try_from(def["min"].as_u64()?).ok()?;
+    let max = usize::try_from(def["max"].as_u64()?).ok()?;
+    (def["group"] == "ready.setting"
+        && min > 0
+        && min < max
+        && max <= goofs_protocol::MAX_COLLECTION_ITEMS)
+        .then_some((min, max))
+}
+
 fn pinned(def: &Value) -> bool {
-    matches!(
-        def["group"].as_str(),
-        Some("ready.argument" | "ready.trigger")
-    )
+    def["kind"] == "collection"
+        || matches!(
+            def["group"].as_str(),
+            Some("ready.argument" | "ready.trigger")
+        )
 }
 
 fn pinned_arguments(defs: &Value) -> Vec<String> {
@@ -3271,6 +3282,32 @@ pub(crate) fn validate_control_update(
                 .and_then(Value::as_f64)
                 .is_none_or(|max| number <= max);
             min_ok && max_ok && (!pinned(def) || number.fract() == 0.)
+        }
+        "collection" => {
+            let entries = value.as_array().filter(|items| {
+                collection_bounds(def).is_some_and(|(min, max)| (min..=max).contains(&items.len()))
+            });
+            if let Some(items) = entries {
+                for (index, item) in items.iter().enumerate() {
+                    let limit = goofs_protocol::MAX_COLLECTION_TEXT;
+                    if !item.as_str().is_some_and(|s| {
+                        !s.trim().is_empty()
+                            && !s.contains(['\r', '\n', '\0'])
+                            && s.encode_utf16().count() <= limit
+                    }) {
+                        let label = def["label"].as_str().unwrap_or(id);
+                        return Err(GoofError::new(
+                            "control_invalid",
+                            format!(
+                                "{label} · {}: enter one nonblank line up to {limit} characters.",
+                                index + 1
+                            ),
+                        )
+                        .with_path(format!("{path}.{index}")));
+                    }
+                }
+            }
+            entries.is_some()
         }
         "toggle" => value.is_boolean(),
         "select" => {

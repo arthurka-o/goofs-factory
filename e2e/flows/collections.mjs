@@ -1,0 +1,105 @@
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { WsClient } from "../lib/ws.mjs";
+import { repoRoot, startDesktop } from "../lib/desktop.mjs";
+import { assert, assertEqual, assertNoOverflow, expectRpcError, waitFor } from "../lib/util.mjs";
+
+export default async function run() {
+  const d = await startDesktop();
+  const goofId = "prize-wheel";
+  const instanceId = "wheel-run";
+  const dir = join(d.profile, "workspace", "goofs", goofId);
+  const screen = (label, predicate) => waitFor(async () => {
+    const s = await d.rpc("ui.snapshot", { waitMs: 120 });
+    return predicate(s) ? s : null;
+  }, { label, timeout: 20000, interval: 100 });
+  const button = (s, name) => s.elements.find(e => e.role === "button" && e.name === name);
+  const click = async name => {
+    const s = await screen(name, s => button(s, name)?.disabled === false);
+    await d.rpc("ui.click", { target: "path:" + button(s, name).path });
+  };
+  const entry = (s, n) => s.elements.find(e => e.key?.endsWith(".slices." + (n - 1)));
+  const rename = async (n, value) => {
+    const s = await screen("editable slice " + n, s => entry(s, n));
+    await d.rpc("ui.setInput", { key: entry(s, n).key, value });
+  };
+  try {
+    cpSync(join(repoRoot, "e2e", "fixtures", goofId), dir, { recursive: true });
+    const path = join(dir, "controls.ts");
+    const source = readFileSync(path, "utf8");
+    for (const change of ["max: 65", "max: 3", "max: 2.5"]) {
+      writeFileSync(path, source.replace("max: 8", change));
+      const invalid = await d.rpc("goofs.validate", { goofId });
+      assert(!invalid.ok && invalid.report?.diagnostics.some(d => d.code === "control_collection"),
+        "reject " + change + ": " + JSON.stringify(invalid.report?.diagnostics));
+    }
+    writeFileSync(path, source);
+    const valid = await d.rpc("goofs.validate", { goofId });
+    assert(valid.ok, JSON.stringify(valid.report?.diagnostics));
+    await d.rpc("panel.compile", { goofId });
+    await d.rpc("ui.start");
+    await d.rpc("ui.resize", { width: 900, height: 700 });
+    await click("Library");
+    await click("Open Prize Wheel");
+    const ready = await screen("default slices", s => entry(s, 4));
+    assertNoOverflow(ready, "Wheel settings");
+    assert(button(ready, "Move Wheel slices 1 up").disabled, "first slice stays in bounds");
+    assert(button(ready, "Move Wheel slices 4 down").disabled, "last slice stays in bounds");
+    await click("Remove Wheel slices 3");
+    await click("Remove Wheel slices 2");
+    await screen("minimum enforced", s => button(s, "Remove Wheel slices 1")?.disabled);
+    await click("Add entry to Wheel slices");
+    await click("Save & rehearse");
+    await screen("blank refused", s => s.toasts.some(t => t.title === "Settings not saved"));
+    const custom = "Encore 🎶, +1";
+    await rename(3, custom);
+    await rename(1, "Mystery box");
+    await click("Move Wheel slices 3 up");
+    await click("Move Wheel slices 1 down");
+    const chosen = [custom, "Mystery box", "Double points"];
+    await click("Save & rehearse");
+    const practice = await screen("pinned rehearsal", s => s.rehearsal?.controls?.slices);
+    assertEqual(practice.rehearsal.controls.slices, chosen, "saved order");
+    await click("Spin wheel");
+    await screen("draw from configured slices", s => chosen.some(name => s.texts.includes(name)));
+    await click("More options");
+    await click("End rehearsal");
+    const live = await d.rpc("instances.create", { goofId, id: instanceId, name: "Wheel show" });
+    const start = () => d.rpc("instances.start", { instanceId });
+    assertEqual((await start()).controls.slices, chosen, "live uses saved slices");
+    const ws = await WsClient.connect(d.ready.url.replace(/^http/, "ws") + "/ws/obs/" + instanceId + "?key=" + live.capability);
+    try {
+      ws.send({ _tag: "hello", ticket: live.capability });
+      const frame = await ws.next(m => m?._tag === "controls.snapshot", 5000, "controls snapshot");
+      assertEqual(frame.snapshot.values.slices, { _tag: "collection", value: chosen }, "overlay receives all entries");
+    } finally {
+      ws.close();
+    }
+    const update = value => d.rpc("instances.controls.set", { instanceId, controlId: "slices", value });
+    for (const value of [[], ["one"], ["a", 1], ["a", " "], ["a", "x".repeat(129)], Array(9).fill("a")]) {
+      await expectRpcError(update(value), "control_invalid");
+    }
+    await expectRpcError(update(["a", "a"]), "control_pinned");
+    await expectRpcError(d.rpc("instances.event", {
+      instanceId, event: { type: "control", id: "slices", value: ["a", "b"] },
+    }), "control_pinned");
+    await d.rpc("instances.controls.set", { instanceId, controlId: "spin", value: true });
+    const current = () => d.rpc("instances.get", { instanceId });
+    assertEqual((await current()).state.slices, chosen, "logic receives ordered text array");
+    await click("Wheel show");
+    await click("Configure");
+    await screen("reloaded configuration", s => entry(s, 3) && !entry(s, 4));
+    await click("Reset to defaults");
+    await screen("defaults restored", s => entry(s, 4));
+    await click("Save changes");
+    await screen("settings saved", s => !s.pending.includes("save-setup") && !entry(s, 4));
+    assertEqual((await current()).controls.slices, chosen, "running instance remains pinned");
+    await d.rpc("instances.stop", { instanceId });
+    assertEqual((await start()).controls.slices, chosen, "resume keeps settings");
+    await d.rpc("instances.create", { goofId, id: "fresh-wheel", name: "Fresh wheel" });
+    const fresh = await d.rpc("instances.start", { instanceId: "fresh-wheel" });
+    assertEqual(fresh.controls.slices, ["Encore", "Speed round", "Wild card", "Double points"], "fresh defaults");
+  } finally {
+    await d.close();
+  }
+}

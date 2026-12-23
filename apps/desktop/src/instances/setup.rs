@@ -37,6 +37,7 @@ pub struct Field {
     pub options: Vec<Value>,
     pub range: Option<(f64, f64, f64)>,
     pub text: bool,
+    pub collection: Option<(usize, usize)>,
     pub argument: Option<(String, String)>,
     pub binding: Option<String>,
 }
@@ -55,7 +56,9 @@ impl Field {
     }
 
     fn accepts(&self, value: &Value) -> bool {
-        if self.text {
+        if self.collection.is_some() {
+            value.is_array()
+        } else if self.text {
             value.is_string()
         } else if self.range.is_some() {
             value.as_f64().is_some_and(f64::is_finite)
@@ -253,7 +256,7 @@ pub(crate) fn assignment(def: &Value) -> Option<&str> {
         ("text" | "toggle" | "select" | "slider", "trigger")
         | ("slider", "argument")
         | ("select", "audio" | "image" | "voice" | "setting")
-        | ("toggle" | "slider" | "text", "setting") => Some(group),
+        | ("toggle" | "slider" | "text" | "collection", "setting") => Some(group),
         _ => None,
     }
 }
@@ -298,7 +301,7 @@ fn fields(defs: &Value, assets: &BTreeMap<String, BootAsset>) -> Vec<Field> {
                 })
                 .cloned()
                 .collect(),
-            "slider" | "text" => vec![],
+            "slider" | "text" | "collection" => vec![],
             _ => return None,
         };
         Some(Field {
@@ -308,6 +311,11 @@ fn fields(defs: &Value, assets: &BTreeMap<String, BootAsset>) -> Vec<Field> {
             options,
             range,
             text: kind == "text",
+            collection: if kind == "collection" {
+                Some(collection_bounds(def)?)
+            } else {
+                None
+            },
             binding: def["bindingId"].as_str().map(str::to_owned),
             argument: if group == "argument" {
                 Some((
@@ -630,14 +638,16 @@ impl InstanceManager {
     }
 
     #[cfg(feature = "rune-ui")]
-    pub(crate) fn edit_setup(&self, setup: &mut Setup, id: &str, text: String) -> GoofResult<()> {
+    pub(crate) fn edit_setup(&self, setup: &mut Setup, id: &str, edit: Value) -> GoofResult<()> {
         let field = setup
             .fields
             .iter()
-            .find(|f| f.id == id && f.input())
+            .find(|f| f.id == id && (f.input() || f.collection.is_some()))
             .ok_or_else(|| GoofError::new("setup", "Reopen Configure."))?;
         let value = if let Some((min, max, _)) = field.range {
-            let number = text
+            let number = edit
+                .as_str()
+                .unwrap_or_default()
                 .trim()
                 .parse::<u64>()
                 .ok()
@@ -650,7 +660,7 @@ impl InstanceManager {
                 })?;
             json!(number)
         } else {
-            Value::String(text)
+            edit
         };
         validate_control_update(&setup.defs, id, &value)?;
         setup.values[id] = value;
