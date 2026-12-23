@@ -19,4 +19,8 @@ if (changed) {
   const r = spawnSync("git", ["diff", "--name-only", "HEAD"], { encoding: "utf8" });
   console.log("changed files: " + r.stdout.trim().split("\n").filter(Boolean).length);
 }
-run("bash", ["scripts/check-rust.sh"]);
+if (process.argv.includes("--quick")) {
+  run("cargo", ["fmt", "--all", "--", "--check"]);
+} else {
+  run("bash", ["scripts/check-rust.sh"]);
+}
