@@ -170,28 +170,12 @@ impl HarnessPaths {
                 json!(primitives.to_string_lossy()),
             );
         }
-        if let Some(react) = self.react.as_ref().and_then(|path| package_dir(path)) {
-            let target = base.join("react");
-            stage_package_links(&react, &target, &["package.json"])?;
-            fsutil::write_atomic(
-                &target.join("package.json"),
-                br#"{"name":"goofs-react-alias","exports":{".":"."}}"#,
-            )?;
-            options.insert("react".to_string(), json!(target.to_string_lossy()));
+        // Keep React beside its packaged dependencies: copying it to scratch breaks scheduler resolution.
+        if let Some(react) = &self.react {
+            options.insert("react".to_string(), json!(react));
         }
-        if let Some(dom) = self.react_dom.as_ref().and_then(|path| package_dir(path)) {
-            let target = base.join("react-dom");
-            stage_package_links(&dom, &target, &["package.json", "index.js"])?;
-            fsutil::write_atomic(
-                &target.join("package.json"),
-                br#"{"name":"goofs-react-dom-alias","exports":{".":"."}}"#,
-            )?;
-            let index = "'use strict';\nmodule.exports = require('./cjs/react-dom.production.js');\nObject.assign(module.exports, require('./cjs/react-dom-client.production.js'));\n";
-            fsutil::write_atomic(&target.join("index.js"), index.as_bytes())?;
-            options.insert(
-                "reactDomClient".to_string(),
-                json!(target.to_string_lossy()),
-            );
+        if let Some(dom) = &self.react_dom {
+            options.insert("reactDomClient".to_string(), json!(dom));
         }
         Ok(Value::Object(options))
     }
@@ -996,37 +980,6 @@ fn package_dir(path: &Path) -> Option<PathBuf> {
         .join("package.json")
         .is_file()
         .then(|| grand.to_path_buf())
-}
-
-/// Links (or copies) the entries of a real package into a staged alias package directory.
-fn stage_package_links(source: &Path, target: &Path, skip: &[&str]) -> GoofResult<()> {
-    fsutil::ensure_dir(target)?;
-    let entries = std::fs::read_dir(source)
-        .map_err(|error| GoofError::new("io_error", format!("{}: {error}", source.display())))?;
-    for entry in entries {
-        let entry = entry.map_err(|error| {
-            GoofError::new("io_error", format!("{}: {error}", source.display()))
-        })?;
-        let name = entry.file_name().to_string_lossy().to_string();
-        if skip.contains(&name.as_str()) {
-            continue;
-        }
-        let from = entry.path();
-        let to = target.join(&name);
-        #[cfg(unix)]
-        {
-            if std::os::unix::fs::symlink(&from, &to).is_ok() {
-                continue;
-            }
-        }
-        if from.is_dir() {
-            fsutil::copy_tree(&from, &to, Skip::TREE)?;
-        } else {
-            let bytes = fsutil::read_bounded(&from, fsutil::MAX_FILE_BYTES)?;
-            fsutil::write_atomic(&to, &bytes)?;
-        }
-    }
-    Ok(())
 }
 
 /// The diagnostics of a sidecar result.

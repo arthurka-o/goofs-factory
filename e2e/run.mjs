@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ensureDesktopBuilt } from "./lib/desktop.mjs";
 
-const root = resolve(new URL("..", import.meta.url).pathname);
+const root = resolve(import.meta.dirname, "..");
 const flowsDir = join(root, "e2e/flows");
 const filter = process.argv[2];
 const flows = existsSync(flowsDir) ? readdirSync(flowsDir).filter(f => f.endsWith(".mjs")).sort() : [];

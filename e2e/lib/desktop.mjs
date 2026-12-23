@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
-export const repoRoot = resolve(new URL("../..", import.meta.url).pathname);
+export const repoRoot = resolve(import.meta.dirname, "../..");
 
 function defaultCargoHome() {
   return existsSync("/target") ? "/target/cargo-home" : join(homedir(), ".cargo");
@@ -286,7 +286,7 @@ export async function startDesktop(options = {}) {
     throw new Error("isolated desktop requires a fresh QA profile");
   }
   const profile = options.profile || mkdtempSync(join(tmpdir(), "goofs-e2e-"));
-  if (!restart) linkProfileResources(profile);
+  if (!restart && !options.embeddedResources) linkProfileResources(profile);
   const args = [
     "--headless",
     ...(options.testMode === false ? [] : ["--test-mode"]),
@@ -297,7 +297,11 @@ export async function startDesktop(options = {}) {
     ...(options.args || []),
   ];
   const child = isolated ? isolatedLaunch(options, bin, profile, args) :
-    spawn(bin, args, { env: { ...cargoEnv(), ...(options.env || {}) }, stdio: ["pipe", "pipe", "pipe"] });
+    spawn(bin, args, {
+      cwd: options.embeddedResources ? profile : undefined,
+      env: { ...cargoEnv(), ...(options.env || {}) },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
   // A write after the child exits surfaces as an EPIPE error on stdin.
   child.stdin.on("error", () => {});
   const harness = new DesktopHarness(child, profile, null, options);

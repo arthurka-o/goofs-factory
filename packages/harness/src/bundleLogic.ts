@@ -1,8 +1,8 @@
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 import ts from "typescript";
 
 import { parseSource } from "./ast";
-import { bundleWithEsbuild, relativeSpecifier } from "./bundle";
+import { bundleWithEsbuild } from "./bundle";
 import { SidecarError } from "./errors";
 import { fingerprint } from "./hash";
 import { workspaceResolverPlugin } from "./esbuildResolve";
@@ -64,7 +64,7 @@ export async function bundleLogic(
     });
   }
 
-  const entry = LOGIC_ENTRY.replace("__GOOF_LOGIC__", relativeSpecifier(dirname(logicFile), logicFile));
+  const entry = LOGIC_ENTRY.replace("__GOOF_LOGIC__", "./" + basename(logicFile));
 
   const outcome = await bundleWithEsbuild(
     {

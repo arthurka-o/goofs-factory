@@ -16,7 +16,7 @@ const PREVIEW_WIDTH: u32 = 1280;
 const PREVIEW_HEIGHT: u32 = 720;
 const PREVIEW_NONCE: &str = "goofs-preview-nonce";
 
-/// Finds a headless Chromium: an explicit override, a Playwright install or the system PATH.
+/// Finds a Chromium browser for headless preview capture.
 pub fn find_browser() -> Option<PathBuf> {
     for name in ["GOOFS_CHROMIUM", "GOOFS_BROWSER"] {
         if let Some(value) = std::env::var_os(name)
@@ -27,6 +27,21 @@ pub fn find_browser() -> Option<PathBuf> {
                 return Some(value);
             }
             return None;
+        }
+    }
+    #[cfg(windows)]
+    for base in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+    {
+        for relative in [
+            "Microsoft/Edge/Application/msedge.exe",
+            "Google/Chrome/Application/chrome.exe",
+        ] {
+            let path = PathBuf::from(&base).join(relative);
+            if path.is_file() {
+                return Some(path);
+            }
         }
     }
     let mut roots: Vec<PathBuf> = Vec::new();
@@ -55,7 +70,8 @@ pub fn find_browser() -> Option<PathBuf> {
             dirs.reverse();
             for dir in dirs {
                 for relative in [
-                    "chrome-headless-shell-linux64/chrome-headless-shell",
+                    "chrome-headless-shell-win64/chrome-headless-shell.exe",
+                    "chrome-win64/chrome.exe",
                     "chrome-headless-shell-linux64/chrome-headless-shell",
                     "chrome-linux/chrome-headless-shell",
                     "chrome-linux/chrome",
@@ -217,11 +233,12 @@ window.addEventListener("unhandledrejection", (event) => {
     )
 }
 
-fn browser_command(browser: &Path, profile: &Path, html: &Path) -> Command {
+fn browser_command(browser: &Path, profile: &Path, html: &url::Url) -> Command {
     let mut command = Command::new(browser);
+    #[cfg(not(windows))]
+    command.arg("--no-sandbox");
     command
         .arg("--headless=new")
-        .arg("--no-sandbox")
         .arg("--disable-gpu")
         .arg("--disable-dev-shm-usage")
         .arg("--hide-scrollbars")
@@ -234,7 +251,7 @@ fn browser_command(browser: &Path, profile: &Path, html: &Path) -> Command {
         .arg(format!("--user-data-dir={}", profile.display()))
         .arg(format!("--window-size={PREVIEW_WIDTH},{PREVIEW_HEIGHT}"))
         .arg("--virtual-time-budget=1200")
-        .arg(html.to_string_lossy().to_string());
+        .arg(html.as_str());
     command
 }
 
@@ -394,6 +411,8 @@ fn capture_state(
     std::fs::write(&html, preview_html(bundle, state, controls)).map_err(|error| {
         GoofError::new("io_error", format!("writing the preview page: {error}"))
     })?;
+    let html = url::Url::from_file_path(&html)
+        .map_err(|()| GoofError::new("preview_failed", "invalid preview file path"))?;
     let profile = dir.join("profile");
     let timing = |label: &str, started: std::time::Instant| {
         tracing::debug!(label, ms = started.elapsed().as_millis(), "preview step");

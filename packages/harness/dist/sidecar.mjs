@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 import * as esbuild2 from "esbuild";
 
 // src/bundleLogic.ts
-import { dirname as dirname2 } from "node:path";
+import { basename, dirname as dirname2 } from "node:path";
 import ts2 from "typescript";
 
 // src/ast.ts
@@ -226,16 +226,6 @@ function asRpcError(error, logRef) {
 
 // src/bundle.ts
 var MAX_ERROR_LENGTH = 4e3;
-function relativeSpecifier(fromDir, target) {
-  const parts = target.split("/");
-  const fromParts = fromDir.split("/");
-  let common = 0;
-  while (common < parts.length && common < fromParts.length && parts[common] === fromParts[common]) common++;
-  const up = fromParts.length - common;
-  const down = parts.slice(common);
-  const specifier = up > 0 ? "../".repeat(up) + down.join("/") : down.join("/");
-  return specifier.startsWith(".") ? specifier : "./" + specifier;
-}
 async function bundleWithEsbuild(options, signal) {
   let context2;
   try {
@@ -1103,7 +1093,7 @@ async function bundleLogic(dir, options = {}, signal) {
       expected: "@goofs/goof-sdk"
     });
   }
-  const entry = LOGIC_ENTRY.replace("__GOOF_LOGIC__", relativeSpecifier(dirname2(logicFile), logicFile));
+  const entry = LOGIC_ENTRY.replace("__GOOF_LOGIC__", "./" + basename(logicFile));
   const outcome = await bundleWithEsbuild(
     {
       stdin: { contents: entry, resolveDir: dirname2(logicFile), loader: "ts", sourcefile: "goofs-harness://logic-entry.ts" },
@@ -1140,7 +1130,7 @@ async function bundleLogic(dir, options = {}, signal) {
 
 // src/bundleView.ts
 import { readFileSync as readFileSync3, readdirSync as readdirSync2, realpathSync, statSync as statSync3 } from "node:fs";
-import { dirname as dirname3, isAbsolute as isAbsolute2, join as join2, relative as relative2, resolve as resolve4 } from "node:path";
+import { basename as basename2, dirname as dirname3, isAbsolute as isAbsolute2, join as join2, relative as relative2, resolve as resolve4 } from "node:path";
 import ts3 from "typescript";
 var MAX_VIEW_BUNDLE_BYTES = 512 * 1024;
 var MAX_VIEW_ASSET_BYTES = 8 * 1024 * 1024;
@@ -1266,9 +1256,9 @@ async function bundleView(dir, options = {}, signal) {
       expected: "react-dom/client"
     });
   }
-  const primitivesImport = workspace.primitives ? 'import * as primitives from "' + relativeSpecifier(dirname3(viewFile), workspace.primitives.entry) + '";' : "";
+  const primitivesImport = workspace.primitives ? 'import * as primitives from "@goofs/overlay-primitives";' : "";
   const primitivesRef = workspace.primitives ? "primitives.mountView" : "undefined";
-  const entry = VIEW_ENTRY.replace("__GOOF_VIEW__", relativeSpecifier(dirname3(viewFile), viewFile)).replace("__GOOF_PRIMITIVES_IMPORT__", primitivesImport).replace("__GOOF_PRIMITIVES__", primitivesRef);
+  const entry = VIEW_ENTRY.replace("__GOOF_VIEW__", "./" + basename2(viewFile)).replace("__GOOF_PRIMITIVES_IMPORT__", primitivesImport).replace("__GOOF_PRIMITIVES__", primitivesRef);
   const outcome = await bundleWithEsbuild(
     {
       stdin: { contents: entry, resolveDir: dirname3(viewFile), loader: "tsx", sourcefile: "goofs-harness://view-entry.tsx" },
