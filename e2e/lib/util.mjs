@@ -14,6 +14,13 @@ export function assertEqual(actual, expected, message) {
   if (left !== right) throw new Error("assertion failed: " + message + " (got " + left + ", expected " + right + ")");
 }
 
+export async function assertFieldCentered(desktop, key) {
+  const { top, bottom, height } = await desktop.rpc("ui.fieldInk", { key });
+  // Mixed-case glyphs need not fill the entire line box symmetrically.
+  assert(Math.abs(top - bottom) <= 4,
+    `${key}: text in ${height}px field has ${top}px above and ${bottom}px below`);
+}
+
 export function assertNoOverflow(snapshot, label = "snapshot", rootKey) {
   assert(snapshot && typeof snapshot === "object", label + " has a UI snapshot");
   assert(

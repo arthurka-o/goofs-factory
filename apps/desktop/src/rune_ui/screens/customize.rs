@@ -1,7 +1,7 @@
 //! The creation view: one goof being described, approved and built from the Dashboard prompt.
 
 use crate::rune_ui::i18n::{message, tr};
-use rune::{El, col, el, row, text, text_input};
+use rune::{El, col, el, row, text};
 use serde_json::Value;
 
 use crate::rune_ui::model::CreationRow;
@@ -246,11 +246,10 @@ fn feedback_box(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         .min_w(0.0)
         .gap(6.0)
         .child(
-            text_input(state.input(&feedback_key), MD)
+            crate::rune_ui::widgets::text_area(state.input(&feedback_key), 56.0)
                 .key(feedback_key.clone())
                 .w_full()
                 .min_w(0.0)
-                .min_h(56.0)
                 .px(8.0)
                 .py(6.0)
                 .radius(ROW_RADIUS)

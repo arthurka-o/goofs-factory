@@ -3,7 +3,7 @@ use crate::rune_ui::i18n::{message, tr};
 use crate::rune_ui::{
     Command, Ui,
     theme::{H2, Pal, UI_MED, UI_SMALL},
-    widgets::{Clickable, divider, field, neutral_button},
+    widgets::{Clickable, divider, field_at_height, neutral_button},
 };
 use rune::{El, col, el, row, text};
 use serde_json::Value;
@@ -16,11 +16,9 @@ fn input_key(setup: &Setup, f: &Field) -> String {
 }
 fn edit(state: &Ui, p: &Pal, setup: &Setup, f: &Field, label: &str, width: f32) -> El {
     let key = input_key(setup, f);
-    field(p, state.input(&key), label)
+    field_at_height(p, state.input(&key), label, 32.)
         .key(key.clone())
         .w(width)
-        .h(32.)
-        .py(8.)
         .on_edit(move |s: &mut Ui| s.input_mut(&key))
 }
 fn assign(setup: &Setup, f: &Field, value: Value) -> impl Fn(&mut Ui) + use<> {
@@ -172,12 +170,10 @@ fn rewards(state: &Ui, p: &Pal, setup: &Setup, binding: &str, field: &Field) -> 
 }
 
 fn field_search(state: &Ui, p: &Pal, key: String) -> El {
-    field(p, state.input(&key), tr("Search rewards"))
+    field_at_height(p, state.input(&key), tr("Search rewards"), 32.)
         .key(key.clone())
         .min_w(0.)
         .grow(1.)
-        .h(32.)
-        .py(8.)
         .on_edit(move |s: &mut Ui| s.input_mut(&key))
 }
 pub(super) fn editor(state: &Ui, p: &Pal, setup: &Setup) -> El {

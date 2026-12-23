@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startDesktop } from "../lib/desktop.mjs";
 import { startFakeObs } from "../lib/fake-services.mjs";
-import { assert, assertEqual, expectRpcError, freePort, waitFor } from "../lib/util.mjs";
+import { assert, assertEqual, assertFieldCentered, expectRpcError, freePort, waitFor } from "../lib/util.mjs";
 
 const WRITE_REQUESTS = ["CreateInput", "SetSceneItemTransform", "SetSceneItemIndex", "SetSceneItemEnabled"];
 
@@ -220,6 +220,7 @@ export default async function run() {
     const search = async value => desktop.rpc("ui.setInput", {key:"placement.search", value});
     await screen(s => button(s, "Scene"), "scene list");
     await search("studio 41");
+    await assertFieldCentered(desktop, "placement.search");
     await screen(s => button(s, "Studio 41") && !button(s, "Scene"), "filter scenes");
     await click("Studio 41");
     await screen(s => button(s, "Whole scene"), "source list");

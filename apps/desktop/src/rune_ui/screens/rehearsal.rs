@@ -5,8 +5,10 @@ use crate::rune_ui::i18n::{message, tr};
 use crate::rune_ui::{
     Command, PanelTarget, Ui,
     model::GoofRow,
-    theme::{H2, Pal, Tone, UI, UI_MED, UI_SMALL},
-    widgets::{Clickable, badge, button, divider, field, neutral_button, prose, titled_card},
+    theme::{H2, Pal, ROW_H, Tone, UI, UI_MED, UI_SMALL},
+    widgets::{
+        Clickable, badge, button, divider, field_at_height, neutral_button, prose, titled_card,
+    },
 };
 use rune::{El, ScrollSpec, col, el, row, text};
 use serde_json::{Value, json};
@@ -179,9 +181,9 @@ pub(super) fn participation(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
         )
 }
 
-fn input(state: &Ui, pal: &Pal, key: &str, label: &str) -> El {
+fn input(state: &Ui, pal: &Pal, key: &str, label: &str, height: f32) -> El {
     let key = key.to_owned();
-    field(pal, state.input(&key), label)
+    field_at_height(pal, state.input(&key), label, height)
         .key(key.clone())
         .min_w(0.0)
         .on_edit(move |s: &mut Ui| s.input_mut(&key))
@@ -344,7 +346,7 @@ fn simulator(state: &Ui, pal: &Pal, r: &View) -> El {
                 };
                 out = out
                     .child(text(label).font(UI_SMALL).color(pal.text_muted))
-                    .child(input(state, pal, "practice.detail", default));
+                    .child(input(state, pal, "practice.detail", default, ROW_H));
             }
             let default = default.to_owned();
             out = out.child(actions().child(button(pal, tr("Send event")).on_press(
@@ -407,7 +409,7 @@ fn viewer_picker(state: &Ui, pal: &Pal, r: &View) -> El {
         s.input_mut("practice.profile").text = if open { String::new() } else { "open".into() };
     });
     let head = actions()
-        .child(input(state, pal, "practice.user", tr("Viewer (Alex)")).w(126.))
+        .child(input(state, pal, "practice.user", tr("Viewer (Alex)"), ROW_H).w(126.))
         .child(toggle)
         .child(
             text(format!(
@@ -540,8 +542,7 @@ fn chat(state: &Ui, pal: &Pal, goof: &GoofRow, r: &View, height: f32) -> El {
     } else {
         tr("Test message")
     };
-    let field = input(state, pal, "practice.message", placeholder)
-        .h(34.)
+    let field = input(state, pal, "practice.message", placeholder, 34.)
         .shrink()
         .grow(1.);
     let send_message = move |s: &mut Ui, id: &str| {
@@ -811,15 +812,15 @@ pub(super) fn controls(
                     let field_key = format!("practice.{id}.{key}");
                     let key = key.to_owned();
                     let session = target.clone();
-                    controls = controls.child(input(state, pal, &field_key, label)).child(
-                        actions().child(
+                    controls = controls
+                        .child(input(state, pal, &field_key, label, ROW_H))
+                        .child(actions().child(
                             neutral_button(pal, &message("Set {label}", &[&label])).on_press(
                                 move |s: &mut Ui| {
                                     s.send(update(&session, &key, json!(s.input_text(&field_key))));
                                 },
                             ),
-                        ),
-                    );
+                        ));
                     items
                 }
                 _ => items,

@@ -1,7 +1,7 @@
 //! The modal command palette: grouped fuzzy results over goofs, instances and pages.
 
 use crate::rune_ui::i18n::{message, tr};
-use rune::{El, Key, KeyEvent, Tx, col, el, row, text, text_input};
+use rune::{El, Key, KeyEvent, Tx, col, el, row, text};
 
 use crate::desktop::placement::PlacementAction;
 
@@ -755,27 +755,20 @@ pub fn view(state: &Ui, pal: &Pal, win_w: f32, win_h: f32) -> (El, El) {
         list = list.child(empty(pal, tr("No result matches the search")));
     }
 
-    let input = text_input(&state.palette_query, UI)
-        .key("palette.input")
-        .single_line()
-        .w_full()
-        .min_w(0.0)
-        .h(28.0)
-        .px(6.0)
-        .radius(ROW_RADIUS)
-        .fill(pal.layer1)
-        .border(1.0, pal.border_base)
-        .color(pal.text)
-        .placeholder(tr("Search goofs, commands and settings"), pal.text_faint)
-        .role("textbox")
-        .label(tr("Search goofs, commands and settings"))
-        .focus_ring(2.0, 1.0, pal.border_focus)
-        .autofocus()
-        .on_edit(|s: &mut Ui| &mut s.palette_query)
-        .on_input_change(|s: &mut Ui, _| {
-            s.palette_selected = 0;
-        })
-        .on_input_key(|s: &mut Ui, event, tx| on_key(s, event, tx));
+    let input = super::widgets::field(
+        pal,
+        &state.palette_query,
+        tr("Search goofs, commands and settings"),
+    )
+    .key("palette.input")
+    .min_w(0.0)
+    .px(6.0)
+    .autofocus()
+    .on_edit(|s: &mut Ui| &mut s.palette_query)
+    .on_input_change(|s: &mut Ui, _| {
+        s.palette_selected = 0;
+    })
+    .on_input_key(|s: &mut Ui, event, tx| on_key(s, event, tx));
 
     let header = row()
         .w_full()

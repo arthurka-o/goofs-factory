@@ -1,5 +1,7 @@
 use super::theme::{H1, Pal, UI_MED, UI_SMALL};
-use super::widgets::{Clickable, button, field, neutral_button, neutral_button_state, prose};
+use super::widgets::{
+    Clickable, button, field_at_height, neutral_button, neutral_button_state, prose,
+};
 use super::{Command, Ui};
 use crate::desktop::placement::{PlacementAction as Step, PlacementView};
 use crate::rune_ui::i18n::{message, tr};
@@ -315,9 +317,7 @@ fn choices(state: &Ui, p: &Pal, d: &PlacementView, m: Menu, height: f32) -> El {
         .fill(p.layer2)
         .border(1., p.border_base)
         .child(
-            field(p, state.input(SEARCH), &hint)
-                .h(30.)
-                .py(7.)
+            field_at_height(p, state.input(SEARCH), &hint, 30.)
                 .key(SEARCH)
                 .on_edit(|s: &mut Ui| s.input_mut(SEARCH)),
         )

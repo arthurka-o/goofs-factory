@@ -1,7 +1,8 @@
 //! Shared controls painted with the OpenCode v2 tokens: cards, rows, buttons, inputs and badges.
 
 use rune::{
-    Beat, Color, Easing, El, Icon, Sequence, TextEdit, col, el, hairline, row, text, text_input,
+    Beat, Color, Easing, El, Icon, Sequence, TextEdit, TextStyle, col, el, hairline, row, text,
+    text_input,
 };
 
 use super::theme::{
@@ -394,12 +395,25 @@ pub fn neutral_button_state(pal: &Pal, label: &str, pending: bool) -> El {
         .clickable(pal, label)
 }
 
-/// A text field: 28 points high, radius 6, an inner padding of 8.
-pub fn field(pal: &Pal, edit: &TextEdit, placeholder: &str) -> El {
-    text_input(edit, UI)
+pub fn text_area(edit: &TextEdit, min_height: f32) -> El {
+    text_input(edit, MD).min_h(min_height)
+}
+
+pub fn single_line(edit: &TextEdit, style: TextStyle, height: f32) -> El {
+    // Rune positions the line at the content origin, including the caret and placeholder.
+    text_input(edit, style)
         .single_line()
+        .h(height)
+        .py((height - style.line_height) / 2.0)
+}
+
+pub fn field(pal: &Pal, edit: &TextEdit, placeholder: &str) -> El {
+    field_at_height(pal, edit, placeholder, ROW_H)
+}
+
+pub fn field_at_height(pal: &Pal, edit: &TextEdit, placeholder: &str, height: f32) -> El {
+    single_line(edit, UI, height)
         .w_full()
-        .h(ROW_H)
         .px(8.0)
         .radius(ROW_RADIUS)
         .fill(pal.layer1)

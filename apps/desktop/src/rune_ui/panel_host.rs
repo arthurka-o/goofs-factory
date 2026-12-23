@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use goofs_protocol::{PanelManifest, PanelNodeKind, PanelPropValue, PanelTree, PanelUiNode};
-use rune::{El, Image, ScrollSpec, col, el, row, spacer, text, text_input};
+use rune::{El, Image, ScrollSpec, col, el, row, spacer, text};
 use serde_json::{Value, json};
 
 pub use crate::goofs::panel::PANEL_FILE;
@@ -1049,23 +1049,12 @@ impl<'a> RenderCtx<'a> {
                 };
                 let edit = self.ui.panel_input(&key).unwrap_or(&self.ui.panel_blank);
                 let edit_key = key.clone();
-                let mut field = text_input(edit, UI)
-                    .single_line()
-                    .w_full()
-                    .h(ROW_H)
-                    .px(8.0)
-                    .radius(ROW_RADIUS)
-                    .fill(pal.layer1)
-                    .border(1.0, pal.border_base)
-                    .color(pal.text)
-                    .placeholder(placeholder, pal.text_faint)
-                    .role("textbox")
-                    .label(if label.is_empty() {
+                let mut field =
+                    super::widgets::field(pal, edit, &placeholder).label(if label.is_empty() {
                         "Panel value".to_string()
                     } else {
                         label.clone()
-                    })
-                    .focus_ring(2.0, 1.0, pal.border_focus);
+                    });
                 if disable {
                     field = field.opacity(0.5);
                 } else {
