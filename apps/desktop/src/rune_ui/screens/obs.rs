@@ -1,5 +1,6 @@
 //! Shared OBS connection setup controls for the dashboard and settings cards.
 
+use crate::rune_ui::i18n::{message, tr};
 use rune::{El, col, row, text};
 
 use crate::rune_ui::bridge::Command;
@@ -11,16 +12,16 @@ use crate::rune_ui::{Pal, Ui};
 fn active_outputs(obs: &ObsRow) -> Vec<&'static str> {
     let mut active = Vec::new();
     if obs.streaming {
-        active.push("streaming");
+        active.push(tr("streaming"));
     }
     if obs.recording {
-        active.push("recording");
+        active.push(tr("recording"));
     }
     if obs.replay_buffer {
-        active.push("replay buffer");
+        active.push(tr("replay buffer"));
     }
     if obs.virtual_camera {
-        active.push("virtual camera");
+        active.push(tr("virtual camera"));
     }
     active
 }
@@ -34,13 +35,15 @@ pub(super) fn setup(state: &Ui, pal: &Pal) -> El {
     let mut actions = row().w_full().gap(8.0).items_center().flex_wrap();
     if !obs.detected {
         actions = actions.child(
-            button_state(pal, "Find OBS", state.is_pending("obs-detect")).on_press(|s: &mut Ui| {
-                s.dispatch("obs-detect", Command::ObsDetect);
-            }),
+            button_state(pal, tr("Find OBS"), state.is_pending("obs-detect")).on_press(
+                |s: &mut Ui| {
+                    s.dispatch("obs-detect", Command::ObsDetect);
+                },
+            ),
         );
         out = out.child(actions);
         out = out.child(
-            text("Reads the local OBS WebSocket config.")
+            text(tr("Reads the local OBS WebSocket config."))
                 .font(UI_SMALL)
                 .color(pal.text_muted)
                 .wrap(),
@@ -49,27 +52,31 @@ pub(super) fn setup(state: &Ui, pal: &Pal) -> El {
     }
     if obs.config_enabled {
         if obs.waiting {
-            out = out.child(status_dot(pal, "Opening OBS...", Tone::Warning));
+            out = out.child(status_dot(pal, tr("Opening OBS..."), Tone::Warning));
             out = out.child(
-                text("The WebSocket server is enabled. Reconnecting when OBS is ready.")
-                    .font(UI_SMALL)
-                    .color(pal.text_muted)
-                    .wrap(),
+                text(tr(
+                    "The WebSocket server is enabled. Reconnecting when OBS is ready.",
+                ))
+                .font(UI_SMALL)
+                .color(pal.text_muted)
+                .wrap(),
             );
             return out;
         }
         out = out.child(status_dot(
             pal,
-            "The OBS WebSocket server is enabled, but OBS is not reachable.",
+            tr("The OBS WebSocket server is enabled, but OBS is not reachable."),
             Tone::Warning,
         ));
         actions = actions.child(
-            button_state(pal, "Open OBS", state.is_pending("obs-launch")).on_press(|s: &mut Ui| {
-                s.dispatch("obs-launch", Command::ObsLaunch);
-            }),
+            button_state(pal, tr("Open OBS"), state.is_pending("obs-launch")).on_press(
+                |s: &mut Ui| {
+                    s.dispatch("obs-launch", Command::ObsLaunch);
+                },
+            ),
         );
         actions = actions.child(
-            neutral_button_state(pal, "Check again", state.is_pending("obs-detect")).on_press(
+            neutral_button_state(pal, tr("Check again"), state.is_pending("obs-detect")).on_press(
                 |s: &mut Ui| {
                     s.dispatch("obs-detect", Command::ObsDetect);
                 },
@@ -77,7 +84,7 @@ pub(super) fn setup(state: &Ui, pal: &Pal) -> El {
         );
         out = out.child(actions);
         out = out.child(
-            text("Open OBS and the app reconnects when it is ready.")
+            text(tr("Open OBS and the app reconnects when it is ready."))
                 .font(UI_SMALL)
                 .color(pal.text_muted)
                 .wrap(),
@@ -86,9 +93,9 @@ pub(super) fn setup(state: &Ui, pal: &Pal) -> El {
     }
     out = out.child(
         text(if obs.config_found {
-            "The OBS WebSocket server is off."
+            tr("The OBS WebSocket server is off.")
         } else {
-            "No OBS WebSocket config was found."
+            tr("No OBS WebSocket config was found.")
         })
         .font(UI)
         .color(pal.text),
@@ -98,24 +105,24 @@ pub(super) fn setup(state: &Ui, pal: &Pal) -> El {
         if !obs.outputs_known {
             out = out.child(status_dot(
                 pal,
-                "OBS is running. Could not verify whether it is live or recording.",
+                tr("OBS is running. Could not verify whether it is live or recording."),
                 Tone::Warning,
             ));
         } else if !active.is_empty() {
-            let message = format!(
+            let message = message(
                 "OBS is {} right now. Enable the WebSocket server in OBS without restarting.",
-                active.join(", ")
+                &[&active.join(", ")],
             );
             out = out.child(status_dot(pal, &message, Tone::Warning));
         } else {
             out = out.child(
-                text("OBS is running. Restart it to apply the setting, or enable the server in OBS without restarting.")
+                text(tr("OBS is running. Restart it to apply the setting, or enable the server in OBS without restarting."))
                     .font(UI_SMALL)
                     .color(pal.text_muted)
                     .wrap(),
             );
             actions = actions.child(
-                button_state(pal, "Restart OBS", state.is_pending("obs-restart")).on_press(
+                button_state(pal, tr("Restart OBS"), state.is_pending("obs-restart")).on_press(
                     |s: &mut Ui| {
                         s.dispatch("obs-restart", Command::ObsRestart);
                     },
@@ -124,7 +131,7 @@ pub(super) fn setup(state: &Ui, pal: &Pal) -> El {
         }
     } else {
         out = out.child(
-            text("OBS isn't running. Enable the server and open OBS.")
+            text(tr("OBS isn't running. Enable the server and open OBS."))
                 .font(UI_SMALL)
                 .color(pal.text_muted)
                 .wrap(),
@@ -132,7 +139,7 @@ pub(super) fn setup(state: &Ui, pal: &Pal) -> El {
         actions = actions.child(
             button_state(
                 pal,
-                "Enable WebSocket & Open OBS",
+                tr("Enable WebSocket & Open OBS"),
                 state.is_pending("obs-enable"),
             )
             .on_press(|s: &mut Ui| {
@@ -141,13 +148,13 @@ pub(super) fn setup(state: &Ui, pal: &Pal) -> El {
         );
     }
     out = out.child(
-        text("Manual option: Tools > WebSocket Server Settings, check Enable WebSocket server, then click OK.")
+        text(tr("Manual option: Tools > WebSocket Server Settings, check Enable WebSocket server, then click OK."))
             .font(UI_SMALL)
             .color(pal.text_muted)
             .wrap(),
     );
     actions = actions.child(
-        neutral_button_state(pal, "Check again", state.is_pending("obs-detect")).on_press(
+        neutral_button_state(pal, tr("Check again"), state.is_pending("obs-detect")).on_press(
             |s: &mut Ui| {
                 s.dispatch("obs-detect", Command::ObsDetect);
             },

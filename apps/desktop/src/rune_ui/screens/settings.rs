@@ -1,8 +1,10 @@
 //! The settings of the app and the state of the integrations.
 
+use crate::rune_ui::i18n::message;
 use rune::{El, col, el, row, text};
 
 use crate::rune_ui::app::page_header;
+use crate::rune_ui::i18n::{self, Language, tr};
 use crate::rune_ui::model::{
     KEY_LLM_MODE, KEY_SERVER_MODE, KEY_SERVER_URL, KEY_TTS_MODE, KEY_TTS_VENDOR, TtsModelRow,
     TtsSort,
@@ -18,17 +20,17 @@ impl SettingsPage {
     /// The name of the page in the settings rail.
     pub fn label(self) -> &'static str {
         match self {
-            SettingsPage::General => "General",
-            SettingsPage::Appearance => "Appearance",
-            SettingsPage::Shortcuts => "Shortcuts",
+            SettingsPage::General => tr("General"),
+            SettingsPage::Appearance => tr("Appearance"),
+            SettingsPage::Shortcuts => tr("Shortcuts"),
             SettingsPage::Twitch => "Twitch",
             SettingsPage::Obs => "OBS",
-            SettingsPage::Models => "AI service",
+            SettingsPage::Models => tr("AI service"),
             SettingsPage::Tts => "TTS",
-            SettingsPage::Updates => "Library & Updates",
-            SettingsPage::Extensions => "Extensions",
-            SettingsPage::Service => "Local service",
-            SettingsPage::Workspace => "Workspace",
+            SettingsPage::Updates => tr("Library & Updates"),
+            SettingsPage::Extensions => tr("Extensions"),
+            SettingsPage::Service => tr("Local service"),
+            SettingsPage::Workspace => tr("Workspace"),
         }
     }
 }
@@ -54,7 +56,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
     let page = state.settings_page;
     let header = page_header(
         pal,
-        "Settings",
+        tr("Settings"),
         &format!("{} · {}", page.label(), state.snapshot.profile.url),
         vec![],
     );
@@ -122,7 +124,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
 
 fn rail(state: &Ui, pal: &Pal) -> El {
     let mut out = col().w_full().h_full().gap(2.0);
-    out = out.child(section(pal, "CLIENT"));
+    out = out.child(section(pal, tr("CLIENT")));
     for page in [
         SettingsPage::General,
         SettingsPage::Appearance,
@@ -137,7 +139,7 @@ fn rail(state: &Ui, pal: &Pal) -> El {
             ),
         );
     }
-    out = out.child(section(pal, "INTEGRATIONS"));
+    out = out.child(section(pal, tr("INTEGRATIONS")));
     for page in [
         SettingsPage::Twitch,
         SettingsPage::Obs,
@@ -153,7 +155,7 @@ fn rail(state: &Ui, pal: &Pal) -> El {
             ),
         );
     }
-    out = out.child(section(pal, "ACCOUNT"));
+    out = out.child(section(pal, tr("ACCOUNT")));
     let page = SettingsPage::Updates;
     out = out.child(
         nav_row(pal, page.label(), state.settings_page == page, None, None).on_press(
@@ -163,7 +165,7 @@ fn rail(state: &Ui, pal: &Pal) -> El {
             },
         ),
     );
-    out = out.child(section(pal, "ADVANCED"));
+    out = out.child(section(pal, tr("ADVANCED")));
     for page in [
         SettingsPage::Extensions,
         SettingsPage::Service,
@@ -237,28 +239,52 @@ fn general_card(state: &Ui, pal: &Pal) -> El {
     let profile = &state.snapshot.profile;
     let mut out = titled_card(
         pal,
-        "General",
-        Some("The running app, profile and local service"),
+        tr("General"),
+        Some(tr("The running app, profile and local service")),
     );
-    out = out.child(key_value(pal, "Version", &profile.version));
-    out = out.child(key_value(pal, "Profile", &profile.root));
-    out = out.child(key_value(pal, "Server", &profile.url));
+    let mut choices = row().gap(4.).flex_wrap();
+    for language in Language::ALL {
+        let selected = profile.language == language;
+        choices = choices.child(choice_chip(pal, language.name(), selected).on_press(
+            move |s: &mut Ui| {
+                if s.snapshot.profile.language != language {
+                    s.send(Command::SetSetting {
+                        key: i18n::KEY.into(),
+                        value: language.code().into(),
+                    });
+                }
+            },
+        ));
+    }
+    out = out.child(
+        row()
+            .w_full()
+            .gap(8.)
+            .items_center()
+            .flex_wrap()
+            .child(text(tr("Language")).font(UI).color(pal.text))
+            .child(el().grow(1.))
+            .child(choices),
+    );
+    out = out.child(key_value(pal, tr("Version"), &profile.version));
+    out = out.child(key_value(pal, tr("Profile"), &profile.root));
+    out = out.child(key_value(pal, tr("Server"), &profile.url));
     out = out.child(key_value(
         pal,
-        "Mode",
+        tr("Mode"),
         if profile.test_mode {
-            "test"
+            tr("test")
         } else if profile.live {
-            "live"
+            tr("live")
         } else {
-            "offline"
+            tr("offline")
         },
     ));
     out
 }
 
 fn appearance_card(state: &Ui, pal: &Pal) -> El {
-    let mut out = titled_card(pal, "Appearance", None);
+    let mut out = titled_card(pal, tr("Appearance"), None);
     out = out.child(
         row()
             .w_full()
@@ -266,7 +292,7 @@ fn appearance_card(state: &Ui, pal: &Pal) -> El {
             .gap(8.0)
             .items_center()
             .flex_wrap()
-            .child(text("Theme").font(UI).color(pal.text))
+            .child(text(tr("Theme")).font(UI).color(pal.text))
             .child(el().grow(1.0))
             .child(
                 row()
@@ -283,7 +309,7 @@ fn appearance_card(state: &Ui, pal: &Pal) -> El {
 fn shortcuts_card(state: &Ui, pal: &Pal) -> El {
     let mut out = titled_card(
         pal,
-        "Shortcuts",
+        tr("Shortcuts"),
         Some("mod is Ctrl on Linux and Windows, Cmd on macOS; separate alternatives with commas"),
     );
     for item in &state.snapshot.profile.shortcuts {
@@ -301,7 +327,7 @@ fn shortcuts_card(state: &Ui, pal: &Pal) -> El {
                 .gap(8.0)
                 .items_center()
                 .flex_wrap()
-                .child(text(item.label.clone()).font(UI).color(pal.text).w(120.0))
+                .child(text(tr(&item.label)).font(UI).color(pal.text).w(120.0))
                 .child(
                     field(pal, state.input(&input_key), &placeholder)
                         .grow(1.0)
@@ -309,7 +335,7 @@ fn shortcuts_card(state: &Ui, pal: &Pal) -> El {
                         .max_w(180.0)
                         .on_edit(move |s: &mut Ui| s.input_mut(&input_key)),
                 )
-                .child(neutral_button(pal, "Save").on_press(move |s: &mut Ui| {
+                .child(neutral_button(pal, tr("Save")).on_press(move |s: &mut Ui| {
                     let value = s.input_text(&key);
                     s.send(Command::SetSetting {
                         key: key.clone(),
@@ -336,6 +362,10 @@ fn theme_chip(state: &Ui, pal: &Pal, value: &str) -> El {
         _ => "System",
     };
     let value = value.to_string();
+    choice_chip(pal, tr(label), selected).on_press(move |s: &mut Ui| s.set_theme(&value))
+}
+
+fn choice_chip(pal: &Pal, label: &str, selected: bool) -> El {
     let chip = row()
         .h(24.0)
         .px(9.0)
@@ -354,9 +384,7 @@ fn theme_chip(state: &Ui, pal: &Pal, value: &str) -> El {
         } else {
             pal.text
         }));
-    chip.checked(selected)
-        .clickable(pal, label)
-        .on_press(move |s: &mut Ui| s.set_theme(&value))
+    chip.checked(selected).clickable(pal, label)
 }
 
 fn twitch_card(state: &Ui, pal: &Pal) -> El {
@@ -367,14 +395,14 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
             .w_full()
             .gap(8.0)
             .items_center()
-            .child(text("Channel").font(UI_MED).color(pal.text))
+            .child(text(tr("Channel")).font(UI_MED).color(pal.text))
             .child(el().grow(1.0))
             .child(status_dot(
                 pal,
                 if twitch.connected {
                     "connected"
                 } else {
-                    "not connected"
+                    tr("not connected")
                 },
                 if twitch.connected {
                     Tone::Success
@@ -387,7 +415,7 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
         col()
             .w_full()
             .gap(4.0)
-            .child(text("Identity").font(UI_SMALL).color(pal.text_muted))
+            .child(text(tr("Identity")).font(UI_SMALL).color(pal.text_muted))
             .child(
                 crate::rune_ui::widgets::field(
                     pal,
@@ -402,12 +430,12 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
     } else {
         twitch.scopes.join(", ")
     };
-    out = out.child(key_value(pal, "Scopes", &scopes));
+    out = out.child(key_value(pal, tr("Scopes"), &scopes));
     if let Some(code) = twitch.user_code.as_ref() {
-        out = out.child(key_value(pal, "Device code", code));
+        out = out.child(key_value(pal, tr("Device code"), code));
     }
     if let Some(uri) = twitch.verification_uri.as_ref() {
-        out = out.child(key_value(pal, "Confirm at", uri));
+        out = out.child(key_value(pal, tr("Confirm at"), uri));
     }
     if let Some(error) = twitch.error.as_ref() {
         out = out.child(status_dot(pal, error, Tone::Danger));
@@ -419,8 +447,8 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
             .gap(8.0)
             .flex_wrap()
             .child(
-                neutral_button_state(pal, "Connect", state.is_pending("twitch-connect")).on_press(
-                    |s: &mut Ui| {
+                neutral_button_state(pal, tr("Connect"), state.is_pending("twitch-connect"))
+                    .on_press(|s: &mut Ui| {
                         let mut identity = s.input_text("twitch.identity");
                         if identity.trim().is_empty() {
                             identity = s.snapshot.integrations.twitch.identity.clone();
@@ -428,11 +456,10 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
                             identity = identity.trim().to_string();
                         }
                         s.dispatch("twitch-connect", Command::TwitchConnect { identity });
-                    },
-                ),
+                    }),
             )
             .child(
-                neutral_button_state(pal, "Device code", state.is_pending("twitch-device"))
+                neutral_button_state(pal, tr("Device code"), state.is_pending("twitch-device"))
                     .on_press(|s: &mut Ui| {
                         let mut identity = s.input_text("twitch.identity");
                         if identity.trim().is_empty() {
@@ -444,14 +471,14 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
                     }),
             )
             .child(
-                neutral_button_state(pal, "Check", state.is_pending("twitch-poll")).on_press(
+                neutral_button_state(pal, tr("Check"), state.is_pending("twitch-poll")).on_press(
                     |s: &mut Ui| {
                         s.dispatch("twitch-poll", Command::TwitchPoll);
                     },
                 ),
             )
             .child(
-                neutral_button_state(pal, "Disconnect", state.is_pending("twitch-disconnect"))
+                neutral_button_state(pal, tr("Disconnect"), state.is_pending("twitch-disconnect"))
                     .on_press(|s: &mut Ui| {
                         s.dispatch("twitch-disconnect", Command::TwitchDisconnect);
                     }),
@@ -467,15 +494,15 @@ fn llm_card(state: &Ui, pal: &Pal) -> El {
     let managed = llm.mode.eq_ignore_ascii_case("managed");
     let mut out = titled_card(
         pal,
-        "AI service",
+        tr("AI service"),
         Some(if managed {
-            "MiniMax DeepSeek-Flash through the managed gateway. No local API key is needed."
+            tr("MiniMax DeepSeek-Flash through the managed gateway. No local API key is needed.")
         } else {
-            "MiniMax DeepSeek-Flash with a direct MiniMax API key"
+            tr("MiniMax DeepSeek-Flash with a direct MiniMax API key")
         }),
     );
-    out = out.child(key_value(pal, "Provider", "MiniMax"));
-    out = out.child(key_value(pal, "Model", &llm.model));
+    out = out.child(key_value(pal, tr("Provider"), "MiniMax"));
+    out = out.child(key_value(pal, tr("Model"), &llm.model));
     out = out.child(
         row()
             .w_full()
@@ -483,19 +510,25 @@ fn llm_card(state: &Ui, pal: &Pal) -> El {
             .gap(8.0)
             .items_center()
             .flex_wrap()
-            .child(text("Mode").font(UI).color(pal.text))
+            .child(text(tr("Mode")).font(UI).color(pal.text))
             .child(el().grow(1.0))
             .child(
                 row()
                     .gap(4.0)
                     .flex_wrap()
                     .child(
-                        vendor_chip(pal, KEY_LLM_MODE, &llm.mode, "managed", "Managed")
+                        vendor_chip(pal, KEY_LLM_MODE, &llm.mode, "managed", tr("Managed"))
                             .test_id("llm-mode-managed"),
                     )
                     .child(
-                        vendor_chip(pal, KEY_LLM_MODE, &llm.mode, "byok", "Direct MiniMax key")
-                            .test_id("llm-mode-byok"),
+                        vendor_chip(
+                            pal,
+                            KEY_LLM_MODE,
+                            &llm.mode,
+                            "byok",
+                            tr("Direct MiniMax key"),
+                        )
+                        .test_id("llm-mode-byok"),
                     ),
             ),
     );
@@ -510,9 +543,9 @@ fn llm_card(state: &Ui, pal: &Pal) -> El {
                 .child(status_dot(
                     pal,
                     if server.connected {
-                        "Managed gateway ready"
+                        tr("Managed gateway ready")
                     } else {
-                        "Sign in to your server account below to use the managed gateway"
+                        tr("Sign in to your server account below to use the managed gateway")
                     },
                     if server.connected {
                         Tone::Success
@@ -528,9 +561,13 @@ fn llm_card(state: &Ui, pal: &Pal) -> El {
         col()
             .w_full()
             .gap(4.0)
-            .child(text("MiniMax API key").font(UI_SMALL).color(pal.text_muted))
             .child(
-                field(pal, state.input("llm.key"), "your MiniMax API key")
+                text(tr("MiniMax API key"))
+                    .font(UI_SMALL)
+                    .color(pal.text_muted),
+            )
+            .child(
+                field(pal, state.input("llm.key"), tr("your MiniMax API key"))
                     .secure()
                     .test_id("secure-field")
                     .on_edit(|s: &mut Ui| s.input_mut("llm.key")),
@@ -546,9 +583,9 @@ fn llm_card(state: &Ui, pal: &Pal) -> El {
             .child(status_dot(
                 pal,
                 if llm.key_set {
-                    "A MiniMax API key is stored in the keychain"
+                    tr("A MiniMax API key is stored in the keychain")
                 } else {
-                    "No MiniMax API key is stored yet"
+                    tr("No MiniMax API key is stored yet")
                 },
                 if llm.key_set {
                     Tone::Success
@@ -558,8 +595,8 @@ fn llm_card(state: &Ui, pal: &Pal) -> El {
             ))
             .child(el().grow(1.0))
             .child(
-                neutral_button_state(pal, "Save key", state.is_pending("llm-key-save")).on_press(
-                    |s: &mut Ui| {
+                neutral_button_state(pal, tr("Save key"), state.is_pending("llm-key-save"))
+                    .on_press(|s: &mut Ui| {
                         let key = s.input_text("llm.key");
                         let account = s.snapshot.integrations.llm.account.clone();
                         if s.dispatch(
@@ -573,8 +610,7 @@ fn llm_card(state: &Ui, pal: &Pal) -> El {
                         ) {
                             s.input_mut("llm.key").text.clear();
                         }
-                    },
-                ),
+                    }),
             ),
     );
     out
@@ -585,8 +621,10 @@ fn server_account_card(state: &Ui, pal: &Pal) -> El {
     let self_hosted = server.mode == crate::integrations::SERVER_MODE_SELF_HOSTED;
     let mut out = titled_card(
         pal,
-        "Server account",
-        Some("Sign in for Managed AI, managed TTS and the curated library"),
+        tr("Server account"),
+        Some(tr(
+            "Sign in for Managed AI, managed TTS and the curated library",
+        )),
     );
     out = out.child(
         row()
@@ -595,7 +633,7 @@ fn server_account_card(state: &Ui, pal: &Pal) -> El {
             .gap(8.0)
             .items_center()
             .flex_wrap()
-            .child(text("Mode").font(UI).color(pal.text))
+            .child(text(tr("Mode")).font(UI).color(pal.text))
             .child(el().grow(1.0))
             .child(
                 row()
@@ -606,14 +644,14 @@ fn server_account_card(state: &Ui, pal: &Pal) -> El {
                         KEY_SERVER_MODE,
                         &server.mode,
                         crate::integrations::SERVER_MODE_MANAGED,
-                        "Managed",
+                        tr("Managed"),
                     ))
                     .child(vendor_chip(
                         pal,
                         KEY_SERVER_MODE,
                         &server.mode,
                         crate::integrations::SERVER_MODE_SELF_HOSTED,
-                        "Self-hosted",
+                        tr("Self-hosted"),
                     )),
             ),
     );
@@ -622,7 +660,7 @@ fn server_account_card(state: &Ui, pal: &Pal) -> El {
             col()
                 .w_full()
                 .gap(4.0)
-                .child(text("Server URL").font(UI_SMALL).color(pal.text_muted))
+                .child(text(tr("Server URL")).font(UI_SMALL).color(pal.text_muted))
                 .child(
                     crate::rune_ui::widgets::field(
                         pal,
@@ -638,14 +676,14 @@ fn server_account_card(state: &Ui, pal: &Pal) -> El {
             .w_full()
             .gap(8.0)
             .items_center()
-            .child(text("Account").font(UI_MED).color(pal.text))
+            .child(text(tr("Account")).font(UI_MED).color(pal.text))
             .child(el().grow(1.0))
             .child(status_dot(
                 pal,
                 if server.connected {
-                    "signed in"
+                    tr("signed in")
                 } else {
-                    "signed out"
+                    tr("signed out")
                 },
                 if server.connected {
                     Tone::Success
@@ -656,25 +694,27 @@ fn server_account_card(state: &Ui, pal: &Pal) -> El {
     );
     if !server.connected {
         out = out.child(
-            text("Sign in through your browser to connect. A new email creates the account.")
-                .font(UI_SMALL)
-                .color(pal.text_muted)
-                .w_full()
-                .min_w(0.0)
-                .wrap(),
+            text(tr(
+                "Sign in through your browser to connect. A new email creates the account.",
+            ))
+            .font(UI_SMALL)
+            .color(pal.text_muted)
+            .w_full()
+            .min_w(0.0)
+            .wrap(),
         );
     }
     if server.connected {
         if !server.email.is_empty() {
-            out = out.child(key_value(pal, "Email", &server.email));
+            out = out.child(key_value(pal, tr("Email"), &server.email));
         }
         let plan = match (server.plan.as_str(), server.subscription_status.as_str()) {
             ("", _) | (_, "") => "—".to_string(),
             (plan, status) => format!("{plan} · {status}"),
         };
-        out = out.child(key_value(pal, "Plan", &plan));
+        out = out.child(key_value(pal, tr("Plan"), &plan));
         if !server.account_id.is_empty() {
-            out = out.child(key_value(pal, "Account id", &server.account_id));
+            out = out.child(key_value(pal, tr("Account id"), &server.account_id));
         }
     }
     if let Some(error) = server.error.as_ref() {
@@ -683,7 +723,7 @@ fn server_account_card(state: &Ui, pal: &Pal) -> El {
     let mut actions = row().w_full().min_w(0.0).gap(8.0).flex_wrap();
     if self_hosted {
         actions = actions.child(
-            neutral_button_state(pal, "Save URL", state.is_pending("server-url")).on_press(
+            neutral_button_state(pal, tr("Save URL"), state.is_pending("server-url")).on_press(
                 |s: &mut Ui| {
                     let url = s.input_text("server.url");
                     s.dispatch(
@@ -699,26 +739,26 @@ fn server_account_card(state: &Ui, pal: &Pal) -> El {
     }
     actions = actions
         .child(
-            neutral_button_state(pal, "Sign in", state.is_pending("server-sign-in")).on_press(
+            neutral_button_state(pal, tr("Sign in"), state.is_pending("server-sign-in")).on_press(
                 |s: &mut Ui| {
                     s.dispatch("server-sign-in", Command::ServerSignIn);
                 },
             ),
         )
         .child(
-            neutral_button_state(pal, "Refresh", state.is_pending("server-refresh")).on_press(
+            neutral_button_state(pal, tr("Refresh"), state.is_pending("server-refresh")).on_press(
                 |s: &mut Ui| {
                     s.dispatch("server-refresh", Command::ServerRefresh);
                 },
             ),
         )
         .child(
-            neutral_button_state(pal, "Sign out", state.is_pending("server-sign-out")).on_press(
+            neutral_button_state(pal, tr("Sign out"), state.is_pending("server-sign-out")).on_press(
                 |s: &mut Ui| {
                     s.open_confirm(
-                        "Sign out of the server account?",
-                        "The window stops using Managed AI, managed TTS and the curated library until you sign in again.",
-                        "Confirm sign out",
+                        tr("Sign out of the server account?"),
+                        tr("The window stops using Managed AI, managed TTS and the curated library until you sign in again."),
+                        tr("Confirm sign out"),
                         "server-sign-out",
                         Command::ServerSignOut,
                     );
@@ -732,11 +772,11 @@ fn server_account_card(state: &Ui, pal: &Pal) -> El {
 fn library_sync_card(state: &Ui, pal: &Pal) -> El {
     let mut out = titled_card(
         pal,
-        "Library sync",
-        Some("Signed curated artifacts cached from the server"),
+        tr("Library sync"),
+        Some(tr("Signed curated artifacts cached from the server")),
     );
     out = out.child(row().w_full().min_w(0.0).gap(8.0).flex_wrap().child(
-        neutral_button_state(pal, "Sync library", state.is_pending("library-sync")).on_press(
+        neutral_button_state(pal, tr("Sync library"), state.is_pending("library-sync")).on_press(
             |s: &mut Ui| {
                 s.dispatch("library-sync", Command::LibrarySync);
             },
@@ -745,7 +785,7 @@ fn library_sync_card(state: &Ui, pal: &Pal) -> El {
     if state.snapshot.curated.is_empty() {
         out = out.child(status_dot(
             pal,
-            "No curated artifact is cached",
+            tr("No curated artifact is cached"),
             Tone::Muted,
         ));
         return out;
@@ -754,7 +794,10 @@ fn library_sync_card(state: &Ui, pal: &Pal) -> El {
         out = out.child(key_value(
             pal,
             &item.id,
-            &format!("{} · {} · {} bytes", item.version, item.channel, item.bytes),
+            &message(
+                "{} · {} · {} bytes",
+                &[&item.version, &item.channel, &item.bytes],
+            ),
         ));
     }
     out
@@ -763,11 +806,11 @@ fn library_sync_card(state: &Ui, pal: &Pal) -> El {
 fn updates_card(state: &Ui, pal: &Pal) -> El {
     let mut out = titled_card(
         pal,
-        "Updates",
-        Some("The signed release channel of the app"),
+        tr("Updates"),
+        Some(tr("The signed release channel of the app")),
     );
     out = out.child(row().w_full().min_w(0.0).gap(8.0).flex_wrap().child(
-        neutral_button_state(pal, "Check updates", state.is_pending("updates-check")).on_press(
+        neutral_button_state(pal, tr("Check updates"), state.is_pending("updates-check")).on_press(
             |s: &mut Ui| {
                 s.dispatch("updates-check", Command::UpdatesCheck);
             },
@@ -777,18 +820,18 @@ fn updates_card(state: &Ui, pal: &Pal) -> El {
         if update.available {
             out = out.child(key_value(
                 pal,
-                "Update",
-                &format!("{} · sequence {}", update.release_id, update.sequence),
+                tr("Update"),
+                &message("{} · sequence {}", &[&update.release_id, &update.sequence]),
             ));
             if let Some(path) = update.downloaded_path.as_ref() {
-                out = out.child(key_value(pal, "Downloaded", path));
+                out = out.child(key_value(pal, tr("Downloaded"), path));
                 out = out.child(
-                    neutral_button_state(pal, "Install update", state.is_pending("updates-install"))
+                    neutral_button_state(pal, tr("Install update"), state.is_pending("updates-install"))
                         .on_press(|s: &mut Ui| {
                             s.open_confirm(
-                                "Install the downloaded update?",
-                                "The app switches to the new release and keeps the previous one for rollback.",
-                                "Confirm install",
+                                tr("Install the downloaded update?"),
+                                tr("The app switches to the new release and keeps the previous one for rollback."),
+                                tr("Confirm install"),
                                 "updates-install",
                                 Command::UpdatesInstall,
                             );
@@ -798,7 +841,7 @@ fn updates_card(state: &Ui, pal: &Pal) -> El {
                 out = out.child(
                     neutral_button_state(
                         pal,
-                        "Download update",
+                        tr("Download update"),
                         state.is_pending("updates-download"),
                     )
                     .on_press(|s: &mut Ui| {
@@ -809,13 +852,13 @@ fn updates_card(state: &Ui, pal: &Pal) -> El {
         } else {
             out = out.child(status_dot(
                 pal,
-                "No newer release on this channel",
+                tr("No newer release on this channel"),
                 Tone::Muted,
             ));
         }
     }
     if let Some(release) = update_installed_label(state) {
-        out = out.child(key_value(pal, "Installed", &release));
+        out = out.child(key_value(pal, tr("Installed"), &release));
     }
     let rollback_available = state
         .snapshot
@@ -826,14 +869,14 @@ fn updates_card(state: &Ui, pal: &Pal) -> El {
         out = out.child(
             neutral_button_state(
                 pal,
-                "Roll back update",
+                tr("Roll back update"),
                 state.is_pending("updates-rollback"),
             )
             .on_press(|s: &mut Ui| {
                 s.open_confirm(
-                    "Roll back to the previous release?",
-                    "The current update is replaced by the previous installed release.",
-                    "Confirm roll back",
+                    tr("Roll back to the previous release?"),
+                    tr("The current update is replaced by the previous installed release."),
+                    tr("Confirm roll back"),
                     "updates-rollback",
                     Command::UpdatesRollback,
                 );
@@ -846,9 +889,9 @@ fn updates_card(state: &Ui, pal: &Pal) -> El {
 fn update_installed_label(state: &Ui) -> Option<String> {
     let update = state.snapshot.update.as_ref()?;
     let release = update.installed_release_id.as_ref()?;
-    Some(format!(
+    Some(message(
         "{} · sequence {}",
-        release, update.installed_sequence
+        &[&release, &update.installed_sequence],
     ))
 }
 
@@ -856,8 +899,8 @@ fn extensions_card(state: &Ui, pal: &Pal) -> El {
     let extensions = &state.snapshot.extensions;
     let mut out = titled_card(
         pal,
-        "Extensions",
-        Some("Extension packs contribute only after consent"),
+        tr("Extensions"),
+        Some(tr("Extension packs contribute only after consent")),
     );
     out = out.child(
         row()
@@ -877,28 +920,36 @@ fn extensions_card(state: &Ui, pal: &Pal) -> El {
                 .on_edit(|s: &mut Ui| s.input_mut("extensions.path")),
             )
             .child(
-                neutral_button_state(pal, "Install pack", state.is_pending("extension-install"))
-                    .on_press(|s: &mut Ui| {
-                        let path = s.input_text("extensions.path");
-                        if !path.trim().is_empty() {
-                            s.dispatch("extension-install", Command::ExtensionInstall { path });
-                        }
-                    }),
+                neutral_button_state(
+                    pal,
+                    tr("Install pack"),
+                    state.is_pending("extension-install"),
+                )
+                .on_press(|s: &mut Ui| {
+                    let path = s.input_text("extensions.path");
+                    if !path.trim().is_empty() {
+                        s.dispatch("extension-install", Command::ExtensionInstall { path });
+                    }
+                }),
             ),
     );
     if extensions.is_empty() {
-        out = out.child(status_dot(pal, "No extension is installed", Tone::Muted));
+        out = out.child(status_dot(
+            pal,
+            tr("No extension is installed"),
+            Tone::Muted,
+        ));
         return out;
     }
     for extension in extensions {
         out = out.child(divider(pal));
         out = out.child(key_value(
             pal,
-            "Pack",
+            tr("Pack"),
             &format!("{}@{}", extension.id, extension.version),
         ));
-        out = out.child(key_value(pal, "Status", &extension.status));
-        out = out.child(key_value(pal, "Tree", &extension.tree_sha256));
+        out = out.child(key_value(pal, tr("Status"), &extension.status));
+        out = out.child(key_value(pal, tr("Tree"), &extension.tree_sha256));
         if let Some(rejected) = extension.rejected.as_ref() {
             out = out.child(status_dot(pal, rejected, Tone::Danger));
         }
@@ -914,16 +965,16 @@ fn extensions_card(state: &Ui, pal: &Pal) -> El {
             let title_id = id.clone();
             let title_version = version.clone();
             actions = actions.child(
-                neutral_button_state(pal, "Withdraw", state.is_pending(&consent_key)).on_press(
+                neutral_button_state(pal, tr("Withdraw"), state.is_pending(&consent_key)).on_press(
                     move |s: &mut Ui| {
                         let action_key = format!("extension-consent:{id}:{version}:false");
                         s.open_confirm(
-                            "Withdraw this extension?",
-                            format!(
+                            tr("Withdraw this extension?"),
+                            message(
                                 "{}@{title_version} stops contributing until you allow it again.",
-                                title_id
+                                &[&title_id, &title_version],
                             ),
-                            "Confirm withdraw",
+                            tr("Confirm withdraw"),
                             action_key,
                             Command::ExtensionConsent {
                                 id: id.clone(),
@@ -942,7 +993,7 @@ fn extensions_card(state: &Ui, pal: &Pal) -> El {
                 let tree = tree.clone();
                 let allow_key = format!("extension-consent:{id}:{version}:true");
                 actions = actions.child(
-                    button_state(pal, "Allow", state.is_pending(&allow_key)).on_press(
+                    button_state(pal, tr("Allow"), state.is_pending(&allow_key)).on_press(
                         move |s: &mut Ui| {
                             s.dispatch(
                                 format!("extension-consent:{}:{}:true", id, version),
@@ -959,7 +1010,7 @@ fn extensions_card(state: &Ui, pal: &Pal) -> El {
             }
             let reload_key = format!("extension-reload:{id}:{version}");
             actions = actions.child(
-                neutral_button_state(pal, "Reload", state.is_pending(&reload_key)).on_press(
+                neutral_button_state(pal, tr("Reload"), state.is_pending(&reload_key)).on_press(
                     move |s: &mut Ui| {
                         s.dispatch(
                             format!("extension-reload:{}:{}", id, version),
@@ -981,8 +1032,8 @@ fn service_card(state: &Ui, pal: &Pal) -> El {
     let service = &state.snapshot.integrations.service;
     let mut out = titled_card(
         pal,
-        "Local service",
-        Some("The loopback overlay server and its capabilities"),
+        tr("Local service"),
+        Some(tr("The loopback overlay server and its capabilities")),
     );
     out = out.child(key_value(pal, "URL", &service.url));
     if service.re_pair_required {
@@ -992,12 +1043,12 @@ fn service_card(state: &Ui, pal: &Pal) -> El {
             Tone::Warning,
         ));
         for url in &service.re_pair_urls {
-            out = out.child(key_value(pal, "Browser source", url));
+            out = out.child(key_value(pal, tr("Browser source"), url));
         }
     } else {
         out = out.child(status_dot(
             pal,
-            "The server is on its stable port",
+            tr("The server is on its stable port"),
             Tone::Muted,
         ));
     }
@@ -1006,7 +1057,7 @@ fn service_card(state: &Ui, pal: &Pal) -> El {
             Some(instance) => format!("{code} (instance {instance})"),
             None => format!("{code} (install)"),
         };
-        out = out.child(key_value(pal, "Pairing code", &label));
+        out = out.child(key_value(pal, tr("Pairing code"), &label));
     }
     let pair_instance = state
         .snapshot
@@ -1030,7 +1081,7 @@ fn service_card(state: &Ui, pal: &Pal) -> El {
     );
     let mut buttons = row().w_full().min_w(0.0).gap(8.0).flex_wrap();
     buttons = buttons.child(
-        neutral_button_state(pal, "Issue pairing code", state.is_pending(&pair_key)).on_press(
+        neutral_button_state(pal, tr("Issue pairing code"), state.is_pending(&pair_key)).on_press(
             move |s: &mut Ui| {
                 let key = format!(
                     "pair:{}",
@@ -1051,12 +1102,12 @@ fn service_card(state: &Ui, pal: &Pal) -> El {
         let rotate_key = format!("rotate-instance:{instance}");
         let pending = state.is_pending(&rotate_key);
         buttons = buttons.child(
-            neutral_button_state(pal, "Rotate instance key", pending).on_press(
+            neutral_button_state(pal, tr("Rotate instance key"), pending).on_press(
                 move |s: &mut Ui| {
                     s.open_confirm(
-                        "Rotate the instance key?",
+                        tr("Rotate the instance key?"),
                         "The current overlay capability of the instance stops working; update its browser sources.",
-                        "Confirm rotate key",
+                        tr("Confirm rotate key"),
                         format!("rotate-instance:{}", instance),
                         Command::OverlayRotate {
                             instance_id: Some(instance.clone()),
@@ -1069,14 +1120,14 @@ fn service_card(state: &Ui, pal: &Pal) -> El {
     buttons = buttons.child(
         neutral_button_state(
             pal,
-            "Rotate install key",
+            tr("Rotate install key"),
             state.is_pending("rotate-install"),
         )
         .on_press(|s: &mut Ui| {
             s.open_confirm(
-                "Rotate the install key?",
+                tr("Rotate the install key?"),
                 "Every existing overlay pairing stops working; pair each instance again.",
-                "Confirm rotate key",
+                tr("Confirm rotate key"),
                 "rotate-install",
                 Command::OverlayRotate { instance_id: None },
             );
@@ -1094,7 +1145,7 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
             .w_full()
             .gap(8.0)
             .items_center()
-            .child(text("Studio").font(UI_MED).color(pal.text))
+            .child(text(tr("Studio")).font(UI_MED).color(pal.text))
             .child(el().grow(1.0))
             .child(status_dot(
                 pal,
@@ -1122,11 +1173,11 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
             .w_full()
             .gap(4.0)
             .child(
-                text("Manual connection")
+                text(tr("Manual connection"))
                     .font(UI_SMALL)
                     .color(pal.text_faint),
             )
-            .child(text("Address").font(UI_SMALL).color(pal.text_muted))
+            .child(text(tr("Address")).font(UI_SMALL).color(pal.text_muted))
             .child(
                 crate::rune_ui::widgets::field(pal, state.input("obs.url"), "ws://127.0.0.1:4455")
                     .on_edit(|s: &mut Ui| s.input_mut("obs.url")),
@@ -1136,7 +1187,7 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
         col()
             .w_full()
             .gap(4.0)
-            .child(text("Password").font(UI_SMALL).color(pal.text_muted))
+            .child(text(tr("Password")).font(UI_SMALL).color(pal.text_muted))
             .child(
                 crate::rune_ui::widgets::field(
                     pal,
@@ -1155,7 +1206,7 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
             .gap(8.0)
             .items_center()
             .flex_wrap()
-            .child(text("Write mode").font(UI).color(pal.text))
+            .child(text(tr("Write mode")).font(UI).color(pal.text))
             .child(el().grow(1.0))
             .child(
                 row()
@@ -1171,20 +1222,20 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
     } else {
         obs.scenes.join(", ")
     };
-    out = out.child(key_value(pal, "Scenes", &scenes));
+    out = out.child(key_value(pal, tr("Scenes"), &scenes));
     out = out.child(key_value(
         pal,
-        "Current scene",
+        tr("Current scene"),
         obs.current_scene.as_deref().unwrap_or("—"),
     ));
     out = out.child(key_value(
         pal,
-        "Streaming",
+        tr("Streaming"),
         if obs.streaming { "yes" } else { "no" },
     ));
     out = out.child(key_value(
         pal,
-        "Recording",
+        tr("Recording"),
         if obs.recording { "yes" } else { "no" },
     ));
     for pending in &obs.pending {
@@ -1210,13 +1261,15 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
                                 .color(pal.text_muted),
                         ),
                 )
-                .child(neutral_button(pal, "Allow").on_press(move |s: &mut Ui| {
-                    s.send(Command::ObsConfirm {
-                        id: allow_id.clone(),
-                        allow: true,
-                    })
-                }))
-                .child(neutral_button(pal, "Deny").on_press(move |s: &mut Ui| {
+                .child(
+                    neutral_button(pal, tr("Allow")).on_press(move |s: &mut Ui| {
+                        s.send(Command::ObsConfirm {
+                            id: allow_id.clone(),
+                            allow: true,
+                        })
+                    }),
+                )
+                .child(neutral_button(pal, tr("Deny")).on_press(move |s: &mut Ui| {
                     s.send(Command::ObsConfirm {
                         id: deny_id.clone(),
                         allow: false,
@@ -1227,7 +1280,7 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
     if obs.pending_reverts > 0 {
         out = out.child(status_dot(
             pal,
-            &format!("{} writes wait for a revert", obs.pending_reverts),
+            &message("{} writes wait for a revert", &[&obs.pending_reverts]),
             Tone::Warning,
         ));
     }
@@ -1241,7 +1294,7 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
             .gap(8.0)
             .flex_wrap()
             .child(
-                neutral_button_state(pal, "Connect", state.is_pending("obs-connect")).on_press(
+                neutral_button_state(pal, tr("Connect"), state.is_pending("obs-connect")).on_press(
                     |s: &mut Ui| {
                         let url = s.input_text("obs.url");
                         let password = s.input_text("obs.password");
@@ -1263,14 +1316,14 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
                 ),
             )
             .child(
-                neutral_button_state(pal, "Probe", state.is_pending("obs-probe")).on_press(
+                neutral_button_state(pal, tr("Probe"), state.is_pending("obs-probe")).on_press(
                     |s: &mut Ui| {
                         s.dispatch("obs-probe", Command::ObsRefresh);
                     },
                 ),
             )
             .child(
-                neutral_button_state(pal, "Reset OBS state", state.is_pending("obs-reset"))
+                neutral_button_state(pal, tr("Reset OBS state"), state.is_pending("obs-reset"))
                     .on_press(|s: &mut Ui| {
                         s.dispatch("obs-reset", Command::ObsReset);
                     }),
@@ -1282,9 +1335,9 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
 fn write_mode_chip(state: &Ui, pal: &Pal, value: &str) -> El {
     let selected = state.snapshot.integrations.obs.write_mode == value;
     let label = match value {
-        "read_only" => "Read only",
-        "live" => "Live",
-        _ => "Confirm",
+        "read_only" => tr("Read only"),
+        "live" => tr("Live"),
+        _ => tr("Confirm"),
     };
     let value = value.to_string();
     let chip = row()
@@ -1370,16 +1423,16 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
     };
     let mut out = titled_card(
         pal,
-        "Text to speech",
-        Some("The voice engine goofs use when they speak"),
+        tr("Text to speech"),
+        Some(tr("The voice engine goofs use when they speak")),
     );
     let (status, tone) = if mode == "local" {
         match local.active_name.as_ref() {
-            Some(name) => (format!("Local · {name}"), Tone::Success),
-            None => ("Local · no model installed".to_string(), Tone::Warning),
+            Some(name) => (message("Local · {name}", &[&name]), Tone::Success),
+            None => (tr("Local · no model installed").to_string(), Tone::Warning),
         }
     } else if mode == "byok" {
-        let status = format!("API key · {}", tts.vendor);
+        let status = message("API key · {}", &[&tts.vendor]);
         (
             status,
             if tts.key_set {
@@ -1390,7 +1443,7 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
         )
     } else {
         (
-            "Managed gateway".to_string(),
+            tr("Managed gateway").to_string(),
             if integrations.server.connected {
                 Tone::Success
             } else {
@@ -1408,11 +1461,13 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
                 col()
                     .gap(2.0)
                     .min_w(0.0)
-                    .child(text("Current engine").font(UI_MED).color(pal.text))
+                    .child(text(tr("Current engine")).font(UI_MED).color(pal.text))
                     .child(
-                        text("Goofs ask the host to speak and the host uses this engine.")
-                            .font(UI_SMALL)
-                            .color(pal.text_muted),
+                        text(tr(
+                            "Goofs ask the host to speak and the host uses this engine.",
+                        ))
+                        .font(UI_SMALL)
+                        .color(pal.text_muted),
                     ),
             )
             .child(el().grow(1.0))
@@ -1425,38 +1480,47 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
             .gap(8.0)
             .items_center()
             .flex_wrap()
-            .child(text("Mode").font(UI).color(pal.text))
+            .child(text(tr("Mode")).font(UI).color(pal.text))
             .child(el().grow(1.0))
             .child(
                 row()
                     .gap(4.0)
                     .flex_wrap()
-                    .child(vendor_chip(pal, KEY_TTS_MODE, &mode, "local", "Local"))
-                    .child(vendor_chip(pal, KEY_TTS_MODE, &mode, "managed", "Managed"))
-                    .child(vendor_chip(pal, KEY_TTS_MODE, &mode, "byok", "API key")),
+                    .child(vendor_chip(pal, KEY_TTS_MODE, &mode, "local", tr("Local")))
+                    .child(vendor_chip(
+                        pal,
+                        KEY_TTS_MODE,
+                        &mode,
+                        "managed",
+                        tr("Managed"),
+                    ))
+                    .child(vendor_chip(pal, KEY_TTS_MODE, &mode, "byok", tr("API key"))),
             ),
     );
     if mode == "local" {
         if let Some(active_id) = local.active_model.as_deref()
             && let Some(model) = local.catalog.iter().find(|model| model.id == active_id)
         {
-            out = out.child(key_value(pal, "Active model", &model.name));
-            out = out.child(key_value(pal, "License", &model.license));
-            out = out.child(key_value(pal, "Download", &format_tts_download(model)));
+            out = out.child(key_value(pal, tr("Active model"), &model.name));
+            out = out.child(key_value(pal, tr("License"), &model.license));
+            out = out.child(key_value(pal, tr("Download"), &format_tts_download(model)));
             out = out.child(key_value(
                 pal,
-                "Speed",
-                &format!("~{:.1}x real time", 1.0 / model.rtf.max(0.01)),
+                tr("Speed"),
+                &message(
+                    "~{:.1}x real time",
+                    &[&format!("{:.1}", 1.0 / model.rtf.max(0.01))],
+                ),
             ));
             out = out.child(key_value(
                 pal,
-                "Memory",
+                tr("Memory"),
                 &format!("~{} MB RAM", model.ram_mb),
             ));
         } else {
             out = out.child(status_dot(
                 pal,
-                "No local voice is installed yet. Install one from the catalog.",
+                tr("No local voice is installed yet. Install one from the catalog."),
                 Tone::Warning,
             ));
         }
@@ -1468,7 +1532,7 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
                 .gap(8.0)
                 .items_center()
                 .flex_wrap()
-                .child(text("Vendor").font(UI).color(pal.text))
+                .child(text(tr("Vendor")).font(UI).color(pal.text))
                 .child(el().grow(1.0))
                 .child(
                     row()
@@ -1486,7 +1550,7 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
                             KEY_TTS_VENDOR,
                             &tts.vendor,
                             "openai-speech",
-                            "OpenAI speech",
+                            tr("OpenAI speech"),
                         )),
                 ),
         );
@@ -1494,7 +1558,7 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
             col()
                 .w_full()
                 .gap(4.0)
-                .child(text("API key").font(UI_SMALL).color(pal.text_muted))
+                .child(text(tr("API key")).font(UI_SMALL).color(pal.text_muted))
                 .child(
                     field(
                         pal,
@@ -1516,9 +1580,9 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
                 .child(status_dot(
                     pal,
                     if tts.key_set {
-                        "A key is stored in the keychain"
+                        tr("A key is stored in the keychain")
                     } else {
-                        "No key is stored yet"
+                        tr("No key is stored yet")
                     },
                     if tts.key_set {
                         Tone::Success
@@ -1528,7 +1592,7 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
                 ))
                 .child(el().grow(1.0))
                 .child(
-                    neutral_button_state(pal, "Save key", state.is_pending("tts-key-save"))
+                    neutral_button_state(pal, tr("Save key"), state.is_pending("tts-key-save"))
                         .on_press(|s: &mut Ui| {
                             let key = s.input_text("tts.key");
                             let vendor = s.snapshot.integrations.tts.vendor.clone();
@@ -1549,16 +1613,18 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
         );
     } else {
         out = out.child(
-            text("Sign in from the AI service page to use the managed gateway.")
-                .font(UI_SMALL)
-                .color(pal.text_muted)
-                .w_full()
-                .min_w(0.0)
-                .wrap(),
+            text(tr(
+                "Sign in from the AI service page to use the managed gateway.",
+            ))
+            .font(UI_SMALL)
+            .color(pal.text_muted)
+            .w_full()
+            .min_w(0.0)
+            .wrap(),
         );
         out = out.child(
             row().w_full().min_w(0.0).gap(8.0).flex_wrap().child(
-                neutral_button(pal, "Open AI service")
+                neutral_button(pal, tr("Open AI service"))
                     .on_press(|s: &mut Ui| s.goto_settings(SettingsPage::Models)),
             ),
         );
@@ -1577,13 +1643,13 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
                     .min_w(0.0)
                     .grow(1.0)
                     .child(
-                        text("Open-source voices")
+                        text(tr("Open-source voices"))
                             .font(UI_MED)
                             .color(pal.text),
                     )
                     .child(
                         text(
-                            "Download a local model to speak offline. Models are ordered by resources, speed and download size.",
+                            tr("Download a local model to speak offline. Models are ordered by resources, speed and download size."),
                         )
                         .font(UI_SMALL)
                         .color(pal.text_muted)
@@ -1591,7 +1657,7 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
                     ),
             )
             .child(
-                neutral_button(pal, "Install new TTS")
+                neutral_button(pal, tr("Install new TTS"))
                     .on_press(|s: &mut Ui| s.open_tts_catalog()),
             ),
     );
@@ -1604,10 +1670,10 @@ fn tts_catalog_card(state: &Ui, pal: &Pal) -> El {
     let installed = models.iter().filter(|model| model.installed).count();
     let mut out = titled_card(
         pal,
-        "Available TTS",
-        Some(
+        tr("Available TTS"),
+        Some(tr(
             "Open-source speech models for local speech, sorted by resource use, speed or download size",
-        ),
+        )),
     );
     out = out.child(
         row()
@@ -1616,17 +1682,22 @@ fn tts_catalog_card(state: &Ui, pal: &Pal) -> El {
             .gap(8.0)
             .items_center()
             .flex_wrap()
-            .child(neutral_button(pal, "Back to TTS").on_press(|s: &mut Ui| s.close_tts_catalog()))
+            .child(
+                neutral_button(pal, tr("Back to TTS")).on_press(|s: &mut Ui| s.close_tts_catalog()),
+            )
             .child(el().grow(1.0))
             .child(status_dot(
                 pal,
-                &format!(
+                &message(
                     "{installed} installed{}",
-                    if local.engine_ready {
-                        " · Piper engine ready"
-                    } else {
-                        ""
-                    }
+                    &[
+                        &installed,
+                        &if local.engine_ready {
+                            tr(" · Piper engine ready")
+                        } else {
+                            ""
+                        },
+                    ],
                 ),
                 if installed > 0 {
                     Tone::Success
@@ -1641,7 +1712,7 @@ fn tts_catalog_card(state: &Ui, pal: &Pal) -> El {
         .gap(8.0)
         .items_center()
         .flex_wrap()
-        .child(text("Sort").font(UI).color(pal.text))
+        .child(text(tr("Sort")).font(UI).color(pal.text))
         .child(el().grow(1.0));
     for sort in [TtsSort::Resources, TtsSort::Speed, TtsSort::Size] {
         sort_row = sort_row.child(tts_sort_chip(state, pal, sort));
@@ -1655,7 +1726,7 @@ fn tts_catalog_card(state: &Ui, pal: &Pal) -> El {
 
 fn tts_sort_chip(state: &Ui, pal: &Pal, sort: TtsSort) -> El {
     let selected = state.tts_sort == sort;
-    let label = sort.label();
+    let label = tr(sort.label());
     let chip = row()
         .h(24.0)
         .px(9.0)
@@ -1690,9 +1761,9 @@ fn tts_metric(pal: &Pal, label: &str, value: &str) -> El {
 
 fn format_tts_download(model: &TtsModelRow) -> String {
     if model.engine_mb > 0 {
-        format!(
+        message(
             "{} MB ({} MB voice + {} MB engine)",
-            model.size_mb, model.model_mb, model.engine_mb
+            &[&model.size_mb, &model.model_mb, &model.engine_mb],
         )
     } else {
         format!("{} MB", model.size_mb)
@@ -1720,9 +1791,9 @@ fn tts_model_row(state: &Ui, pal: &Pal, model: &TtsModelRow) -> El {
         .child(badge(
             pal,
             if model.in_app {
-                "Download in app"
+                tr("Download in app")
             } else {
-                "Download link"
+                tr("Download link")
             },
             if model.in_app {
                 Tone::Info
@@ -1733,7 +1804,11 @@ fn tts_model_row(state: &Ui, pal: &Pal, model: &TtsModelRow) -> El {
     if model.installed {
         title = title.child(badge(
             pal,
-            if model.active { "Active" } else { "Installed" },
+            if model.active {
+                tr("Active")
+            } else {
+                tr("Installed")
+            },
             if model.active {
                 Tone::Success
             } else {
@@ -1758,18 +1833,25 @@ fn tts_model_row(state: &Ui, pal: &Pal, model: &TtsModelRow) -> El {
             .flex_wrap()
             .child(tts_metric(
                 pal,
-                "Resources",
+                tr("Resources"),
                 &format!("~{} MB RAM", model.ram_mb),
             ))
             .child(tts_metric(
                 pal,
-                "Speed",
-                &format!("~{:.1}x real time", 1.0 / model.rtf.max(0.01)),
+                tr("Speed"),
+                &message(
+                    "~{:.1}x real time",
+                    &[&format!("{:.1}", 1.0 / model.rtf.max(0.01))],
+                ),
             ))
-            .child(tts_metric(pal, "Download", &format_tts_download(model)))
-            .child(tts_metric(pal, "Voices", &model.voices))
-            .child(tts_metric(pal, "Languages", &model.languages))
-            .child(tts_metric(pal, "Platforms", &model.platforms.join(", "))),
+            .child(tts_metric(pal, tr("Download"), &format_tts_download(model)))
+            .child(tts_metric(pal, tr("Voices"), &model.voices))
+            .child(tts_metric(pal, tr("Languages"), &model.languages))
+            .child(tts_metric(
+                pal,
+                tr("Platforms"),
+                &model.platforms.join(", "),
+            )),
     );
     row_out = row_out.child(
         text(model.notes.clone())
@@ -1831,13 +1913,13 @@ fn tts_model_row(state: &Ui, pal: &Pal, model: &TtsModelRow) -> El {
     if model.in_app {
         if model.installed {
             if model.active {
-                actions = actions.child(status_dot(pal, "In use by goofs", Tone::Success));
+                actions = actions.child(status_dot(pal, tr("In use by goofs"), Tone::Success));
             } else {
                 let key = format!("tts-use:{id}");
                 let pending = state.is_pending(&key);
                 actions = actions.child(
-                    neutral_button_state(pal, "Use", pending)
-                        .label(format!("Use {name}"))
+                    neutral_button_state(pal, tr("Use"), pending)
+                        .label(message("Use {name}", &[&name]))
                         .on_press(move |s: &mut Ui| {
                             s.dispatch(
                                 format!("tts-use:{id}"),
@@ -1853,13 +1935,13 @@ fn tts_model_row(state: &Ui, pal: &Pal, model: &TtsModelRow) -> El {
             let downloading = model.downloading;
             let pending = state.is_pending(&key) || downloading;
             let label = if downloading {
-                "Downloading"
+                tr("Downloading")
             } else {
-                "Download"
+                tr("Download")
             };
             actions = actions.child(
                 neutral_button_state(pal, label, pending)
-                    .label(format!("Download {name}"))
+                    .label(message("Download {name}", &[&name]))
                     .on_press(move |s: &mut Ui| {
                         if downloading {
                             return;
@@ -1876,8 +1958,8 @@ fn tts_model_row(state: &Ui, pal: &Pal, model: &TtsModelRow) -> El {
     } else {
         let key = format!("tts-link:{id}");
         actions = actions.child(
-            neutral_button_state(pal, "Open download page", state.is_pending(&key))
-                .label(format!("Open download page {name}"))
+            neutral_button_state(pal, tr("Open download page"), state.is_pending(&key))
+                .label(message("Open download page {name}", &[&name]))
                 .on_press(move |s: &mut Ui| {
                     s.dispatch(
                         format!("tts-link:{id}"),
@@ -1894,17 +1976,17 @@ fn tts_model_row(state: &Ui, pal: &Pal, model: &TtsModelRow) -> El {
 
 fn workspace_card(state: &Ui, pal: &Pal) -> El {
     let profile = &state.snapshot.profile;
-    let mut out = titled_card(pal, "Workspace", None);
-    out = out.child(key_value(pal, "Profile", &profile.root));
-    out = out.child(key_value(pal, "Workspace", &profile.workspace));
-    out = out.child(key_value(pal, "Server", &profile.url));
-    out = out.child(key_value(pal, "Version", &profile.version));
+    let mut out = titled_card(pal, tr("Workspace"), None);
+    out = out.child(key_value(pal, tr("Profile"), &profile.root));
+    out = out.child(key_value(pal, tr("Workspace"), &profile.workspace));
+    out = out.child(key_value(pal, tr("Server"), &profile.url));
+    out = out.child(key_value(pal, tr("Version"), &profile.version));
     out = out.child(
         row()
             .w_full()
             .gap(8.0)
             .items_center()
-            .child(text("Mode").font(UI).color(pal.text))
+            .child(text(tr("Mode")).font(UI).color(pal.text))
             .child(el().grow(1.0))
             .child(badge(
                 pal,
@@ -1925,7 +2007,7 @@ fn workspace_card(state: &Ui, pal: &Pal) -> El {
     if profile.test_mode {
         out = out.child(status_dot(
             pal,
-            "The test mode uses the file store and the fake vendors",
+            tr("The test mode uses the file store and the fake vendors"),
             Tone::Warning,
         ));
     }

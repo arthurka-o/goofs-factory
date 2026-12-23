@@ -2,6 +2,7 @@ use super::theme::{H1, Pal, UI_MED, UI_SMALL};
 use super::widgets::{Clickable, button, field, neutral_button, neutral_button_state, prose};
 use super::{Command, Ui};
 use crate::desktop::placement::{PlacementAction as Step, PlacementView};
+use crate::rune_ui::i18n::{message, tr};
 use rune::{El, col, el, row, text};
 
 const SEARCH: &str = "placement.search";
@@ -31,7 +32,7 @@ pub(super) struct Picker {
 
 fn label(p: &PlacementView, id: i64) -> String {
     let Some((_, name)) = p.sources.iter().find(|(i, _)| *i == id) else {
-        return "Source".into();
+        return tr("Source").into();
     };
     if name == "Whole scene" || p.sources.iter().any(|(i, n)| *i != id && n == name) {
         format!("{name} (#{id})")
@@ -41,18 +42,21 @@ fn label(p: &PlacementView, id: i64) -> String {
 }
 fn target(p: &PlacementView) -> String {
     p.selected
-        .map_or_else(|| "Whole scene".into(), |id| label(p, id))
+        .map_or_else(|| tr("Whole scene").into(), |id| label(p, id))
 }
 fn simulated(source: Option<i64>) -> PlacementView {
     let region = if source == Some(2) { CAMERA } else { FULL };
     PlacementView {
-        scene: "Main Scene".into(),
-        scenes: vec!["Main Scene".into()],
-        sources: vec![(1, "Desktop".into()), (2, "Webcam".into())],
+        scene: tr("Main Scene").into(),
+        scenes: vec![tr("Main Scene").into()],
+        sources: vec![(1, tr("Desktop").into()), (2, tr("Webcam").into())],
         selected: source,
         region,
         canvas: [1920., 1080.],
-        preview: Some(format!("{:.0} × {:.0} px", region[2], region[3])),
+        preview: Some(message(
+            "{:.0} × {:.0} px",
+            &[&format!("{:.0}", region[2]), &format!("{:.0}", region[3])],
+        )),
         ..Default::default()
     }
 }
@@ -159,15 +163,22 @@ pub(super) fn summary(pal: &Pal, live: Option<&str>, p: &PlacementView) -> El {
     let name = if ready {
         format!("{} · {}", p.scene, target(p))
     } else {
-        "Not placed".into()
+        tr("Not placed").into()
     };
     let id = live.map(str::to_string);
     let action = if let Some(id) = id.filter(|_| p.following) {
-        neutral_button(pal, "Stop following").on_press(move |s: &mut Ui| stop(s, id.clone()))
+        neutral_button(pal, tr("Stop following")).on_press(move |s: &mut Ui| stop(s, id.clone()))
     } else {
         let id = live.map(str::to_string);
-        neutral_button(pal, if ready { "Change" } else { "Place overlay" })
-            .on_press(move |s: &mut Ui| open(s, id.clone()))
+        neutral_button(
+            pal,
+            if ready {
+                tr("Change")
+            } else {
+                tr("Place overlay")
+            },
+        )
+        .on_press(move |s: &mut Ui| open(s, id.clone()))
     };
     let group = row()
         .min_w(0.)
@@ -179,14 +190,14 @@ pub(super) fn summary(pal: &Pal, live: Option<&str>, p: &PlacementView) -> El {
         .fill(pal.layer1)
         .border(1., pal.border_muted)
         .flex_wrap()
-        .child(text("OBS placement").font(UI_MED).color(pal.text))
+        .child(text(tr("OBS placement")).font(UI_MED).color(pal.text))
         .child(note(pal, &name).min_w(0.).shrink().truncate())
         .child(action);
     let mut out = col().min_w(0.).items_start().gap(4.).child(group);
     if p.following {
         out = out.child(note(
             pal,
-            "Stopping tracking leaves the Browser Source in OBS.",
+            tr("Stopping tracking leaves the Browser Source in OBS."),
         ));
     } else if p.status.starts_with("Tracking stopped") {
         out = out.child(prose(pal, &p.status));
@@ -281,16 +292,19 @@ fn choices(state: &Ui, p: &Pal, d: &PlacementView, m: Menu, height: f32) -> El {
         list = list.child(note(
             p,
             if n == 0 {
-                "No sources in this scene."
+                tr("No sources in this scene.")
             } else {
-                "No matches"
+                tr("No matches")
             },
         ));
     }
-    let hint = format!(
+    let hint = message(
         "Search {n} {}{}",
-        if scenes { "scene" } else { "source" },
-        if n == 1 { "" } else { "s" }
+        &[
+            &n,
+            &if scenes { "scene" } else { "source" },
+            &if n == 1 { "" } else { "s" },
+        ],
     );
     col()
         .w_full()
@@ -312,7 +326,7 @@ fn choices(state: &Ui, p: &Pal, d: &PlacementView, m: Menu, height: f32) -> El {
 fn diagram(p: &Pal, d: &PlacementView, width: f32, height: f32) -> El {
     let [w, h] = d.canvas;
     if w <= 0. || h <= 0. {
-        return note(p, "Canvas unavailable");
+        return note(p, tr("Canvas unavailable"));
     }
     let scale = (width / w).min(height / h);
     let mut stage = el()
@@ -341,7 +355,7 @@ fn diagram(p: &Pal, d: &PlacementView, width: f32, height: f32) -> El {
         ((y + rh).min(h) - top) * scale,
     );
     if a <= 0. || b <= 0. {
-        return stage.child(note(p, "Outside the scene"));
+        return stage.child(note(p, tr("Outside the scene")));
     }
     stage.child(
         el().absolute(left * scale, top * scale)
@@ -376,9 +390,9 @@ pub(super) fn dialog(state: &Ui, picker: &Picker, p: &Pal, ww: f32, wh: f32) -> 
         .fill(p.bg_deep);
     for source in [false, true] {
         let name = if source {
-            "Match a source"
+            tr("Match a source")
         } else {
-            "Whole scene"
+            tr("Whole scene")
         };
         let selected = source == (d.selected.is_some() || menu == Some(Menu::Source));
         mode = mode.child(
@@ -408,12 +422,12 @@ pub(super) fn dialog(state: &Ui, picker: &Picker, p: &Pal, ww: f32, wh: f32) -> 
         );
     }
     let scene = if d.scene.is_empty() {
-        "Choose scene"
+        tr("Choose scene")
     } else {
         &d.scene
     };
     let select = if live && d.scene.is_empty() && menu.is_none() {
-        neutral_button_state(p, "Choose scene", picker.waiting.is_some())
+        neutral_button_state(p, tr("Choose scene"), picker.waiting.is_some())
             .on_press(|s: &mut Ui| step(s, Step::Scenes))
     } else if !live {
         row()
@@ -422,7 +436,7 @@ pub(super) fn dialog(state: &Ui, picker: &Picker, p: &Pal, ww: f32, wh: f32) -> 
             .items_center()
             .child(text(scene).font(UI_MED).color(p.text))
             .child(el().grow(1.))
-            .child(note(p, "Simulated scene"))
+            .child(note(p, tr("Simulated scene")))
     } else {
         selector(p, scene, Menu::Scene, menu == Some(Menu::Scene))
     };
@@ -440,9 +454,9 @@ pub(super) fn dialog(state: &Ui, picker: &Picker, p: &Pal, ww: f32, wh: f32) -> 
         body = body.child(note(
             p,
             if picker.adding {
-                "Adding overlay…"
+                tr("Adding overlay…")
             } else {
-                "Reading OBS…"
+                tr("Reading OBS…")
             },
         ));
     } else {
@@ -461,7 +475,7 @@ pub(super) fn dialog(state: &Ui, picker: &Picker, p: &Pal, ww: f32, wh: f32) -> 
                 row()
                     .h(36.)
                     .items_center()
-                    .child(note(p, "Above all sources in this scene"))
+                    .child(note(p, tr("Above all sources in this scene")))
             };
             body = body
                 .child(info)
@@ -479,9 +493,9 @@ pub(super) fn dialog(state: &Ui, picker: &Picker, p: &Pal, ww: f32, wh: f32) -> 
     }
     let mut footer = row().w_full().gap(8.).items_center().child(el().grow(1.));
     if !picker.adding {
-        footer = footer.child(neutral_button(p, "Cancel").on_press(close));
+        footer = footer.child(neutral_button(p, tr("Cancel")).on_press(close));
         if menu.is_some() && !d.scene.is_empty() {
-            footer = footer.child(neutral_button(p, "Back").on_press(back));
+            footer = footer.child(neutral_button(p, tr("Back")).on_press(back));
         } else if menu.is_none() && picker.waiting.is_none() && d.preview.is_some() {
             let add = Step::Add {
                 scene: d.scene.clone(),
@@ -492,9 +506,9 @@ pub(super) fn dialog(state: &Ui, picker: &Picker, p: &Pal, ww: f32, wh: f32) -> 
                 button(
                     p,
                     if live {
-                        "Add to OBS"
+                        tr("Add to OBS")
                     } else {
-                        "Apply to preview"
+                        tr("Apply to preview")
                     },
                 )
                 .on_press(move |s: &mut Ui| step(s, add.clone())),
@@ -507,7 +521,7 @@ pub(super) fn dialog(state: &Ui, picker: &Picker, p: &Pal, ww: f32, wh: f32) -> 
         .h(h)
         .key("placement-dialog")
         .role("dialog")
-        .label("OBS placement")
+        .label(tr("OBS placement"))
         .modal_tx(true, |s: &mut Ui, _| back(s))
         .fill(p.layer1)
         .border(1., p.border_base)
@@ -518,7 +532,7 @@ pub(super) fn dialog(state: &Ui, picker: &Picker, p: &Pal, ww: f32, wh: f32) -> 
             row()
                 .w_full()
                 .items_center()
-                .child(text("OBS placement").font(H1).color(p.text))
+                .child(text(tr("OBS placement")).font(H1).color(p.text))
                 .child(el().grow(1.))
                 .child(
                     el().size(28., 28.)
@@ -526,7 +540,7 @@ pub(super) fn dialog(state: &Ui, picker: &Picker, p: &Pal, ww: f32, wh: f32) -> 
                         .justify_center()
                         .items_center()
                         .child(text("×").font(H1).color(p.text_muted))
-                        .clickable(p, "Close")
+                        .clickable(p, tr("Close"))
                         .hover(p.hover)
                         .disabled(picker.adding)
                         .on_press(close),
@@ -537,7 +551,7 @@ pub(super) fn dialog(state: &Ui, picker: &Picker, p: &Pal, ww: f32, wh: f32) -> 
                 .w_full()
                 .items_center()
                 .gap(12.)
-                .child(note(p, "Scene").w(52.))
+                .child(note(p, tr("Scene")).w(52.))
                 .child(el().grow(1.).min_w(0.).child(select)),
         )
         .children(show_mode.then_some(mode))
@@ -554,9 +568,9 @@ pub(super) fn dialog(state: &Ui, picker: &Picker, p: &Pal, ww: f32, wh: f32) -> 
                 .child(note(
                     p,
                     if live {
-                        "Viewers may see it immediately."
+                        tr("Viewers may see it immediately.")
                     } else {
-                        "Private preview only"
+                        tr("Private preview only")
                     },
                 ))
                 .child(el().grow(1.))
@@ -616,7 +630,7 @@ pub(super) fn stage(state: &Ui, pal: &Pal, id: &str, width: f32) -> El {
             .child(summary(pal, None, &simulated(sim.applied)))
             .child(el().grow(1.))
             .child(
-                neutral_button_state(pal, "Open private preview", false).on_press(
+                neutral_button_state(pal, tr("Open private preview"), false).on_press(
                     move |s: &mut Ui| {
                         let mode = match s.simulation.applied {
                             Some(1) => "desktop",
@@ -634,7 +648,7 @@ pub(super) fn stage(state: &Ui, pal: &Pal, id: &str, width: f32) -> El {
     if !embedded {
         out = out.child(prose(
             pal,
-            "Inline playback unavailable. Use Open private preview to see throws and other effects.",
+            tr("Inline playback unavailable. Use Open private preview to see throws and other effects."),
         ));
     }
     out

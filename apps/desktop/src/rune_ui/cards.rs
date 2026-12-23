@@ -1,5 +1,6 @@
 //! Shared goof cards and responsive grid helpers for the Dashboard and Library.
 
+use crate::rune_ui::i18n::{message, tr};
 use rune::{Color, El, Icon, col, el, row, text};
 
 use super::theme::{CARD_RADIUS, H2, PANEL_INSET, Pal, ROW_RADIUS, Tone, UI_MED, UI_SMALL};
@@ -118,7 +119,7 @@ pub fn goof_card(pal: &Pal, width: f32, section: &str, index: usize, data: &Card
     card_shell(pal, width, section, index, data, None)
         .hover(pal.hover)
         .press(pal.pressed)
-        .clickable(pal, format!("Open {}", data.name))
+        .clickable(pal, message("Open {}", &[&data.name]))
         .on_press(move |s: &mut Ui| s.open_goof(&id))
 }
 
@@ -178,7 +179,7 @@ fn card_shell(
                 .a11y_hidden(),
         );
     let description = if data.description.is_empty() {
-        "No description yet".to_string()
+        tr("No description yet").to_string()
     } else {
         data.description.clone()
     };

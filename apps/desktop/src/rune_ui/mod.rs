@@ -7,6 +7,7 @@ mod bridge;
 mod cards;
 #[cfg(feature = "test-tooling")]
 pub mod headless;
+mod i18n;
 mod launch;
 mod model;
 mod palette;
@@ -1333,7 +1334,7 @@ fn on_key(state: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// The view of the window.
 fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
-    app::view(state, cx)
+    i18n::with_language(state.snapshot.profile.language, || app::view(state, cx))
 }
 
 /// Starts the native window over the already initialized app state.

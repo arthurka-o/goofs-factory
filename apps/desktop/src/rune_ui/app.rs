@@ -1,5 +1,6 @@
 //! The shell of the window: the titlebar, the sidebar, the main panel and the palette.
 
+use crate::rune_ui::i18n::{message, tr};
 use rune::{Cx, El, col, el, row, text};
 
 use super::screens::{Screen, SettingsPage};
@@ -101,9 +102,9 @@ pub fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
 
 fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
     let search_text = if layout.narrow() {
-        "Search"
+        tr("Search")
     } else {
-        "Search goofs and commands"
+        tr("Search goofs and commands")
     };
     let mut search = row()
         .h(28.0)
@@ -120,7 +121,7 @@ fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
         .child(keycap(pal, &state.shortcut_label(KEY_SHORTCUT_PALETTE)))
         .hover(pal.hover)
         .press(pal.pressed)
-        .clickable(pal, "Search goofs and commands")
+        .clickable(pal, tr("Search goofs and commands"))
         .on_press(|s: &mut Ui| s.open_palette());
     search = if layout.narrow() {
         search.grow(1.0).max_w(280.0)
@@ -130,9 +131,9 @@ fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
 
     let alert_count = state.snapshot.alerts.len();
     let alert_label = if alert_count > 0 {
-        format!("Alerts, {alert_count} open")
+        super::i18n::message("Alerts, {alert_count} open", &[&alert_count])
     } else {
-        "Alerts".to_string()
+        tr("Alerts").to_string()
     };
     let alerts_selected = state.alerts_open;
     let mut bell = row()
@@ -175,9 +176,9 @@ fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
         .fill(pal.bg_deep);
     if !layout.narrow() {
         let label = if layout.collapsed {
-            "Show sidebar"
+            tr("Show sidebar")
         } else {
-            "Hide sidebar"
+            tr("Hide sidebar")
         };
         out = out.child(
             row()
@@ -216,12 +217,12 @@ fn compact_nav(state: &Ui, pal: &Pal) -> El {
         .fill(pal.bg_deep)
         .flex_wrap()
         .role("navigation")
-        .label("Main navigation");
+        .label(tr("Main navigation"));
     for (screen, label, icon) in [
-        (Screen::Dashboard, "Dashboard", IconName::Dashboard),
-        (Screen::Workbench, "Workbench", IconName::Workbench),
-        (Screen::Library, "Library", IconName::Library),
-        (Screen::Settings, "Settings", IconName::Settings),
+        (Screen::Dashboard, tr("Dashboard"), IconName::Dashboard),
+        (Screen::Workbench, tr("Workbench"), IconName::Workbench),
+        (Screen::Library, tr("Library"), IconName::Library),
+        (Screen::Settings, tr("Settings"), IconName::Settings),
     ] {
         let selected = state.screen == screen;
         out = out.child(
@@ -292,13 +293,13 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
         .min_h(0.0)
         .fill(pal.bg_deep)
         .role("navigation")
-        .label("Main navigation");
-    out = out.child(section(pal, "LIBRARY"));
+        .label(tr("Main navigation"));
+    out = out.child(section(pal, tr("LIBRARY")));
     out = out.child(
         nav_row_icon(
             pal,
             IconName::Dashboard,
-            "Dashboard",
+            tr("Dashboard"),
             state.screen == Screen::Dashboard,
             None,
             None,
@@ -309,14 +310,14 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
         nav_row_icon(
             pal,
             IconName::Library,
-            "Library",
+            tr("Library"),
             state.screen == Screen::Library,
             None,
             None,
         )
         .on_press(|s: &mut Ui| s.goto(Screen::Library)),
     );
-    out = out.child(section(pal, "WORKSPACE"));
+    out = out.child(section(pal, tr("WORKSPACE")));
     let work_count = state.snapshot.creation.len().to_string();
     let work_trailing = if state.snapshot.creation.is_empty() {
         None
@@ -327,7 +328,7 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
         nav_row_icon(
             pal,
             IconName::Workbench,
-            "Workbench",
+            tr("Workbench"),
             state.screen == Screen::Workbench,
             None,
             work_trailing,
@@ -339,7 +340,7 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
         nav_row_icon(
             pal,
             IconName::Settings,
-            "Settings",
+            tr("Settings"),
             state.screen == Screen::Settings,
             Some(settings_hint.as_str()),
             None,
@@ -350,7 +351,7 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
     let mut lists = col().w_full().min_w(0.0).min_h(0.0).gap(2.0);
     let instances = &state.snapshot.instances;
     if !instances.is_empty() {
-        lists = lists.child(section(pal, "LIVE"));
+        lists = lists.child(section(pal, tr("LIVE")));
         for instance in instances {
             let id = instance.id.clone();
             let goof_id = instance.goof_id.clone();
@@ -384,7 +385,7 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
             }
             item = item.child(badge(
                 pal,
-                &instance.status,
+                tr(&instance.status),
                 instance_tone(&instance.status),
             ));
             if selected {
@@ -438,9 +439,13 @@ fn integration_rows(state: &Ui) -> Vec<(&'static str, bool, SettingsPage)> {
             integrations.twitch.connected,
             SettingsPage::Twitch,
         ),
-        ("AI service", llm_ready(integrations), SettingsPage::Models),
+        (
+            tr("AI service"),
+            llm_ready(integrations),
+            SettingsPage::Models,
+        ),
         ("TTS", tts_ready(integrations), SettingsPage::Tts),
-        ("Local service", true, SettingsPage::Service),
+        (tr("Local service"), true, SettingsPage::Service),
     ]
 }
 
@@ -458,12 +463,12 @@ fn sidebar_footer(state: &Ui, pal: &Pal) -> El {
             .radius(8.0)
             .fill(pal.layer1)
             .border(1.0, pal.border_muted)
-            .child(section(pal, "INTEGRATIONS"));
+            .child(section(pal, tr("INTEGRATIONS")));
         for (name, ok, page) in &items {
             let name = *name;
             let ok = *ok;
             let page = *page;
-            let accessible = format!("{name} settings");
+            let accessible = message("{name} settings", &[&name]);
             list = list.child(
                 row()
                     .w_full()
@@ -491,10 +496,14 @@ fn sidebar_footer(state: &Ui, pal: &Pal) -> El {
                     )
                     .child(el().grow(1.0))
                     .child(
-                        text(if ok { "Connected" } else { "Not connected" })
-                            .font(UI_SMALL)
-                            .color(if ok { pal.text_muted } else { pal.text_faint })
-                            .shrink(),
+                        text(if ok {
+                            tr("Connected")
+                        } else {
+                            tr("Not connected")
+                        })
+                        .font(UI_SMALL)
+                        .color(if ok { pal.text_muted } else { pal.text_faint })
+                        .shrink(),
                     )
                     .on_press(move |s: &mut Ui| {
                         s.integrations_open = false;
@@ -504,7 +513,7 @@ fn sidebar_footer(state: &Ui, pal: &Pal) -> El {
         }
         footer = footer.child(list);
     }
-    let label = format!("{connected} of {} connected", items.len());
+    let label = message("{connected} of {} connected", &[&connected, &items.len()]);
     let tone = if connected == items.len() {
         Tone::Success
     } else {
@@ -591,7 +600,7 @@ fn toast_stack(state: &Ui, pal: &Pal, win_w: f32) -> El {
             .gap(8.0)
             .items_center()
             .child(
-                text(toast.title.clone())
+                text(tr(&toast.title))
                     .font(UI_MED)
                     .color(pal.text)
                     .shrink()
@@ -600,9 +609,9 @@ fn toast_stack(state: &Ui, pal: &Pal, win_w: f32) -> El {
             )
             .child(el().grow(1.0));
         if let Some(action) = toast.action.as_ref() {
-            let label = action.label.clone();
+            let label = tr(&action.label);
             let kind = action.kind.clone();
-            let accessible = label.clone();
+            let accessible = label;
             header = header.child(
                 row()
                     .h(24.0)
@@ -631,9 +640,9 @@ fn toast_stack(state: &Ui, pal: &Pal, win_w: f32) -> El {
                 .radius(4.0)
                 .hover(pal.hover)
                 .press(pal.pressed)
-                .clickable(pal, "Dismiss")
+                .clickable(pal, tr("Dismiss"))
                 .child(
-                    text("Dismiss")
+                    text(tr("Dismiss"))
                         .font(UI_SMALL)
                         .color(pal.text_accent)
                         .shrink(),
@@ -653,7 +662,7 @@ fn toast_stack(state: &Ui, pal: &Pal, win_w: f32) -> El {
                 .border(1.0, tone.border(pal))
                 .child(header)
                 .child(
-                    text(toast.detail.clone())
+                    text(tr(&toast.detail))
                         .font(UI_SMALL)
                         .color(pal.text_muted)
                         .w_full()
@@ -678,7 +687,7 @@ fn confirm_view(confirm: &super::Confirm, pal: &Pal, win_w: f32, win_h: f32) -> 
     let dialog = col()
         .key("confirm-dialog")
         .role("alertdialog")
-        .label(confirm.title.clone())
+        .label(tr(&confirm.title))
         .absolute(left, top)
         .w(width)
         .min_w(0.0)
@@ -689,7 +698,7 @@ fn confirm_view(confirm: &super::Confirm, pal: &Pal, win_w: f32, win_h: f32) -> 
         .border(1.0, pal.border_base)
         .modal_tx(true, |s: &mut Ui, _| s.cancel_confirm())
         .child(
-            text(confirm.title.clone())
+            text(tr(&confirm.title))
                 .font(H3)
                 .color(pal.text)
                 .w_full()
@@ -697,7 +706,7 @@ fn confirm_view(confirm: &super::Confirm, pal: &Pal, win_w: f32, win_h: f32) -> 
                 .wrap(),
         )
         .child(
-            text(confirm.body.clone())
+            text(tr(&confirm.body))
                 .font(UI_SMALL)
                 .color(pal.text_muted)
                 .w_full()
@@ -712,9 +721,10 @@ fn confirm_view(confirm: &super::Confirm, pal: &Pal, win_w: f32, win_h: f32) -> 
                 .items_center()
                 .flex_wrap()
                 .child(el().grow(1.0))
-                .child(neutral_button(pal, "Cancel").on_press(|s: &mut Ui| s.cancel_confirm()))
+                .child(neutral_button(pal, tr("Cancel")).on_press(|s: &mut Ui| s.cancel_confirm()))
                 .child(
-                    button(pal, &confirm.confirm_label).on_press(|s: &mut Ui| s.accept_confirm()),
+                    button(pal, tr(&confirm.confirm_label))
+                        .on_press(|s: &mut Ui| s.accept_confirm()),
                 ),
         );
     (scrim, dialog)

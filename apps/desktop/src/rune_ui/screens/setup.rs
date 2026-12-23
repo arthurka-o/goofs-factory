@@ -1,3 +1,4 @@
+use crate::rune_ui::i18n::{message, tr};
 use crate::rune_ui::{
     Command, Ui,
     model::GoofRow,
@@ -32,7 +33,10 @@ fn counter(
             .radius(6.)
             .border(1., pal.border_base)
             .hover(pal.hover)
-            .clickable(pal, format!("{verb} {} for {source}", field.label))
+            .clickable(
+                pal,
+                message("{verb} {} for {source}", &[&verb, &field.label, &source]),
+            )
             .child(text(symbol).font(UI_MED).color(if disabled {
                 pal.text_faint
             } else {
@@ -52,9 +56,9 @@ fn counter(
         .items_center()
         .gap(10.)
         .child(text(&field.label).font(UI_MED).color(pal.text_muted))
-        .child(adjust(-1, "−", "Decrease"))
+        .child(adjust(-1, "−", tr("Decrease")))
         .child(text(value.to_string()).font(UI_MED).color(pal.text))
-        .child(adjust(1, "+", "Increase"));
+        .child(adjust(1, "+", tr("Increase")));
     row()
         .key(field.id.clone())
         .w_full()
@@ -87,9 +91,9 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
             neutral_button_state(
                 pal,
                 if pending {
-                    "Checking settings…"
+                    tr("Checking settings…")
                 } else {
-                    "Check settings"
+                    tr("Check settings")
                 },
                 pending,
             )
@@ -99,7 +103,7 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
         );
     };
     if setup.fields.is_empty() {
-        return prose(pal, "This goof has no configurable settings.");
+        return prose(pal, tr("This goof has no configurable settings."));
     }
     let mut body = rune::col().w_full().min_w(0.).gap(12.);
     let trigger_key = triggers::key(setup);
@@ -115,9 +119,9 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
                 neutral_button(
                     pal,
                     if editing {
-                        "Back to settings"
+                        tr("Back to settings")
                     } else {
-                        "Edit triggers"
+                        tr("Edit triggers")
                     },
                 )
                 .on_press(move |s: &mut Ui| {
@@ -141,10 +145,10 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
             continue;
         }
         let title = match field.group.as_str() {
-            "audio" => "Audio clip",
-            "image" => "Image",
-            "voice" => "Voice",
-            _ => "Setting",
+            "audio" => tr("Audio clip"),
+            "image" => tr("Image"),
+            "voice" => tr("Voice"),
+            _ => tr("Setting"),
         };
         if field.range.is_none() {
             body = body.child(
@@ -185,16 +189,18 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
                 body = body
                     .child(prose(
                         pal,
-                        "No matching voice installed. Install a voice and refresh choices.",
+                        tr("No matching voice installed. Install a voice and refresh choices."),
                     ))
-                    .child(row().child(neutral_button(pal, "Install voices").on_press(
-                        |s: &mut Ui| s.goto_settings(crate::rune_ui::SettingsPage::Tts),
-                    )));
+                    .child(
+                        row().child(neutral_button(pal, tr("Install voices")).on_press(
+                            |s: &mut Ui| s.goto_settings(crate::rune_ui::SettingsPage::Tts),
+                        )),
+                    );
             } else {
                 if setup.voice(field).is_none() {
                     body = body.child(prose(
                         pal,
-                        "The assigned voice is missing. Choose another installed voice.",
+                        tr("The assigned voice is missing. Choose another installed voice."),
                     ));
                 }
                 let mut choices = row().w_full().min_w(0.).gap(6.).flex_wrap();
@@ -225,7 +231,7 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
         if field.options.is_empty() {
             body = body.child(prose(
                 pal,
-                "No matching assets in this version. Request a change in Workbench.",
+                tr("No matching assets in this version. Request a change in Workbench."),
             ));
             continue;
         }
@@ -233,7 +239,7 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
         for value in &field.options {
             let label = value
                 .as_str()
-                .unwrap_or(if value == true { "On" } else { "Off" });
+                .unwrap_or(if value == true { tr("On") } else { tr("Off") });
             let option = if setup.selected(field) == value && setup.replacement(field).is_none() {
                 button(pal, label)
             } else {
@@ -261,7 +267,7 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
     let first = state.onboarding;
     let pending = state.is_pending("save-setup") || state.is_pending("import-media");
     let mut footer = row().w_full().min_w(0.).gap(8.).flex_wrap().child(
-        neutral_button(pal, "Reset to defaults").on_press(move |s: &mut Ui| {
+        neutral_button(pal, tr("Reset to defaults")).on_press(move |s: &mut Ui| {
             s.inputs.retain(|k, _| !k.starts_with("setting."));
             s.send(Command::ResetSetup(id.clone(), tree.clone()));
         }),
@@ -278,9 +284,9 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
         crate::rune_ui::widgets::button_state(
             pal,
             if first {
-                "Save & rehearse"
+                tr("Save & rehearse")
             } else {
-                "Save changes"
+                tr("Save changes")
             },
             pending,
         )
@@ -349,12 +355,16 @@ fn media_picker(
     let open = state.input_text("media.open") == key;
     let group = field.group.as_str();
     let (label, extensions, format): (&str, &[&str], &str) = if group == "audio" {
-        ("Choose audio", &["wav", "mp3"], "16-bit PCM WAV or MP3")
+        (
+            tr("Choose audio"),
+            &["wav", "mp3"],
+            tr("16-bit PCM WAV or MP3"),
+        )
     } else {
         (
-            "Choose image",
+            tr("Choose image"),
             &["png", "jpg", "jpeg"],
-            "Static PNG or JPEG",
+            tr("Static PNG or JPEG"),
         )
     };
     let selected = setup.replacement(field);
@@ -369,7 +379,7 @@ fn media_picker(
         .flex_wrap()
         .items_center()
         .child(
-            neutral_button(pal, if open { "Close library" } else { label }).on_press(
+            neutral_button(pal, if open { tr("Close library") } else { label }).on_press(
                 move |s: &mut Ui| {
                     s.input_mut("media.open").text = if open { String::new() } else { key.clone() };
                     *s.input_mut("media.path") = Default::default();
@@ -378,7 +388,7 @@ fn media_picker(
         );
     if let Some(item) = current {
         head = head.child(
-            text(format!("Using {}", item.name))
+            text(message("Using {}", &[&item.name]))
                 .color(pal.text)
                 .font(UI_MED)
                 .wrap()
@@ -404,7 +414,7 @@ fn media_picker(
     let options = rune::FileDialogOptions::new()
         .filter(label, extensions)
         .add_to_recent(false);
-    let browse = neutral_button_state(pal, "Browse files…", busy)
+    let browse = neutral_button_state(pal, tr("Browse files…"), busy)
         .disabled(busy)
         .on_press(move |_: &mut Ui, tx: &mut rune::Tx| {
             let choose = choose.clone();
@@ -413,29 +423,30 @@ fn media_picker(
                 Ok(None) => {}
                 Err(_) => s.push_toast(
                     crate::rune_ui::Level::Error,
-                    "File picker unavailable".into(),
-                    "Paste the full file path instead.".into(),
+                    tr("File picker unavailable").into(),
+                    tr("Paste the full file path instead.").into(),
                     None,
                 ),
             });
         });
     let picker =
-        crate::rune_ui::widgets::field(pal, state.input("media.path"), "Or paste a file path")
+        crate::rune_ui::widgets::field(pal, state.input("media.path"), tr("Or paste a file path"))
             .key("media.path")
             .min_w(100.)
             .grow(1.)
             .shrink()
             .on_edit(|s: &mut Ui| s.input_mut("media.path"));
     let empty = state.input_text("media.path").trim().is_empty();
-    let add = neutral_button_state(pal, "Import path", busy)
+    let add = neutral_button_state(pal, tr("Import path"), busy)
         .disabled(busy || empty)
         .on_press(move |s: &mut Ui| {
             let path = s.input_text("media.path").trim().into();
             *s.input_mut("media.path") = Default::default();
             import(s, path);
         });
-    let help = format!(
-        "{format} · up to 8 MiB. Import saves a local copy. Select a bundled option to restore it."
+    let help = message(
+        "{format} · up to 8 MiB. Import saves a local copy. Select a bundled option to restore it.",
+        &[&format],
     );
     body = body.child(prose(pal, &help)).child(
         row()
@@ -461,7 +472,10 @@ fn media_picker(
         let name = if duplicate {
             format!("{} · {}", item.name, &hash[..6])
         } else {
-            format!("{} · {} KiB", item.name, item.asset.bytes.div_ceil(1024))
+            message(
+                "{} · {} KiB",
+                &[&item.name, &item.asset.bytes.div_ceil(1024)],
+            )
         };
         let choose = if selected == Some(hash) {
             button(pal, &name)
