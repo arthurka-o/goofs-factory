@@ -1,6 +1,7 @@
 //! Studio rehearsal only sends commands to the disposable runner.
 
 use crate::instances::rehearsal::{Action, CROWD, Role, Subscription, View, viewer_name};
+use crate::rune_ui::i18n::{message, tr};
 use crate::rune_ui::{
     Command, PanelTarget, Ui,
     model::GoofRow,
@@ -37,14 +38,14 @@ fn configured_command(defs: &Value, values: &Value) -> Option<(String, String)> 
                 let reward = values[format!("{binding}_reward_title")]
                     .as_str()
                     .unwrap_or(reward);
-                format!("Redeem {reward} → {action}")
+                message("Redeem {reward} → {action}", &[&reward, &action])
             } else if let Some(command) = def["command"].as_str()
                 && values[format!("{binding}_enabled")].is_null()
             {
                 if sample.is_empty() {
                     sample = command.into();
                 }
-                format!("Type {command} in chat → {action}")
+                message("Type {command} in chat → {action}", &[&command, &action])
             } else {
                 continue;
             };
@@ -70,17 +71,25 @@ fn configured_command(defs: &Value, values: &Value) -> Option<(String, String)> 
             if audience == "Nobody" {
                 continue;
             }
-            lines.push(format!("{audience} · Type {command} in chat → {action}"));
+            let audience = audience
+                .split(" or ")
+                .map(tr)
+                .collect::<Vec<_>>()
+                .join(tr(" or "));
+            lines.push(message(
+                "{audience} · Type {command} in chat → {action}",
+                &[&audience, &command, &action],
+            ));
             if sample.is_empty() {
                 sample = command.into();
             }
         } else if def["cheer"].is_number() && def["kind"] == "slider" {
             let bits = values[def["id"].as_str()?].as_u64()?;
-            lines.push(format!("Cheer {bits}+ bits → {action}"));
+            lines.push(message("Cheer {bits}+ bits → {action}", &[&bits, &action]));
         }
     }
     if lines.is_empty() {
-        lines.push("Editable triggers are off.".into());
+        lines.push(tr("Editable triggers are off.").into());
     }
     found.then(|| (lines.join("\n"), sample))
 }
@@ -105,7 +114,7 @@ fn original_instructions(state: &Ui, goof: &GoofRow) -> Option<String> {
     Some(if rule.contains(example.as_str()) {
         rule.to_owned()
     } else {
-        format!("{rule}  Try in chat: {example}")
+        message("{rule}  Try in chat: {example}", &[&rule, &example])
     })
 }
 
@@ -154,15 +163,17 @@ pub(super) fn participation(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
     else {
         return titled_card(
             pal,
-            "How to play",
-            Some("Use Rehearse to test privately, or Live to operate the goof."),
+            tr("How to play"),
+            Some(tr(
+                "Use Rehearse to test privately, or Live to operate the goof.",
+            )),
         );
     };
-    titled_card(pal, "How to play", None)
+    titled_card(pal, tr("How to play"), None)
         .child(prose(pal, &line))
         .child(
             actions().child(
-                neutral_button(pal, "Copy instructions")
+                neutral_button(pal, tr("Copy instructions"))
                     .on_press(move |_: &mut Ui, tx: &mut rune::Tx| tx.copy(line.clone())),
             ),
         )
@@ -218,10 +229,10 @@ pub(super) fn line(
     let mut name = actions();
     if let Some(person) = persona {
         if person.role != Role::Viewer {
-            name = name.child(badge(pal, person.role.label(), Tone::Success));
+            name = name.child(badge(pal, tr(person.role.label()), Tone::Success));
         }
         if person.subscription != Subscription::None {
-            name = name.child(badge(pal, person.subscription.label(), Tone::Accent));
+            name = name.child(badge(pal, tr(person.subscription.label()), Tone::Accent));
         }
     }
     if !actor.is_empty() {
@@ -244,7 +255,7 @@ pub(super) fn line(
     );
     if !outcome.is_empty() {
         item = item.child(
-            text(format!("↳  {outcome}"))
+            text(format!("↳  {}", tr(outcome)))
                 .font(UI)
                 .color(pal.text_muted)
                 .wrap(),
@@ -261,7 +272,7 @@ fn transcript(pal: &Pal, r: &View, height: f32) -> El {
         .gap(9.)
         .scroll(ScrollSpec::stick_bottom());
     if r.feed.is_empty() {
-        return list.child(prose(pal, "Send a message or simulate an event."));
+        return list.child(prose(pal, tr("Send a message or simulate an event.")));
     }
     for entry in &r.feed {
         list = list.child(line(
@@ -279,12 +290,13 @@ fn simulator(state: &Ui, pal: &Pal, r: &View) -> El {
     let user = viewer_name(&state.input_text("practice.user"));
     let mut choices = actions();
     let selected = state.input_text("practice.event");
-    let mut out = col()
-        .w_full()
-        .min_w(0.)
-        .gap(8.)
-        .child(text(format!("Simulate as {user}")).font(H2).color(pal.text));
+    let mut out = col().w_full().min_w(0.).gap(8.).child(
+        text(message("Simulate as {user}", &[&user]))
+            .font(H2)
+            .color(pal.text),
+    );
     for &(kind, name, default) in EVENTS {
+        let name = tr(name);
         let default = if kind == "redemption" {
             r.defs["controls"]
                 .as_array()
@@ -313,9 +325,9 @@ fn simulator(state: &Ui, pal: &Pal, r: &View) -> El {
                 for tier in ["Tier 1", "Tier 2", "Tier 3"] {
                     let active = chosen == tier || (chosen.is_empty() && tier == default);
                     let item = if active {
-                        button(pal, tier)
+                        button(pal, tr(tier))
                     } else {
-                        neutral_button(pal, tier)
+                        neutral_button(pal, tr(tier))
                     };
                     tiers = tiers.child(item.checked(active).on_press(move |s: &mut Ui| {
                         s.input_mut("practice.detail").text = tier.into()
@@ -324,18 +336,18 @@ fn simulator(state: &Ui, pal: &Pal, r: &View) -> El {
                 out = out.child(tiers);
             } else if !default.is_empty() {
                 let label = match kind {
-                    "raid" => "Viewers",
-                    "cheer" => "Bits",
-                    "gift" => "Gift subscriptions",
-                    "redemption" => "Reward title",
-                    _ => "Title",
+                    "raid" => tr("Viewers"),
+                    "cheer" => tr("Bits"),
+                    "gift" => tr("Gift subscriptions"),
+                    "redemption" => tr("Reward title"),
+                    _ => tr("Title"),
                 };
                 out = out
                     .child(text(label).font(UI_SMALL).color(pal.text_muted))
                     .child(input(state, pal, "practice.detail", default));
             }
             let default = default.to_owned();
-            out = out.child(actions().child(button(pal, "Send event").on_press(
+            out = out.child(actions().child(button(pal, tr("Send event")).on_press(
                 move |s: &mut Ui| {
                     let detail = s.input_text("practice.detail");
                     let detail = if detail.trim().is_empty() {
@@ -370,8 +382,8 @@ fn viewer_picker(state: &Ui, pal: &Pal, r: &View) -> El {
             .h(26.)
             .radius(5.)
             .hover(pal.hover)
-            .clickable(pal, "Viewer details")
-            .child(text("Send as").font(UI).color(pal.text_muted))
+            .clickable(pal, tr("Viewer details"))
+            .child(text(tr("Send as")).font(UI).color(pal.text_muted))
             .child(
                 text(&user)
                     .font(UI_MED)
@@ -383,19 +395,25 @@ fn viewer_picker(state: &Ui, pal: &Pal, r: &View) -> El {
             .child(text("⌄").font(UI).color(pal.text_muted))
             .on_press(|s: &mut Ui| s.input_mut("practice.profile").text = "open".into());
     }
-    let toggle = neutral_button(pal, if open { "Done" } else { "Viewer details" }).on_press(
-        move |s: &mut Ui| {
-            s.input_mut("practice.profile").text = if open { String::new() } else { "open".into() };
+    let toggle = neutral_button(
+        pal,
+        if open {
+            tr("Done")
+        } else {
+            tr("Viewer details")
         },
-    );
+    )
+    .on_press(move |s: &mut Ui| {
+        s.input_mut("practice.profile").text = if open { String::new() } else { "open".into() };
+    });
     let head = actions()
-        .child(input(state, pal, "practice.user", "Viewer (Alex)").w(126.))
+        .child(input(state, pal, "practice.user", tr("Viewer (Alex)")).w(126.))
         .child(toggle)
         .child(
             text(format!(
                 "{} · {}",
-                profile.role.label(),
-                profile.subscription.label()
+                tr(profile.role.label()),
+                tr(profile.subscription.label())
             ))
             .font(UI_SMALL)
             .color(pal.text_muted),
@@ -412,9 +430,9 @@ fn viewer_picker(state: &Ui, pal: &Pal, r: &View) -> El {
         let mut roles = actions();
         for role in [Role::Viewer, Role::Moderator, Role::Vip, Role::Broadcaster] {
             let item = if profile.role == role {
-                button(pal, role.label())
+                button(pal, tr(role.label()))
             } else {
-                neutral_button(pal, role.label())
+                neutral_button(pal, tr(role.label()))
             };
             let session = r.id.clone();
             let who = user.clone();
@@ -434,9 +452,9 @@ fn viewer_picker(state: &Ui, pal: &Pal, r: &View) -> El {
             Subscription::Tier3,
         ] {
             let item = if profile.subscription == subscription {
-                button(pal, subscription.label())
+                button(pal, tr(subscription.label()))
             } else {
-                neutral_button(pal, subscription.label())
+                neutral_button(pal, tr(subscription.label()))
             };
             let session = r.id.clone();
             let who = user.clone();
@@ -472,7 +490,7 @@ fn chat(state: &Ui, pal: &Pal, goof: &GoofRow, r: &View, height: f32) -> El {
         switch
     };
     let mut head = actions()
-        .child(text("Chat & activity").font(H2).color(pal.text))
+        .child(text(tr("Chat & activity")).font(H2).color(pal.text))
         .child(el().grow(1.))
         .child(
             row()
@@ -481,15 +499,15 @@ fn chat(state: &Ui, pal: &Pal, goof: &GoofRow, r: &View, height: f32) -> El {
                 .h(28.)
                 .radius(5.)
                 .hover(pal.hover)
-                .child(text("Auto chat").font(UI).color(pal.text_muted))
+                .child(text(tr("Auto chat")).font(UI).color(pal.text_muted))
                 .child(switch.child(el().size(12., 12.).radius(6.).fill(pal.text_contrast)))
                 .checked(r.chatter)
                 .clickable(
                     pal,
                     if r.chatter {
-                        "Stop chatter"
+                        tr("Stop chatter")
                     } else {
-                        "Background chatter"
+                        tr("Background chatter")
                     },
                 )
                 .on_press(move |s: &mut Ui| {
@@ -505,7 +523,7 @@ fn chat(state: &Ui, pal: &Pal, goof: &GoofRow, r: &View, height: f32) -> El {
         head = head.child(send(
             pal,
             &id,
-            &format!("Speed: {}×", r.chatter_rate),
+            &message("Speed: {}×", &[&r.chatter_rate]),
             Action::ChatterRate(next),
         ));
     }
@@ -520,7 +538,7 @@ fn chat(state: &Ui, pal: &Pal, goof: &GoofRow, r: &View, height: f32) -> El {
     let placeholder = if sample {
         example.as_str()
     } else {
-        "Test message"
+        tr("Test message")
     };
     let field = input(state, pal, "practice.message", placeholder)
         .h(34.)
@@ -544,14 +562,21 @@ fn chat(state: &Ui, pal: &Pal, goof: &GoofRow, r: &View, height: f32) -> El {
         .items_center()
         .child(field.on_submit(move |s: &mut Ui, _| enter(s, &submit)))
         .child(
-            button(pal, if sample { "Send example" } else { "Send" })
-                .h(34.)
-                .label(if sample {
-                    "Send example"
+            button(
+                pal,
+                if sample {
+                    tr("Send example")
                 } else {
-                    "Send test message"
-                })
-                .on_press(move |s: &mut Ui| send_message(s, &send_id)),
+                    tr("Send")
+                },
+            )
+            .h(34.)
+            .label(if sample {
+                tr("Send example")
+            } else {
+                tr("Send test message")
+            })
+            .on_press(move |s: &mut Ui| send_message(s, &send_id)),
         );
     let profile = state.input_text("practice.profile") == "open";
     let event = !state.input_text("practice.event").is_empty();
@@ -577,15 +602,21 @@ fn chat(state: &Ui, pal: &Pal, goof: &GoofRow, r: &View, height: f32) -> El {
                 .child(viewer_picker(state, pal, r))
                 .child(el().grow(1.))
                 .child(
-                    neutral_button(pal, if event { "Cancel event" } else { "+ Event" }).on_press(
-                        move |s: &mut Ui| {
-                            s.input_mut("practice.event").text = if event {
-                                String::new()
-                            } else {
-                                "choose".into()
-                            }
+                    neutral_button(
+                        pal,
+                        if event {
+                            tr("Cancel event")
+                        } else {
+                            tr("+ Event")
                         },
-                    ),
+                    )
+                    .on_press(move |s: &mut Ui| {
+                        s.input_mut("practice.event").text = if event {
+                            String::new()
+                        } else {
+                            "choose".into()
+                        }
+                    }),
                 ),
         );
     }
@@ -594,7 +625,7 @@ fn chat(state: &Ui, pal: &Pal, goof: &GoofRow, r: &View, height: f32) -> El {
     }
     if draft.chars().count() > 500 {
         card = card.child(
-            text("Shorten the message to 500 characters.")
+            text(tr("Shorten the message to 500 characters."))
                 .font(UI_SMALL)
                 .color(pal.danger_fg),
         );
@@ -748,7 +779,10 @@ pub(super) fn controls(
             items = match def["kind"].as_str().unwrap_or_default() {
                 "button" => items.child(control(label, json!(true))),
                 "toggle" => items.child(control(
-                    &format!("{label}: {}", if current == true { "on" } else { "off" }),
+                    &format!(
+                        "{label}: {}",
+                        if current == true { tr("on") } else { tr("off") }
+                    ),
                     json!(current != true),
                 )),
                 "slider" => {
@@ -778,11 +812,13 @@ pub(super) fn controls(
                     let key = key.to_owned();
                     let session = target.clone();
                     controls = controls.child(input(state, pal, &field_key, label)).child(
-                        actions().child(neutral_button(pal, &format!("Set {label}")).on_press(
-                            move |s: &mut Ui| {
-                                s.send(update(&session, &key, json!(s.input_text(&field_key))));
-                            },
-                        )),
+                        actions().child(
+                            neutral_button(pal, &message("Set {label}", &[&label])).on_press(
+                                move |s: &mut Ui| {
+                                    s.send(update(&session, &key, json!(s.input_text(&field_key))));
+                                },
+                            ),
+                        ),
                     );
                     items
                 }
@@ -810,7 +846,7 @@ fn player(state: &Ui, pal: &Pal, r: &View) -> El {
     let mut deck = col().w_full().min_w(0.).gap(8.);
     let strip = actions()
         .child(
-            neutral_button(pal, "Try a situation").on_press(move |s: &mut Ui| {
+            neutral_button(pal, tr("Try a situation")).on_press(move |s: &mut Ui| {
                 s.input_mut("practice.picker").text =
                     if open { String::new() } else { "open".into() };
             }),
@@ -827,19 +863,21 @@ fn player(state: &Ui, pal: &Pal, r: &View) -> El {
     let id = &r.id;
     let mut playback = row().gap(8.).items_center();
     if r.playing {
-        playback = playback.child(send(pal, id, "Pause playback", Action::Pause));
+        playback = playback.child(send(pal, id, tr("Pause playback"), Action::Pause));
     } else if current && r.next {
         playback = playback
-            .child(send(pal, id, "Next step", Action::Next))
-            .child(send(pal, id, "Resume playback", Action::Resume));
+            .child(send(pal, id, tr("Next step"), Action::Next))
+            .child(send(pal, id, tr("Resume playback"), Action::Resume));
     } else {
         let session = id.clone();
         playback = playback
-            .child(send(pal, id, "Step through", Action::Take(pick, false)))
+            .child(send(pal, id, tr("Step through"), Action::Take(pick, false)))
             .child(
-                button(pal, if current { "Replay" } else { "Play" }).on_press(move |s: &mut Ui| {
-                    s.send(Command::Rehearse(session.clone(), Action::Take(pick, true)))
-                }),
+                button(pal, if current { tr("Replay") } else { tr("Play") }).on_press(
+                    move |s: &mut Ui| {
+                        s.send(Command::Rehearse(session.clone(), Action::Take(pick, true)))
+                    },
+                ),
             );
     }
     deck = deck.child(strip.child(playback));
@@ -866,7 +904,7 @@ fn player(state: &Ui, pal: &Pal, r: &View) -> El {
         if current {
             &r.feedback
         } else {
-            "Starts a fresh rehearsal."
+            tr("Starts a fresh rehearsal.")
         },
     ))
 }
@@ -951,9 +989,9 @@ pub(super) fn view(
             neutral_button(
                 pal,
                 if more {
-                    "Fewer options"
+                    tr("Fewer options")
                 } else {
-                    "More options"
+                    tr("More options")
                 },
             )
             .on_press(move |s: &mut Ui| {
@@ -980,17 +1018,19 @@ pub(super) fn view(
     }
     body = body.child(divider(pal)).child(
         actions()
-            .child(send(pal, id, "Advance 1s", Action::Advance))
-            .child(send(pal, id, "Reset rehearsal", Action::Reset))
-            .child(send(pal, id, "End rehearsal", Action::End)),
+            .child(send(pal, id, tr("Advance 1s"), Action::Advance))
+            .child(send(pal, id, tr("Reset rehearsal"), Action::Reset))
+            .child(send(pal, id, tr("End rehearsal"), Action::End)),
     );
 
-    let feedback = format!(
+    let feedback = message(
         "{} messages · {:.1}s · {}  {}",
-        r.messages,
-        r.clock as f64 / 1000.,
-        r.feedback,
-        r.changes
+        &[
+            &r.messages,
+            &format!("{:.1}", r.clock as f64 / 1000.),
+            &tr(&r.feedback),
+            &tr(&r.changes),
+        ],
     );
     body = body.child(text(feedback).font(UI).color(pal.text_muted).wrap());
     body

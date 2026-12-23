@@ -1,5 +1,6 @@
 //! The Workbench: history of goof work and agent sessions, with a way back into unfinished jobs.
 
+use crate::rune_ui::i18n::{message, tr};
 use rune::{El, col, el, row, text};
 
 use crate::rune_ui::app::page_header;
@@ -22,15 +23,15 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         let history = goof.id.clone();
         let header = page_header(
             pal,
-            "Workbench",
+            tr("Workbench"),
             &goof.name,
             vec![
-                neutral_button(pal, "History").on_press(move |s: &mut Ui| {
+                neutral_button(pal, tr("History")).on_press(move |s: &mut Ui| {
                     s.workbench_selected = s
                         .creation_for_goof(&history)
                         .map(|id| format!("creation:{id}"));
                 }),
-                neutral_button(pal, "Back to Studio").on_press(move |s: &mut Ui| {
+                neutral_button(pal, tr("Back to Studio")).on_press(move |s: &mut Ui| {
                     if s.focus.goof_id.as_ref() == Some(&target) {
                         s.goto(Screen::Studio);
                     } else {
@@ -61,13 +62,12 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
     let selected = selected_key(state, &jobs, &sessions);
     let header = page_header(
         pal,
-        "Workbench",
-        &format!(
+        tr("Workbench"),
+        &message(
             "{} work items and {} sessions saved in this profile",
-            jobs.len(),
-            sessions.len()
+            &[&jobs.len(), &sessions.len()],
         ),
-        vec![button(pal, "New goof").on_press(|s: &mut Ui| s.goto(Screen::Dashboard))],
+        vec![button(pal, tr("New goof")).on_press(|s: &mut Ui| s.goto(Screen::Dashboard))],
     );
     let history = history_list(state, pal, &jobs, &sessions, selected.as_deref());
     let detail = detail_pane(state, pal, &jobs, &sessions, selected.as_deref());
@@ -142,7 +142,7 @@ fn history_list(
     out = out.child(section(pal, "RECENT WORK"));
     if jobs.is_empty() {
         out = out.child(
-            text("Nothing has been started yet.")
+            text(tr("Nothing has been started yet."))
                 .font(UI_SMALL)
                 .color(pal.text_muted),
         );
@@ -158,7 +158,7 @@ fn history_list(
             .map(|name| snippet(name, 56));
         let title = generated.unwrap_or_else(|| snippet(&job.description, 56));
         let display = if title.is_empty() {
-            "Untitled work".to_string()
+            tr("Untitled work").to_string()
         } else {
             title.clone()
         };
@@ -208,7 +208,7 @@ fn history_list(
             .hover(pal.hover)
             .press(pal.pressed)
             .checked(is_selected)
-            .clickable(pal, format!("Open work: {display}"))
+            .clickable(pal, message("Open work: {display}", &[&display]))
             .on_press(move |s: &mut Ui| s.workbench_select_job(&id));
         out = out.child(row);
     }
@@ -217,10 +217,12 @@ fn history_list(
         .child(section(pal, "AGENT SESSIONS"));
     if sessions.is_empty() {
         out = out.child(
-            text("Build sessions appear here after a goof is created or changed.")
-                .font(UI_SMALL)
-                .color(pal.text_muted)
-                .wrap(),
+            text(tr(
+                "Build sessions appear here after a goof is created or changed.",
+            ))
+            .font(UI_SMALL)
+            .color(pal.text_muted)
+            .wrap(),
         );
     }
     for session in sessions {
@@ -228,7 +230,7 @@ fn history_list(
         let is_selected = selected == Some(key.as_str());
         let title = snippet(&session.title, 48);
         let display = if title.is_empty() {
-            "Untitled session".to_string()
+            tr("Untitled session").to_string()
         } else {
             title.clone()
         };
@@ -271,7 +273,7 @@ fn history_list(
             .hover(pal.hover)
             .press(pal.pressed)
             .checked(is_selected)
-            .clickable(pal, format!("Open session: {display}"))
+            .clickable(pal, message("Open session: {display}", &[&display]))
             .on_press(move |s: &mut Ui| s.workbench_select_session(&id));
         out = out.child(row);
     }
@@ -295,12 +297,12 @@ fn detail_pane(
         {
             session_detail(state, pal, session)
         } else {
-            empty(pal, "That item is no longer available.")
+            empty(pal, tr("That item is no longer available."))
         }
     } else {
         empty(
             pal,
-            "Nothing in the Workbench yet. Ask for a goof on the Dashboard.",
+            tr("Nothing in the Workbench yet. Ask for a goof on the Dashboard."),
         )
     };
     col()
@@ -314,7 +316,7 @@ fn detail_pane(
 }
 
 fn session_detail(state: &Ui, pal: &Pal, session: &SessionRow) -> El {
-    let mut out = titled_card(pal, "Agent session", Some(&session.title));
+    let mut out = titled_card(pal, tr("Agent session"), Some(&session.title));
     let mut meta = row()
         .w_full()
         .min_w(0.0)
@@ -324,9 +326,9 @@ fn session_detail(state: &Ui, pal: &Pal, session: &SessionRow) -> El {
         .child(badge(pal, &session.kind, Tone::Muted))
         .child(badge(pal, &session.status, session_tone(&session.status)))
         .child(
-            text(format!(
+            text(message(
                 "Updated {}",
-                age_label(state.now, session.updated_at)
+                &[&age_label(state.now, session.updated_at)],
             ))
             .font(UI_SMALL)
             .color(pal.text_muted),
@@ -346,17 +348,17 @@ fn session_detail(state: &Ui, pal: &Pal, session: &SessionRow) -> El {
                 .items_center()
                 .child(el().grow(1.0))
                 .child(
-                    button(pal, "Load transcript")
+                    button(pal, tr("Load transcript"))
                         .on_press(move |s: &mut Ui| s.workbench_select_session(&id)),
                 ),
         );
         return out;
     }
-    out = out.child(section(pal, "TRANSCRIPT"));
+    out = out.child(section(pal, tr("TRANSCRIPT")));
     if state.snapshot.messages.is_empty() {
         out = out.child(status_dot(
             pal,
-            "No messages were saved for this session.",
+            tr("No messages were saved for this session."),
             Tone::Muted,
         ));
     }
@@ -397,7 +399,7 @@ fn session_detail(state: &Ui, pal: &Pal, session: &SessionRow) -> El {
                     .wrap(),
             );
         if message.content.trim().is_empty() {
-            bubble = bubble.child(status_dot(pal, "Empty message", Tone::Muted));
+            bubble = bubble.child(status_dot(pal, tr("Empty message"), Tone::Muted));
         }
         out = out.child(bubble);
     }
@@ -410,7 +412,7 @@ fn session_detail(state: &Ui, pal: &Pal, session: &SessionRow) -> El {
                 .items_center()
                 .child(el().grow(1.0))
                 .child(
-                    neutral_button(pal, "Open goof")
+                    neutral_button(pal, tr("Open goof"))
                         .on_press(move |s: &mut Ui| s.open_goof(&goof_id)),
                 ),
         );
@@ -419,24 +421,28 @@ fn session_detail(state: &Ui, pal: &Pal, session: &SessionRow) -> El {
 }
 
 fn mode_label(mode: &str) -> &'static str {
-    if mode == "revise" { "Change" } else { "Create" }
+    if mode == "revise" {
+        tr("Change")
+    } else {
+        tr("Create")
+    }
 }
 
 fn stage_label(stage: &str) -> &'static str {
     match stage {
-        "interpreting" => "Understanding",
-        "brainstorming" => "Ideas",
-        "awaiting_contract" => "Review",
-        "accepting" => "Acceptance",
-        "building" => "Building",
-        "verifying" => "Checking",
-        "done" => "Ready",
-        "answered" => "Answered",
-        "blocked" => "Needs choice",
-        "failed" => "Failed",
-        "cancelled" => "Cancelled",
-        "interrupted" => "Interrupted",
-        _ => "Working",
+        "interpreting" => tr("Understanding"),
+        "brainstorming" => tr("Ideas"),
+        "awaiting_contract" => tr("Review"),
+        "accepting" => tr("Acceptance"),
+        "building" => tr("Building"),
+        "verifying" => tr("Checking"),
+        "done" => tr("Ready"),
+        "answered" => tr("Answered"),
+        "blocked" => tr("Needs choice"),
+        "failed" => tr("Failed"),
+        "cancelled" => tr("Cancelled"),
+        "interrupted" => tr("Interrupted"),
+        _ => tr("Working"),
     }
 }
 
@@ -476,12 +482,12 @@ fn age_label(now: f64, at_ms: i64) -> String {
     let delta_ms = now_ms.saturating_sub(at_ms);
     let seconds = delta_ms.max(0) / 1000;
     if seconds < 60 {
-        "just now".to_string()
+        tr("just now").to_string()
     } else if seconds < 3600 {
-        format!("{}m ago", seconds / 60)
+        message("{}m ago", &[&(seconds / 60)])
     } else if seconds < 86_400 {
-        format!("{}h ago", seconds / 3600)
+        message("{}h ago", &[&(seconds / 3600)])
     } else {
-        format!("{}d ago", seconds / 86_400)
+        message("{}d ago", &[&(seconds / 86_400)])
     }
 }

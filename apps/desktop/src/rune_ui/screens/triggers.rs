@@ -1,4 +1,5 @@
 use crate::instances::setup::{Field, Setup};
+use crate::rune_ui::i18n::{message, tr};
 use crate::rune_ui::{
     Command, Ui,
     theme::{H2, Pal, UI_MED, UI_SMALL},
@@ -63,14 +64,14 @@ pub(super) fn source(state: &Ui, setup: &Setup, f: &Field, default: &str) -> Str
         let command = read("command");
         let bits = read("bits");
         let mut title = if !bits.is_empty() {
-            format!("Cheer · {bits}+ bits")
+            message("Cheer · {bits}+ bits", &[&bits])
         } else if command.is_empty() {
             default.into()
         } else {
             command.chars().take(34).collect()
         };
         if off {
-            title.push_str(" · Off");
+            title.push_str(tr(" · Off"));
         }
         return title;
     }
@@ -88,32 +89,32 @@ fn rewards(state: &Ui, p: &Pal, setup: &Setup, binding: &str, field: &Field) -> 
         body = body.child(
             note(
                 p,
-                "Matching by title. Choose a Twitch reward to follow it through renames.",
+                tr("Matching by title. Choose a Twitch reward to follow it through renames."),
             )
             .wrap(),
         );
     }
     let items = match &setup.rewards {
-        Rewards::Idle => return body.child(line().child(refresh("Choose Twitch reward"))),
-        Rewards::Loading => return body.child(note(p, "Reading channel rewards…")),
+        Rewards::Idle => return body.child(line().child(refresh(tr("Choose Twitch reward")))),
+        Rewards::Loading => return body.child(note(p, tr("Reading channel rewards…"))),
         Rewards::Failed(message) => {
             return body
                 .child(note(p, message).wrap())
-                .child(line().child(refresh("Try again")));
+                .child(line().child(refresh(tr("Try again"))));
         }
         Rewards::Ready(items) => items,
     };
     if items.is_empty() {
         return body
-            .child(note(p, "No active custom rewards on this channel.").wrap())
-            .child(line().child(refresh("Refresh")));
+            .child(note(p, tr("No active custom rewards on this channel.")).wrap())
+            .child(line().child(refresh(tr("Refresh"))));
     }
     let selected_item = items.iter().find(|r| r.0 == selected);
     if !selected.is_empty() && selected_item.is_none() {
         body = body.child(
             note(
                 p,
-                "The linked reward is unavailable. Choose another or refresh.",
+                tr("The linked reward is unavailable. Choose another or refresh."),
             )
             .wrap(),
         );
@@ -124,7 +125,7 @@ fn rewards(state: &Ui, p: &Pal, setup: &Setup, binding: &str, field: &Field) -> 
     if items.len() > 6 {
         head = head.child(field_search(state, p, search));
     }
-    body = body.child(head.child(refresh("Refresh")));
+    body = body.child(head.child(refresh(tr("Refresh"))));
     let mut list = col()
         .key(format!("rewards:{binding}:{query}"))
         .w_full()
@@ -156,7 +157,7 @@ fn rewards(state: &Ui, p: &Pal, setup: &Setup, binding: &str, field: &Field) -> 
                 .checked(active)
                 .child(label(p, title).min_w(0.).shrink().truncate())
                 .child(el().grow(1.))
-                .child(note(p, &format!("{cost} points")))
+                .child(note(p, &message("{cost} points", &[&cost])))
                 .children(active.then(|| label(p, "✓")))
                 .on_press(move |s: &mut Ui| {
                     s.send(Command::ChooseReward(draft, binding.clone(), id.clone()))
@@ -164,14 +165,14 @@ fn rewards(state: &Ui, p: &Pal, setup: &Setup, binding: &str, field: &Field) -> 
         );
     }
     if count == 0 {
-        body.child(note(p, "No matching rewards."))
+        body.child(note(p, tr("No matching rewards.")))
     } else {
         body.child(list)
     }
 }
 
 fn field_search(state: &Ui, p: &Pal, key: String) -> El {
-    field(p, state.input(&key), "Search rewards")
+    field(p, state.input(&key), tr("Search rewards"))
         .key(key.clone())
         .min_w(0.)
         .grow(1.)
@@ -186,7 +187,7 @@ pub(super) fn editor(state: &Ui, p: &Pal, setup: &Setup) -> El {
         .min_w(0.)
         .w(272.)
         .gap(8.)
-        .child(text("How viewers play").font(H2).color(p.text));
+        .child(text(tr("How viewers play")).font(H2).color(p.text));
     let mut seen = std::collections::HashSet::new();
     for f in &setup.fields {
         let (Some(id), Some((default, action))) = (&f.binding, &f.argument) else {
@@ -239,26 +240,24 @@ pub(super) fn editor(state: &Ui, p: &Pal, setup: &Setup) -> El {
             .find(|f| f.group == "trigger" && f.id == format!("{current}_{suffix}"))
     };
     let name = if option("command").is_some() {
-        "Chat command"
+        tr("Chat command")
     } else if option("bits").is_some() {
-        "Cheer"
+        tr("Cheer")
     } else if option("reward_id").is_some() {
-        "Channel Points"
+        tr("Channel Points")
     } else {
-        "Viewer trigger"
+        tr("Viewer trigger")
     };
     let mut header = line()
         .child(text(name).font(H2).color(p.text))
         .child(el().grow(1.));
     if let Some(f) = option("enabled") {
         let enabled = setup.selected(f) == true;
-        header = header.child(
-            neutral_button(p, if enabled { "Disable" } else { "Enable" }).on_press(assign(
-                setup,
-                f,
-                Value::Bool(!enabled),
-            )),
-        );
+        header =
+            header.child(
+                neutral_button(p, if enabled { tr("Disable") } else { tr("Enable") })
+                    .on_press(assign(setup, f, Value::Bool(!enabled))),
+            );
     }
     let mut panel = col()
         .w(370.)
@@ -272,18 +271,18 @@ pub(super) fn editor(state: &Ui, p: &Pal, setup: &Setup) -> El {
         .fill(p.layer1)
         .child(header);
     if let Some(f) = option("command") {
-        panel = panel.child(line().child(label(p, "Viewers type")).child(edit(
+        panel = panel.child(line().child(label(p, tr("Viewers type"))).child(edit(
             state,
             p,
             setup,
             f,
-            "Chat command",
+            tr("Chat command"),
             176.,
         )));
     }
     if let Some(f) = option("audience") {
         let current = setup.selected(f).as_str().unwrap_or_default();
-        let mut choices = line().role("group").label("Who can use it");
+        let mut choices = line().role("group").label(tr("Who can use it"));
         for title in ["Everyone", "Subscribers", "VIPs", "Moderators"] {
             let selected = current.split(" or ").any(|name| name == title);
             let draft = setup.draft;
@@ -306,7 +305,7 @@ pub(super) fn editor(state: &Ui, p: &Pal, setup: &Setup) -> El {
                     .items_center()
                     .radius(5.)
                     .role("checkbox")
-                    .label(title)
+                    .label(tr(title))
                     .focusable(true)
                     .focus_ring(2., 1., p.border_focus)
                     .press_on_return()
@@ -314,7 +313,7 @@ pub(super) fn editor(state: &Ui, p: &Pal, setup: &Setup) -> El {
                     .focus_selected(selected)
                     .hover(p.hover)
                     .child(indicator)
-                    .child(label(p, title))
+                    .child(label(p, tr(title)))
                     .on_press(move |s: &mut Ui| {
                         s.send(Command::ToggleAudience(draft, id.clone(), title.into()))
                     }),
@@ -323,33 +322,38 @@ pub(super) fn editor(state: &Ui, p: &Pal, setup: &Setup) -> El {
         panel = panel.child(
             col()
                 .gap(6.)
-                .child(label(p, "Who can use it"))
+                .child(label(p, tr("Who can use it")))
                 .child(choices)
-                .children(
-                    (current == "Nobody")
-                        .then(|| note(p, "No one can use this command until you select a group.")),
-                ),
+                .children((current == "Nobody").then(|| {
+                    note(
+                        p,
+                        tr("No one can use this command until you select a group."),
+                    )
+                })),
         );
     }
     if let (Some(viewer), Some(global)) = (option("cooldown"), option("global_cooldown")) {
         panel = panel.child(
-            col().gap(6.).child(label(p, "Cooldown in seconds")).child(
-                line()
-                    .child(note(p, "Per viewer"))
-                    .child(edit(state, p, setup, viewer, "Per viewer", 66.))
-                    .child(note(p, "Global"))
-                    .child(edit(state, p, setup, global, "Global", 66.))
-                    .child(note(p, "0 = off")),
-            ),
+            col()
+                .gap(6.)
+                .child(label(p, tr("Cooldown in seconds")))
+                .child(
+                    line()
+                        .child(note(p, tr("Per viewer")))
+                        .child(edit(state, p, setup, viewer, tr("Per viewer"), 66.))
+                        .child(note(p, tr("Global")))
+                        .child(edit(state, p, setup, global, tr("Global"), 66.))
+                        .child(note(p, tr("0 = off"))),
+                ),
         );
     }
     if let Some(f) = option("bits") {
-        panel = panel.child(line().child(label(p, "Minimum bits")).child(edit(
+        panel = panel.child(line().child(label(p, tr("Minimum bits"))).child(edit(
             state,
             p,
             setup,
             f,
-            "Minimum bits",
+            tr("Minimum bits"),
             110.,
         )));
     }

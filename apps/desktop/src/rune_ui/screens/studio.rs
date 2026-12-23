@@ -1,5 +1,6 @@
 //! Studio prepares private practice on entry. Live starts only by explicit request.
 
+use crate::rune_ui::i18n::{message, tr};
 use rune::{El, col, el, row, text, text_input};
 use serde_json::Value;
 
@@ -17,7 +18,7 @@ mod evidence;
 /// The studio of the focused goof.
 pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
     let Some(goof) = focused_goof(state) else {
-        return empty(pal, "Open a goof from the Dashboard or Library");
+        return empty(pal, tr("Open a goof from the Dashboard or Library"));
     };
     let instance = state.focused_instance(&goof.id);
     let running = instance.filter(|i| i.status == "running");
@@ -31,7 +32,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         let id = live.id.clone();
         let key = format!("stop:{id}");
         actions.push(
-            neutral_button_state(pal, "Stop live goof", state.is_pending(&key))
+            neutral_button_state(pal, tr("Stop live goof"), state.is_pending(&key))
                 .fill(pal.danger_bg)
                 .border(1., pal.danger_border)
                 .on_press(move |s: &mut Ui| {
@@ -50,9 +51,9 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         format!(
             "{} {}",
             if state.onboarding {
-                "Set up"
+                tr("Set up")
             } else {
-                "Configure"
+                tr("Configure")
             },
             goof.name
         )
@@ -94,7 +95,10 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
             .padding(3.)
             .radius(8.)
             .fill(pal.layer2);
-        for (tab, label) in [(Workspace::Rehearse, "Rehearse"), (Workspace::Live, "Live")] {
+        for (tab, label) in [
+            (Workspace::Rehearse, tr("Rehearse")),
+            (Workspace::Live, tr("Live")),
+        ] {
             let item = if tab == state.workspace {
                 button(pal, label)
             } else {
@@ -115,7 +119,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
             );
         }
         nav = nav.child(modes).child(el().grow(1.)).child(
-            neutral_button(pal, "Configure")
+            neutral_button(pal, tr("Configure"))
                 .key("configure")
                 .h(32.)
                 .on_press(|s: &mut Ui| s.select_workspace(Workspace::Configure)),
@@ -125,9 +129,9 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
             neutral_button(
                 pal,
                 if state.onboarding {
-                    "Skip for now"
+                    tr("Skip for now")
                 } else {
-                    "Cancel"
+                    tr("Cancel")
                 },
             )
             .key("cancel-setup")
@@ -135,7 +139,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         );
     }
     if running.is_some_and(|i| i.stream_stop_armed) {
-        nav = nav.child(badge(pal, "Stream stop armed", Tone::Warning));
+        nav = nav.child(badge(pal, tr("Stream stop armed"), Tone::Warning));
     }
     for action in actions {
         nav = nav.child(action);
@@ -147,12 +151,12 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
             if !goof.read_only {
                 let id = goof.id.clone();
                 tools = tools.child(
-                    neutral_button(pal, "Rename")
+                    neutral_button(pal, tr("Rename"))
                         .on_press(move |s: &mut Ui| s.begin_goof_rename(&id)),
                 );
             }
             let id = goof.id.clone();
-            tools = tools.child(neutral_button(pal, "Ask for a change").on_press(
+            tools = tools.child(neutral_button(pal, tr("Ask for a change")).on_press(
                 move |s: &mut Ui| {
                     s.workbench_selected = Some(format!("changes:{id}"));
                     s.goto(Screen::Workbench);
@@ -162,7 +166,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                 body = body.child(rename_card(state, pal, goof));
             }
             if running.is_some() || instance.is_some() || rehearsal.is_some() {
-                body=body.child(prose(pal,"Saving changes resets rehearsal. Running and resumed goofs keep their settings."));
+                body=body.child(prose(pal,tr("Saving changes resets rehearsal. Running and resumed goofs keep their settings.")));
             }
             body = body
                 .child(super::setup::card(state, pal, goof))
@@ -177,10 +181,10 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                 body = body
                     .child(super::rehearsal::participation(state, pal, goof))
                     .child(if pending {
-                        prose(pal, "Preparing private rehearsal…")
+                        prose(pal, tr("Preparing private rehearsal…"))
                     } else {
                         row().child(
-                            neutral_button(pal, "Restart rehearsal")
+                            neutral_button(pal, tr("Restart rehearsal"))
                                 .on_press(|s: &mut Ui| s.prepare_practice()),
                         )
                     });
@@ -189,7 +193,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         Workspace::Live => {
             let mut left = col().w_full().min_w(0.).gap(12.);
             if let Some(live) = running {
-                left = left.child(status_dot(pal, "Goof running", Tone::Success));
+                left = left.child(status_dot(pal, tr("Goof running"), Tone::Success));
                 if live.can_arm_stream_stop || live.stream_stop_armed {
                     left = left.child(stream_stop_card(state, pal, live));
                 }
@@ -220,17 +224,21 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                     if visual {
                         group = group
                             .child(
-                                neutral_button_state(pal, "Open overlay", state.is_pending(&key))
-                                    .on_press(move |s: &mut Ui| {
-                                        s.dispatch(
-                                            key.clone(),
-                                            Command::OpenOverlay {
-                                                instance_id: id.clone(),
-                                            },
-                                        );
-                                    }),
+                                neutral_button_state(
+                                    pal,
+                                    tr("Open overlay"),
+                                    state.is_pending(&key),
+                                )
+                                .on_press(move |s: &mut Ui| {
+                                    s.dispatch(
+                                        key.clone(),
+                                        Command::OpenOverlay {
+                                            instance_id: id.clone(),
+                                        },
+                                    );
+                                }),
                             )
-                            .child(neutral_button(pal, "Copy URL").on_press(
+                            .child(neutral_button(pal, tr("Copy URL")).on_press(
                                 move |_: &mut Ui, tx: &mut rune::Tx| tx.copy(url.clone()),
                             ));
                     }
@@ -309,20 +317,21 @@ fn start_card(
         let name = existing.name.clone();
         let goof_id = id.clone();
         let lock = key.clone();
-        let warning = format!(
-            "Replace the saved progress of {name}? Settings stay in place. This can’t be undone."
+        let warning = message(
+            "Replace the saved progress of {name}? Settings stay in place. This can’t be undone.",
+            &[&name],
         );
         let fresh =
-            neutral_button_state(pal, "Start fresh", pending).on_press(move |s: &mut Ui| {
+            neutral_button_state(pal, tr("Start fresh"), pending).on_press(move |s: &mut Ui| {
                 let command = Command::StartSaved {
                     goof_id: goof_id.clone(),
                     instance_id: saved.clone(),
                     fresh: true,
                 };
                 s.open_confirm(
-                    "Start fresh?",
+                    tr("Start fresh?"),
                     warning.clone(),
-                    "Start fresh",
+                    tr("Start fresh"),
                     lock.clone(),
                     command,
                 );
@@ -332,7 +341,11 @@ fn start_card(
     buttons = buttons.child(
         button_state(
             pal,
-            if target.is_some() { "Resume" } else { "Start" },
+            if target.is_some() {
+                tr("Resume")
+            } else {
+                tr("Start")
+            },
             pending,
         )
         .on_press(move |s: &mut Ui| {
@@ -351,17 +364,17 @@ fn start_card(
     );
     let mut card = titled_card(
         pal,
-        "Live controls",
+        tr("Live controls"),
         Some(if instance.is_some() {
-            "Resume saved progress, or start fresh with your latest settings."
+            tr("Resume saved progress, or start fresh with your latest settings.")
         } else {
-            "Start the goof to operate it here. Starting does not start an OBS broadcast."
+            tr("Start the goof to operate it here. Starting does not start an OBS broadcast.")
         }),
     );
     if rehearsing {
         card = card.child(prose(
             pal,
-            "Starting ends rehearsal without carrying over its progress.",
+            tr("Starting ends rehearsal without carrying over its progress."),
         ));
     }
 
@@ -384,16 +397,16 @@ fn stream_stop_card(state: &Ui, pal: &Pal, instance: &InstanceRow) -> El {
     let action_key = format!("stream-stop:{}", instance.id);
     let mut out = titled_card(
         pal,
-        "Stream stop",
-        Some("Allow this goof to end your live OBS broadcast once."),
+        tr("Stream stop"),
+        Some(tr("Allow this goof to end your live OBS broadcast once.")),
     );
     out = out.child(
         status_dot(
             pal,
             if instance.stream_stop_armed {
-                "Stream stop is armed for this goof"
+                tr("Stream stop is armed for this goof")
             } else {
-                "Stream stop is not armed"
+                tr("Stream stop is not armed")
             },
             if instance.stream_stop_armed {
                 Tone::Warning
@@ -414,7 +427,7 @@ fn stream_stop_card(state: &Ui, pal: &Pal, instance: &InstanceRow) -> El {
                 .items_center()
                 .flex_wrap()
                 .child(
-                    neutral_button_state(pal, "Disarm stream stop", pending)
+                    neutral_button_state(pal, tr("Disarm stream stop"), pending)
                         .test_id("stream-stop-disarm")
                         .on_press(move |s: &mut Ui| {
                             s.dispatch(
@@ -436,15 +449,15 @@ fn stream_stop_card(state: &Ui, pal: &Pal, instance: &InstanceRow) -> El {
                 .items_center()
                 .flex_wrap()
                 .child(
-                    button_state(pal, "Arm stream stop", pending)
+                    button_state(pal, tr("Arm stream stop"), pending)
                         .test_id("stream-stop-arm")
                         .on_press(move |s: &mut Ui| {
                             let action_key = format!("stream-stop:{}", instance_id);
                             let id = instance_id.clone();
                             s.open_confirm(
-                                "Arm stream stop for this goof?",
-                                "This goof can end your live OBS broadcast once. This can’t be undone.",
-                                "Arm stream stop",
+                                tr("Arm stream stop for this goof?"),
+                                tr("This goof can end your live OBS broadcast once. This can’t be undone."),
+                                tr("Arm stream stop"),
                                 action_key,
                                 Command::InstanceStreamStop {
                                     instance_id: id,
@@ -461,8 +474,10 @@ fn stream_stop_card(state: &Ui, pal: &Pal, instance: &InstanceRow) -> El {
 fn rename_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
     let mut out = titled_card(
         pal,
-        "Rename goof",
-        Some("The name is shown in the Dashboard, Library and Studio."),
+        tr("Rename goof"),
+        Some(tr(
+            "The name is shown in the Dashboard, Library and Studio.",
+        )),
     );
     out = out.child(
         text_input(state.input("studio.name"), MD)
@@ -475,9 +490,9 @@ fn rename_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
             .fill(pal.bg_base)
             .border(1.0, pal.border_base)
             .color(pal.text)
-            .placeholder("Goof name", pal.text_faint)
+            .placeholder(tr("Goof name"), pal.text_faint)
             .role("textbox")
-            .label("Goof name")
+            .label(tr("Goof name"))
             .focus_ring(2.0, 1.0, pal.border_focus)
             .on_edit(|s: &mut Ui| s.input_mut("studio.name")),
     );
@@ -491,9 +506,12 @@ fn rename_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
             .items_center()
             .flex_wrap()
             .child(el().grow(1.0))
-            .child(neutral_button(pal, "Cancel name").on_press(|s: &mut Ui| s.cancel_goof_rename()))
             .child(
-                button_state(pal, "Save name", state.is_pending(&save_key))
+                neutral_button(pal, tr("Cancel name"))
+                    .on_press(|s: &mut Ui| s.cancel_goof_rename()),
+            )
+            .child(
+                button_state(pal, tr("Save name"), state.is_pending(&save_key))
                     .on_press(move |s: &mut Ui| s.save_goof_rename(&save_id)),
             ),
     );
@@ -530,19 +548,19 @@ fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
     let active = job.map(|job| job.is_open()).unwrap_or(false);
     let mut out = titled_card(
         pal,
-        "Ask for a change",
+        tr("Ask for a change"),
         Some("Describe what should be different; nothing changes until you approve it."),
     );
     for prior in thread {
         out = request_messages(out, pal, prior);
         let reply = match prior.stage.as_str() {
-            "done" => "Change approved and built.",
-            "answered" => prior.result_text("reply").unwrap_or("Answered."),
+            "done" => tr("Change approved and built."),
+            "answered" => prior.result_text("reply").unwrap_or(tr("Answered.")),
             "blocked" => prior
                 .result_text("reason")
-                .unwrap_or("That change was blocked."),
-            "cancelled" => "Change cancelled.",
-            _ => "That change didn’t finish.",
+                .unwrap_or(tr("That change was blocked.")),
+            "cancelled" => tr("Change cancelled."),
+            _ => tr("That change didn’t finish."),
         };
         out = out.child(prose(pal, reply));
     }
@@ -571,14 +589,22 @@ fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
                 out = out.child(super::customize::outcome_card(state, pal, job));
             }
             "done" => {
-                out = out.child(status_dot(pal, "The new version is ready", Tone::Success));
+                out = out.child(status_dot(
+                    pal,
+                    tr("The new version is ready"),
+                    Tone::Success,
+                ));
                 out = out.child(prose(
                     pal,
-                    if job.viewer_overlay == Some(false) { "The updated goof shows nothing on stream. Restart the goof and refresh any open overlay." } else { "Restart the goof to use the update, then refresh any open overlay." },
+                    if job.viewer_overlay == Some(false) { tr("The updated goof shows nothing on stream. Restart the goof and refresh any open overlay.") } else { tr("Restart the goof to use the update, then refresh any open overlay.") },
                 ));
             }
             "answered" => {
-                out = out.child(status_dot(pal, "Answered — nothing changed", Tone::Muted));
+                out = out.child(status_dot(
+                    pal,
+                    tr("Answered — nothing changed"),
+                    Tone::Muted,
+                ));
                 if let Some(reply) = job.result_text("reply")
                     && !reply.trim().is_empty()
                 {
@@ -589,11 +615,11 @@ fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
                 let detail = job
                     .error
                     .clone()
-                    .unwrap_or_else(|| "The change did not finish.".to_string());
+                    .unwrap_or_else(|| tr("The change did not finish.").to_string());
                 out = out.child(status_dot(pal, &detail, Tone::Danger));
             }
             "cancelled" => {
-                out = out.child(status_dot(pal, "The change was cancelled", Tone::Muted));
+                out = out.child(status_dot(pal, tr("The change was cancelled"), Tone::Muted));
             }
             "interrupted" => {
                 out = out.child(interrupted_row(state, pal, job));
@@ -601,7 +627,7 @@ fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
             _ => {}
         }
     } else {
-        out = out.child(status_dot(pal, "No change asked yet", Tone::Muted));
+        out = out.child(status_dot(pal, tr("No change asked yet"), Tone::Muted));
     }
     if !active {
         let placeholder = "e.g. make the winner's name bigger and clear it after 10s";
@@ -620,7 +646,7 @@ fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
                 .color(pal.text)
                 .placeholder(placeholder, pal.text_faint)
                 .role("textbox")
-                .label("Ask for a change")
+                .label(tr("Ask for a change"))
                 .focus_ring(2.0, 1.0, pal.border_focus)
                 .on_edit(|s: &mut Ui| &mut s.composer),
         );
@@ -635,7 +661,7 @@ fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
             .flex_wrap()
             .child(row().grow(1.0).min_w(0.0))
             .child(
-                primary_action(pal, "Send", has_text, state.is_pending(&send_key))
+                primary_action(pal, tr("Send"), has_text, state.is_pending(&send_key))
                     .on_press(move |s: &mut Ui| s.revise_goof(&goof_id)),
             );
         out = out.child(actions);
@@ -664,11 +690,11 @@ fn message_bubble(pal: &Pal, body: &str) -> El {
 
 fn revision_stage_text(stage: &str) -> &'static str {
     match stage {
-        "interpreting" => "Understanding your change…",
-        "accepting" => "Writing the acceptance tests…",
-        "building" => "Working on the change…",
-        "verifying" => "Checking the change…",
-        _ => "Working…",
+        "interpreting" => tr("Understanding your change…"),
+        "accepting" => tr("Writing the acceptance tests…"),
+        "building" => tr("Working on the change…"),
+        "verifying" => tr("Checking the change…"),
+        _ => tr("Working…"),
     }
 }
 
@@ -681,7 +707,11 @@ fn interrupted_row(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         .w_full()
         .min_w(0.0)
         .gap(8.0)
-        .child(status_dot(pal, "The change was interrupted", Tone::Warning))
+        .child(status_dot(
+            pal,
+            tr("The change was interrupted"),
+            Tone::Warning,
+        ))
         .child(
             row()
                 .w_full()
@@ -691,11 +721,11 @@ fn interrupted_row(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
                 .flex_wrap()
                 .child(el().grow(1.0))
                 .child(
-                    neutral_button_state(pal, "Cancel", cancel_pending)
+                    neutral_button_state(pal, tr("Cancel"), cancel_pending)
                         .on_press(move |s: &mut Ui| s.creation_cancel(&cancel_id)),
                 )
                 .child(
-                    button_state(pal, "Resume build", resume_pending)
+                    button_state(pal, tr("Resume build"), resume_pending)
                         .on_press(move |s: &mut Ui| s.creation_resume(&resume_id)),
                 ),
         )
@@ -741,7 +771,7 @@ pub(super) fn panel_card(
         .panels
         .iter()
         .find(|entry| entry.panel_id == goof.id)?;
-    let mut card = titled_card(pal, "Control panel", None);
+    let mut card = titled_card(pal, tr("Control panel"), None);
     if let Some(manifest) = &entry.active {
         card = card.child(panel_host::render(state, pal, manifest, &target, value));
     } else if matches!(target, PanelTarget::Rehearsal(_)) {
@@ -749,7 +779,7 @@ pub(super) fn panel_card(
     } else {
         card = card.child(status_dot(
             pal,
-            "The control panel is not applied",
+            tr("The control panel is not applied"),
             Tone::Muted,
         ));
     }
@@ -771,8 +801,8 @@ fn pending_change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> Option<El> {
     }
     let mut out = titled_card(
         pal,
-        "Review the change",
-        Some("Nothing changes until you accept the new version."),
+        tr("Review the change"),
+        Some(tr("Nothing changes until you accept the new version.")),
     );
     for candidate in rows {
         out = out.child(divider(pal));
@@ -780,28 +810,28 @@ fn pending_change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> Option<El> {
         if candidate.preview_status != "captured" && candidate.status != "accepted" {
             out = out.child(status_dot(
                 pal,
-                "Accepting needs a clean captured preview",
+                tr("Accepting needs a clean captured preview"),
                 Tone::Warning,
             ));
         }
         if candidate.test_diff {
             out = out.child(status_dot(
                 pal,
-                "The change updates the scenario tests",
+                tr("The change updates the scenario tests"),
                 Tone::Warning,
             ));
         }
         if candidate.view_changed {
             out = out.child(status_dot(
                 pal,
-                "The change updates the view",
+                tr("The change updates the view"),
                 Tone::Warning,
             ));
         }
         if candidate.requires_reset {
             out = out.child(status_dot(
                 pal,
-                "Applying resets the goof state",
+                tr("Applying resets the goof state"),
                 Tone::Warning,
             ));
         }
@@ -816,7 +846,7 @@ fn pending_change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> Option<El> {
             let accept_view = candidate.view_changed;
             let reset_state = candidate.requires_reset;
             actions = actions.child(
-                button_state(pal, "Accept", state.is_pending(&accept_key)).on_press(
+                button_state(pal, tr("Accept"), state.is_pending(&accept_key)).on_press(
                     move |s: &mut Ui| {
                         s.dispatch(
                             format!("accept:{}", id),
@@ -835,7 +865,7 @@ fn pending_change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> Option<El> {
             let reject_id = candidate.id.clone();
             let reject_key = format!("reject:{}", candidate.id);
             actions = actions.child(
-                neutral_button_state(pal, "Reject", state.is_pending(&reject_key)).on_press(
+                neutral_button_state(pal, tr("Reject"), state.is_pending(&reject_key)).on_press(
                     move |s: &mut Ui| {
                         s.dispatch(
                             format!("reject:{}", reject_id),

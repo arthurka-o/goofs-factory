@@ -256,6 +256,17 @@ export default async function run() {
       assert(view.texts.join("\n").includes(snippet), "Settings renders the " + page + " page");
       assertA11y(view, "Settings " + page);
     }
+    await openSettings("General");
+    const russian = await clickWait("Русский", s => s.texts.includes("Язык"), "switch to Russian");
+    assertA11y(russian, "Russian settings");
+    assert(russian.elements.some(e => e.role === "button" && e.name === "Главная"), "navigation has Russian accessible names");
+    await desktop.rpc("ui.key", { key: "cmd+p" });
+    await waitSnapshot(s => s.palette, "Russian palette opens");
+    await desktop.rpc("ui.setInput", { key: "palette", value: "Настройки: Общие" });
+    await waitSnapshot(s => s.paletteLabel === "Настройки: Общие", "Russian command palette");
+    await desktop.rpc("ui.key", { key: "Enter" });
+    await waitSnapshot(s => !s.palette && s.texts.includes("Язык"), "Russian palette opens General");
+    await clickWait("English", s => s.texts.includes("Language"), "restore English");
     const updatesPage = await openSettings("Library & Updates");
     assert(updatesPage.texts.includes("Updates") && updatesPage.texts.includes("Check updates"), "Library & Updates keeps sync and update actions on its own page");
     assert(!updatesPage.texts.includes("Language model"), "Settings renders only one page at a time");

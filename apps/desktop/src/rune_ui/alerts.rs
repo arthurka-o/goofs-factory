@@ -1,5 +1,6 @@
 //! App alerts: what waits for the streamer's decision or attention, and the bell popup that lists it.
 
+use crate::rune_ui::i18n::{message, tr};
 use rune::{El, ScrollSpec, col, el, row, text};
 
 use super::model::{self, CoreCtx, GoofRow, Probe};
@@ -25,11 +26,11 @@ pub enum AlertKind {
 impl AlertKind {
     pub fn label(self) -> &'static str {
         match self {
-            AlertKind::Approval => "Approval",
-            AlertKind::Codemode => "Workspace",
+            AlertKind::Approval => tr("Approval"),
+            AlertKind::Codemode => tr("Workspace"),
             AlertKind::Obs => "OBS",
-            AlertKind::Goof => "Goof",
-            AlertKind::Update => "Update",
+            AlertKind::Goof => tr("Goof"),
+            AlertKind::Update => tr("Update"),
         }
     }
 
@@ -70,14 +71,14 @@ impl AlertAction {
         match self {
             AlertAction::DecideApproval { allow: true }
             | AlertAction::DecideCodemode { allow: true }
-            | AlertAction::ConfirmObs { allow: true } => "Allow",
+            | AlertAction::ConfirmObs { allow: true } => tr("Allow"),
             AlertAction::DecideApproval { allow: false }
             | AlertAction::DecideCodemode { allow: false }
-            | AlertAction::ConfirmObs { allow: false } => "Deny",
-            AlertAction::CancelCodemode => "Cancel",
-            AlertAction::ValidateGoof => "Validate",
-            AlertAction::DownloadUpdate => "Download update",
-            AlertAction::InstallUpdate => "Install update",
+            | AlertAction::ConfirmObs { allow: false } => tr("Deny"),
+            AlertAction::CancelCodemode => tr("Cancel"),
+            AlertAction::ValidateGoof => tr("Validate"),
+            AlertAction::DownloadUpdate => tr("Download update"),
+            AlertAction::InstallUpdate => tr("Install update"),
         }
     }
 
@@ -117,10 +118,10 @@ pub enum AlertLink {
 impl AlertLink {
     pub fn label(&self) -> &'static str {
         match self {
-            AlertLink::Goof(_) => "Open goof",
-            AlertLink::Instance { .. } => "Open studio",
-            AlertLink::Settings(SettingsPage::Updates) => "Open updates",
-            AlertLink::Settings(_) => "Open settings",
+            AlertLink::Goof(_) => tr("Open goof"),
+            AlertLink::Instance { .. } => tr("Open studio"),
+            AlertLink::Settings(SettingsPage::Updates) => tr("Open updates"),
+            AlertLink::Settings(_) => tr("Open settings"),
         }
     }
 }
@@ -166,12 +167,12 @@ pub fn collect(ctx: &CoreCtx, probe: &Probe, goofs: &[GoofRow]) -> Vec<Alert> {
             .iter()
             .find(|goof| goof.id == goof_id)
             .map(|goof| goof.name.clone())
-            .unwrap_or_else(|| "Your goof".to_string())
+            .unwrap_or_else(|| tr("Your goof").to_string())
     };
     let session_label = |id: Option<&str>| -> String {
         match session_goof(id) {
             Some(goof_id) => goof_name(&goof_id),
-            None => "Background task".to_string(),
+            None => tr("Background task").to_string(),
         }
     };
     for approval in model::approval_rows(ctx, None)
@@ -230,7 +231,7 @@ pub fn collect(ctx: &CoreCtx, probe: &Probe, goofs: &[GoofRow]) -> Vec<Alert> {
             alerts.push(Alert {
                 id: codemode_id,
                 kind: AlertKind::Codemode,
-                title: format!("A workspace change waits · {}", snapshot.label),
+                title: message("A workspace change waits · {}", &[&snapshot.label]),
                 description: format!("{} · {waiting}", session_label(Some(&session.id))),
                 actions: vec![
                     AlertAction::DecideCodemode { allow: true },
@@ -265,7 +266,7 @@ pub fn collect(ctx: &CoreCtx, probe: &Probe, goofs: &[GoofRow]) -> Vec<Alert> {
             alerts.push(Alert {
                 id: goof.id.clone(),
                 kind: AlertKind::Goof,
-                title: format!("{} failed", goof.name),
+                title: message("{} failed", &[&goof.name]),
                 description: error.clone(),
                 actions: vec![AlertAction::ValidateGoof],
                 links: vec![AlertLink::Goof(goof.id.clone())],
@@ -274,8 +275,8 @@ pub fn collect(ctx: &CoreCtx, probe: &Probe, goofs: &[GoofRow]) -> Vec<Alert> {
             alerts.push(Alert {
                 id: goof.id.clone(),
                 kind: AlertKind::Goof,
-                title: format!("{} is stale", goof.name),
-                description: "The sources changed after the last build".to_string(),
+                title: message("{} is stale", &[&goof.name]),
+                description: tr("The sources changed after the last build").to_string(),
                 actions: Vec::new(),
                 links: vec![AlertLink::Goof(goof.id.clone())],
             });
@@ -292,8 +293,8 @@ pub fn collect(ctx: &CoreCtx, probe: &Probe, goofs: &[GoofRow]) -> Vec<Alert> {
         alerts.push(Alert {
             id: update.release_id.clone(),
             kind: AlertKind::Update,
-            title: "Update available".to_string(),
-            description: format!("{} · sequence {}", update.release_id, update.sequence),
+            title: tr("Update available").to_string(),
+            description: message("{} · sequence {}", &[&update.release_id, &update.sequence]),
             actions: vec![action],
             links: vec![AlertLink::Settings(SettingsPage::Updates)],
         });
@@ -357,9 +358,9 @@ fn run_action(state: &mut Ui, alert_id: &str, action: AlertAction) {
         AlertAction::InstallUpdate => {
             state.alerts_open = false;
             state.open_confirm(
-                "Install the downloaded update?",
-                "The app switches to the new release and keeps the previous one for rollback.",
-                "Confirm install",
+                tr("Install the downloaded update?"),
+                tr("The app switches to the new release and keeps the previous one for rollback."),
+                tr("Confirm install"),
                 "updates-install",
                 Command::UpdatesInstall,
             );
@@ -402,7 +403,7 @@ pub fn view(state: &Ui, pal: &Pal, win_w: f32, win_h: f32, top: f32) -> El {
         .gap(8.0)
         .items_center()
         .child(
-            text("Alerts")
+            text(tr("Alerts"))
                 .font(H3)
                 .color(pal.text)
                 .role("heading")
@@ -419,7 +420,7 @@ pub fn view(state: &Ui, pal: &Pal, win_w: f32, win_h: f32, top: f32) -> El {
             .radius(ROW_RADIUS)
             .hover(pal.hover)
             .press(pal.pressed)
-            .clickable(pal, "Close alerts")
+            .clickable(pal, tr("Close alerts"))
             .child(icon_color(IconName::Close, 16.0, pal.icon_muted))
             .on_press(|s: &mut Ui| s.alerts_open = false),
     );
@@ -427,7 +428,7 @@ pub fn view(state: &Ui, pal: &Pal, win_w: f32, win_h: f32, top: f32) -> El {
     let popover = col()
         .key("alerts-popover")
         .role("dialog")
-        .label("Alerts")
+        .label(tr("Alerts"))
         .absolute(left, top)
         .w(width)
         .min_w(0.0)
@@ -446,9 +447,9 @@ pub fn view(state: &Ui, pal: &Pal, win_w: f32, win_h: f32, top: f32) -> El {
                 .min_w(0.0)
                 .gap(4.0)
                 .padding(14.0)
-                .child(text("No alerts").font(UI_MED).color(pal.text))
+                .child(text(tr("No alerts")).font(UI_MED).color(pal.text))
                 .child(
-                    text("You are all caught up.")
+                    text(tr("You are all caught up."))
                         .font(UI_SMALL)
                         .color(pal.text_muted)
                         .wrap(),
@@ -486,7 +487,7 @@ fn alert_row(state: &Ui, pal: &Pal, alert: &Alert) -> El {
                 .flex_wrap()
                 .child(badge(pal, alert.kind.label(), alert.kind.tone()))
                 .child(
-                    text(alert.title.clone())
+                    text(tr(&alert.title))
                         .font(UI_MED)
                         .color(pal.text)
                         .shrink()
@@ -496,7 +497,7 @@ fn alert_row(state: &Ui, pal: &Pal, alert: &Alert) -> El {
         );
     if !alert.description.trim().is_empty() {
         out = out.child(
-            text(alert.description.clone())
+            text(tr(&alert.description))
                 .font(UI_SMALL)
                 .color(pal.text_muted)
                 .w_full()
