@@ -1134,7 +1134,12 @@ async fn run(
             ));
         }
     };
-    let session = match auth::require_session(state, headers).await {
+    let session = if ctx.native {
+        auth::require_completion_session(state, headers).await
+    } else {
+        auth::require_session(state, headers).await
+    };
+    let session = match session {
         Ok(session) => session,
         Err(_) => {
             let failure = GatewayFailure::gateway(
@@ -1197,6 +1202,20 @@ async fn run(
             failure,
             "route",
             "operation_mismatch",
+        ));
+    }
+    if session.account_id == beta::RELEASE_NOTES && !beta::release_request(&request) {
+        let failure = ApiError::invalid_request(
+            "release notes require a system and user message, no tools and maxTokens up to 4096",
+        )
+        .into();
+        return Err(fail(
+            state,
+            ctx,
+            Some(&request),
+            failure,
+            "validation",
+            "release_notes",
         ));
     }
     if request.operation == GatewayOperation::LlmComplete
@@ -2195,7 +2214,7 @@ pub(crate) async fn quota_status(
     let beta = beta::account(account_id);
     let (limit, used) = if beta {
         let spend = beta::spend(conn.client(), &state.config, account_id, now).await?;
-        (Some(beta::USER_LIMIT), spend.user)
+        (Some(beta::monthly_limit(account_id)), spend.user)
     } else {
         (limit, used)
     };
