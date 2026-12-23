@@ -329,9 +329,22 @@ pub struct SnapshotRow {
     pub created_at: i64,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BetaStep {
+    #[default]
+    Checking,
+    Connect,
+    Device,
+    Invite,
+    Retry,
+    Ready,
+}
+
 /// The Twitch row of the integrations page.
 #[derive(Debug, Clone, Default)]
 pub struct TwitchRow {
+    pub beta: BetaStep,
+    pub beta_error: Option<&'static str>,
     pub identity: String,
     pub connected: bool,
     pub scopes: Vec<String>,
@@ -643,6 +656,8 @@ pub struct Snapshot {
 /// The probe results the worker keeps between refreshes.
 #[derive(Debug, Clone, Default)]
 pub struct Probe {
+    pub beta: BetaStep,
+    pub beta_error: Option<&'static str>,
     pub obs_online: bool,
     pub obs_scenes: Vec<String>,
     pub obs_current_scene: Option<String>,
@@ -1135,6 +1150,8 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
     let identity = setting_or(ctx, KEY_TWITCH_IDENTITY, "default");
     let token = ctx.storage.twitch_token(&identity).ok().flatten();
     let twitch = TwitchRow {
+        beta: probe.beta,
+        beta_error: probe.beta_error,
         connected: probe.twitch_connected,
         scopes: token
             .as_ref()

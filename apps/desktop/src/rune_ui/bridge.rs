@@ -42,6 +42,9 @@ const PANEL_TTL_MS: i64 = 10_000;
 /// How often the worker republishes the volatile rows.
 const TICK: Duration = Duration::from_millis(1500);
 
+mod beta;
+pub use beta::Invite;
+
 /// Everything the window asks the core to do.
 #[derive(Debug, Clone)]
 pub enum Command {
@@ -161,6 +164,10 @@ pub enum Command {
     TwitchDeviceCode {
         identity: String,
     },
+    BetaConnect,
+    BetaOpen,
+    BetaExchange(Invite),
+    BetaLogout,
     TwitchPoll,
     TwitchDisconnect,
     ServerSignIn,
@@ -395,6 +402,7 @@ struct Worker {
     panels: Vec<PanelEntry>,
     panels_at: i64,
     pending: Option<PendingTwitch>,
+    beta_device: Option<beta::Device>,
     probed_obs: bool,
     obs_retry_until: Option<i64>,
     obs_watch_port: Option<u16>,
@@ -418,6 +426,7 @@ impl Worker {
             panels: Vec::new(),
             panels_at: 0,
             pending: None,
+            beta_device: None,
             samples: Default::default(),
             setup: None,
             media: None,
@@ -977,6 +986,10 @@ impl Worker {
             }
             Command::TwitchConnect { identity } => self.twitch_begin(&identity),
             Command::TwitchDeviceCode { identity } => self.twitch_device_code(&identity),
+            Command::BetaConnect => self.beta_connect(),
+            Command::BetaOpen => self.beta_open(),
+            Command::BetaExchange(invite) => self.beta_exchange(invite),
+            Command::BetaLogout => self.beta_logout(),
             Command::TwitchPoll => self.twitch_poll(),
             Command::TwitchDisconnect => self.twitch_disconnect(),
             Command::ServerSignIn => self.server_sign_in(),
@@ -2276,6 +2289,9 @@ impl Worker {
     }
 
     fn poll_pending(&mut self) -> Vec<Notice> {
+        if crate::integrations::server::beta_url().is_some() {
+            self.beta_tick();
+        }
         let mut notices = self.poll_tts_downloads();
         notices.extend(self.poll_server_auth());
         notices.extend(self.poll_obs_retry());
@@ -3316,6 +3332,9 @@ fn curated_row(value: &Value) -> Option<CuratedRow> {
 }
 
 fn twitch_client_id() -> String {
+    if crate::integrations::server::beta_url().is_some() {
+        return DEFAULT_TWITCH_CLIENT_ID.into();
+    }
     std::env::var(TWITCH_CLIENT_ID_ENV)
         .ok()
         .map(|value| value.trim().to_string())
@@ -3324,6 +3343,12 @@ fn twitch_client_id() -> String {
 }
 
 fn twitch_oauth_base() -> String {
+    if crate::integrations::server::beta_url().is_some() {
+        return crate::integrations::twitch::twitch_setting(
+            TWITCH_OAUTH_URL_ENV,
+            DEFAULT_OAUTH_URL,
+        );
+    }
     std::env::var(TWITCH_OAUTH_URL_ENV)
         .ok()
         .map(|value| value.trim().to_string())

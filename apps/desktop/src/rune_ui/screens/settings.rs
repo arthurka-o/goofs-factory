@@ -62,6 +62,11 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
     );
     let mut cards = col().h_full().gap(8.0).min_w(0.0).min_h(0.0);
     match page {
+        SettingsPage::Twitch | SettingsPage::Models
+            if crate::integrations::server::beta_url().is_some() =>
+        {
+            cards = cards.child(crate::rune_ui::beta::account(state, pal));
+        }
         SettingsPage::General => cards = cards.child(general_card(state, pal)),
         SettingsPage::Appearance => cards = cards.child(appearance_card(state, pal)),
         SettingsPage::Shortcuts => cards = cards.child(shortcuts_card(state, pal)),

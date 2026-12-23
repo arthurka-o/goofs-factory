@@ -83,6 +83,13 @@ pub struct TwitchConfig {
     pub eventsub_url: String,
 }
 
+pub(crate) fn twitch_setting(key: &str, fallback: &str) -> String {
+    if super::server::beta_url().is_some_and(|url| url.starts_with("https://")) {
+        return fallback.into();
+    }
+    std::env::var(key).unwrap_or_else(|_| fallback.into())
+}
+
 impl Default for TwitchConfig {
     fn default() -> Self {
         Self {
@@ -93,8 +100,7 @@ impl Default for TwitchConfig {
                 .unwrap_or_else(|| DEFAULT_TWITCH_CLIENT_ID.to_string()),
             identity: "default".to_string(),
             scopes: Vec::new(),
-            eventsub_url: std::env::var(TWITCH_EVENTSUB_URL_ENV)
-                .unwrap_or_else(|_| EVENTSUB_URL.to_string()),
+            eventsub_url: twitch_setting(TWITCH_EVENTSUB_URL_ENV, EVENTSUB_URL),
         }
     }
 }
@@ -102,12 +108,12 @@ impl Default for TwitchConfig {
 impl TwitchConfig {
     /// The OAuth base URL of this install.
     pub fn oauth_url(&self) -> String {
-        std::env::var(TWITCH_OAUTH_URL_ENV).unwrap_or_else(|_| DEFAULT_OAUTH_URL.to_string())
+        twitch_setting(TWITCH_OAUTH_URL_ENV, DEFAULT_OAUTH_URL)
     }
 
     /// The Helix base URL of this install.
     pub fn helix_url(&self) -> String {
-        std::env::var(TWITCH_HELIX_URL_ENV).unwrap_or_else(|_| DEFAULT_HELIX_URL.to_string())
+        twitch_setting(TWITCH_HELIX_URL_ENV, DEFAULT_HELIX_URL)
     }
 }
 
@@ -931,7 +937,12 @@ impl TwitchTokenStore {
 
     /// The secret store key of this identity.
     pub fn key(&self) -> String {
-        secret_key("goofs/twitch", &self.identity, "token")
+        let namespace = if super::server::beta_url().is_some() {
+            "goofs/beta/twitch"
+        } else {
+            "goofs/twitch"
+        };
+        secret_key(namespace, &self.identity, "token")
     }
 
     /// The stored token pair.
@@ -1046,6 +1057,12 @@ impl HelixClient {
         let refreshed = self.oauth.refresh(&token.refresh_token)?;
         self.tokens.store(&refreshed)?;
         Ok(refreshed.access_token)
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn forget_token(&self) -> Result<bool, TwitchError> {
+        let _guard = self.refresh_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.tokens.clear()
     }
 
     /// The id of the authenticated user.

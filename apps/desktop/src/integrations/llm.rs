@@ -485,7 +485,7 @@ impl ManagedLlmConfig {
     pub fn new(base_url: impl Into<String>) -> Self {
         Self {
             base_url: base_url.into(),
-            session_secret_key: secret_key("goofs/account", "session", "token"),
+            session_secret_key: super::server::ServerClient::session_key(),
         }
     }
 }

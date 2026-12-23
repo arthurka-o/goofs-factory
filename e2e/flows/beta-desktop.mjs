@@ -1,0 +1,129 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startDesktop } from "../lib/desktop.mjs";
+import { startFakeTwitch } from "../lib/fake-services.mjs";
+import { assert, assertEqual, assertFieldCentered, waitFor } from "../lib/util.mjs";
+
+export default async function run() {
+  const profile = mkdtempSync(join(tmpdir(), "goofs-beta-"));
+  const twitch = await startFakeTwitch({ clientId: "n8f90kebuwa61q70177ht8ipeohfk1" });
+  let activated = false, redirects = 0, checks = 0, refreshes = 0, logouts = 0;
+  let nextFailure = 307;
+  const server = createServer(async (req, res) => {
+    const reply = (status, data = {}) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(data));
+    };
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw || "{}");
+    const auth = req.headers.authorization;
+    const session = {
+      accountId: "twitch:12345", sessionToken: "beta-session", refreshToken: "beta-refresh",
+      expiresAtMs: Date.now() + 3600000,
+    };
+    if (req.url === "/redirect") redirects++;
+    if (req.method !== "POST") return reply(405);
+    if (req.url === "/v1/beta/twitch") {
+      if (auth !== "Bearer device-token") return reply(401);
+      if (nextFailure) {
+        const status = nextFailure;
+        nextFailure = status === 307 ? 503 : 0;
+        if (status === 307) res.setHeader("location", "/redirect");
+        return reply(status);
+      }
+      if (!Object.keys(body).length) checks++;
+      else if (!activated && body.inviteCode === "BetaAccess") activated = true;
+      else return reply(403);
+      return activated ? reply(200, session) : reply(403);
+    }
+    if (req.url === "/v1/auth/refresh" && body.refreshToken === "beta-refresh") {
+      refreshes++;
+      return reply(200, { ...session, sessionToken: "rotated", refreshToken: "rotated-refresh" });
+    }
+    if (req.url === "/v1/gateway/llm/complete") {
+      if (auth !== "Bearer rotated") return reply(401, { tag: "unauthorized", message: "rotate", retryable: false, charged: false });
+      return reply(200, {
+        requestId: body.requestId, output: { _tag: "llm.complete", text: "beta reply" },
+        usage: { inputTokens: 10, outputTokens: 2, estimated: false }, finishReason: "stop",
+      });
+    }
+    if (req.url === "/v1/auth/logout" && auth === "Bearer rotated") {
+      logouts++;
+      return reply(200);
+    }
+    reply(404);
+  });
+  let desktop;
+  try {
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    const env = {
+      GOOFS_FILE_SECRETS: "1", GOOFS_TEST_BETA_PORT: String(server.address().port),
+      GOOFS_SERVER_URL: "http://127.0.0.1:1", GOOFS_TEST_LLM_ROUTES: "",
+      GOOFS_TWITCH_CLIENT_ID: twitch.clientId, GOOFS_TWITCH_OAUTH_URL: twitch.oauthUrl,
+      GOOFS_TWITCH_HELIX_URL: twitch.helixUrl, GOOFS_TWITCH_EVENTSUB_URL: twitch.eventSubUrl,
+    };
+    const start = async () => {
+      desktop = await startDesktop({ profile, testMode: false, env });
+      await desktop.rpc("ui.start");
+    };
+    const screen = (label, condition) => waitFor(async () => {
+      const snap = await desktop.rpc("ui.snapshot", { waitMs: 120 });
+      return condition(snap) && snap;
+    }, { label, timeout: 20000 });
+    const text = label => screen(label, s => s.texts.includes(label));
+    const click = async label => {
+      await screen(label, s => s.texts.includes(label) && !s.pending.some(key => key.startsWith("beta-")));
+      await desktop.rpc("ui.click", { target: "role:button:" + label });
+    };
+    const ready = () => screen("activated desktop", s => s.account.connected && !s.texts.includes("Checking beta access…"));
+    await start();
+    await click("Русский");
+    await text("Подключить Twitch");
+    await click("English");
+    await click("Connect Twitch");
+    await text("ABCD-1234");
+    await text("Could not verify beta access. Try again.");
+    assertEqual(redirects, 0, "the credential exchange refuses redirects");
+    await click("Try again");
+    await text("Beta access is currently disabled. Try again later.");
+    await click("Try again");
+    await text("Enter your invite code");
+    const enter = value => desktop.rpc("ui.setInput", { key: "beta.invite", value });
+    await enter("WrongCode");
+    await assertFieldCentered(desktop, "beta.invite");
+    await click("Redeem code");
+    const refused = await text("Code not accepted. Check the code or contact the beta organizer.");
+    assert(!JSON.stringify(refused).includes("WrongCode") && !refused.account.connected, "failed invite cleared");
+    await enter("BetaAccess");
+    await click("Redeem code");
+    await ready();
+    assert(activated && checks === 1, "Twitch access checked before redemption");
+    await desktop.close({ keepProfile: true });
+    await start();
+    await ready();
+    assertEqual(checks, 2, "restart resumes with Twitch and no invite");
+    const llm = await desktop.rpc("llm.complete", { prompt: "hello beta" });
+    assert(llm.text === "beta reply" && llm.mode === "managed" && refreshes === 1, "managed generation retries with a rotated session");
+    await desktop.rpc("ui.key", { key: "cmd+k" });
+    await desktop.rpc("ui.setInput", { key: "palette", value: "Settings: Twitch" });
+    await screen("Twitch settings selected", s => s.paletteLabel === "Settings: Twitch");
+    await desktop.rpc("ui.key", { key: "Enter" });
+    await click("Sign out");
+    const signedOut = await text("Connect Twitch");
+    assert(!signedOut.account.connected && !signedOut.twitchConnected && logouts === 1, "both sessions ended");
+    nextFailure = 401;
+    await click("Connect Twitch");
+    await text("Your Twitch session is no longer valid. Connect again.");
+    await click("Connect Twitch");
+    await ready();
+    assertEqual(checks, 3, "returning Twitch account signs in without a second invite");
+  } finally {
+    await desktop?.close();
+    await twitch.close();
+    server.close();
+    rmSync(profile, { recursive: true, force: true });
+  }
+}

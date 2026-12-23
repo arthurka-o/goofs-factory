@@ -1689,6 +1689,9 @@ impl std::fmt::Debug for TwitchRuntime {
 
 impl TwitchRuntime {
     fn configured_client_id(_core: &AppCore) -> String {
+        if crate::integrations::server::beta_url().is_some() {
+            return DEFAULT_TWITCH_CLIENT_ID.into();
+        }
         std::env::var(TWITCH_CLIENT_ID_ENV)
             .ok()
             .map(|value| value.trim().to_string())
@@ -1738,6 +1741,23 @@ impl TwitchRuntime {
             auth_pending: Mutex::new(None),
             backend: RwLock::new(TwitchBackend::Live(service)),
         })
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn beta_access(&self) -> Result<String, TwitchError> {
+        self.live_service()
+            .ok_or(TwitchError::NotConnected)?
+            .helix()
+            .access_token()
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn beta_disconnect(&self) -> Result<bool, TwitchError> {
+        self.disconnect();
+        self.live_service()
+            .ok_or(TwitchError::NotConnected)?
+            .helix()
+            .forget_token()
     }
 
     fn backend(&self) -> TwitchBackend {
@@ -1834,6 +1854,12 @@ impl TwitchRuntime {
     }
 
     pub(crate) fn auth_begin(&self, params: &Value) -> GoofResult<Value> {
+        if crate::integrations::server::beta_url().is_some() {
+            return Err(GoofError::new(
+                "invalid_request",
+                "Connect Twitch in the beta window",
+            ));
+        }
         let service = self
             .live_service()
             .ok_or_else(|| GoofError::new("invalid_request", "Twitch OAuth is not available"))?;
@@ -2494,6 +2520,12 @@ impl TwitchRuntime {
     }
 
     pub(crate) fn connect(&self, params: &Value) -> GoofResult<Value> {
+        if crate::integrations::server::beta_url().is_some() {
+            return Err(GoofError::new(
+                "invalid_request",
+                "Connect Twitch in the beta window",
+            ));
+        }
         match self.backend() {
             TwitchBackend::Fake(_) => Ok(self.status_json()),
             TwitchBackend::Live(service) => {
@@ -3004,6 +3036,9 @@ impl DesktopServices {
             core.secrets().clone(),
             core.paths().resources.clone(),
         );
+        if crate::integrations::server::beta_url().is_some() {
+            server.reset_beta().map_err(server_error)?;
+        }
         let llm_core = core.clone();
         let llm_usage = usage.clone();
         let llm: IntegrationCall =

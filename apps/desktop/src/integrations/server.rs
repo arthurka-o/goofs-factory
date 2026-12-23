@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::mpsc as std_mpsc;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -16,6 +16,47 @@ use super::keychain::{SecretStore, secret_key};
 use super::support::{http_client, is_loopback_url, join_url, now_ms, run_blocking};
 use super::twitch::PkcePair;
 use crate::storage::Storage;
+
+const BETA_ORIGIN: &str = "https://goofs.arthurka.eu";
+static SESSION_LOCK: Mutex<()> = Mutex::new(());
+
+pub(crate) fn beta_url() -> Option<String> {
+    #[cfg(feature = "test-tooling")]
+    if let Some(port) = std::env::var("GOOFS_TEST_BETA_PORT")
+        .ok()
+        .and_then(|v| v.parse::<u16>().ok())
+    {
+        return Some(format!("http://127.0.0.1:{port}"));
+    }
+    option_env!("GOOFS_BETA_URL")
+        .filter(|url| *url == BETA_ORIGIN)
+        .map(str::to_owned)
+}
+
+fn account_namespace() -> &'static str {
+    if beta_url().is_some() {
+        "goofs/beta"
+    } else {
+        "goofs/account"
+    }
+}
+
+fn account_setting() -> &'static str {
+    if beta_url().is_some() {
+        "beta.session"
+    } else {
+        ACCOUNT_SETTING
+    }
+}
+
+#[cfg(feature = "rune-ui")]
+pub(crate) enum BetaError {
+    Invite,
+    Unauthorized,
+    Disabled,
+    Storage,
+    Unavailable,
+}
 
 /// The default server origin, matching the server's loopback bind.
 pub const DEFAULT_SERVER_URL: &str = "http://127.0.0.1:8787";
@@ -203,7 +244,12 @@ impl ServerClient {
         secrets: Arc<dyn SecretStore>,
         resources: std::path::PathBuf,
     ) -> Self {
-        let http = http_client(Duration::from_secs(15)).unwrap_or_else(|_| reqwest::Client::new());
+        let http = http_client(Duration::from_secs(15)).unwrap_or_else(|_| {
+            if beta_url().is_some() {
+                panic!("could not initialize beta HTTP client");
+            }
+            reqwest::Client::new()
+        });
         Self {
             storage,
             secrets,
@@ -214,6 +260,9 @@ impl ServerClient {
 
     /// The connection mode: the official server or a self-hosted one.
     pub fn mode(&self) -> String {
+        if beta_url().is_some() {
+            return SERVER_MODE_MANAGED.into();
+        }
         self.storage
             .setting(SERVER_MODE_SETTING)
             .ok()
@@ -226,6 +275,9 @@ impl ServerClient {
 
     /// The configured server origin from the settings or environment.
     pub fn base_url(&self) -> Result<String, ServerError> {
+        if let Some(url) = beta_url() {
+            return Ok(url);
+        }
         let env = std::env::var(SERVER_URL_ENV)
             .ok()
             .filter(|value| !value.trim().is_empty());
@@ -259,12 +311,12 @@ impl ServerClient {
 
     /// The session token secret key.
     pub fn session_key() -> String {
-        secret_key("goofs/account", "session", "token")
+        secret_key(account_namespace(), "session", "token")
     }
 
     /// The refresh token secret key.
     pub fn refresh_key() -> String {
-        secret_key("goofs/account", "session", "refresh")
+        secret_key(account_namespace(), "session", "refresh")
     }
 
     /// Whether a session token is stored.
@@ -279,7 +331,7 @@ impl ServerClient {
     /// The cached account metadata.
     pub fn meta(&self) -> Option<AccountMeta> {
         self.storage
-            .setting(ACCOUNT_SETTING)
+            .setting(account_setting())
             .ok()
             .flatten()
             .and_then(|raw| serde_json::from_str::<AccountMeta>(&raw).ok())
@@ -287,7 +339,7 @@ impl ServerClient {
 
     fn save_meta(&self, meta: &AccountMeta) {
         if let Ok(raw) = serde_json::to_string(meta) {
-            let _ = self.storage.set_setting(ACCOUNT_SETTING, &raw);
+            let _ = self.storage.set_setting(account_setting(), &raw);
         }
     }
 
@@ -298,6 +350,77 @@ impl ServerClient {
         meta.account_id = token.account_id.clone();
         meta.expires_at_ms = token.expires_at_ms;
         self.save_meta(&meta);
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn exchange_beta(&self, access: String, invite: String) -> Result<(), BetaError> {
+        let base = beta_url().ok_or(BetaError::Unavailable)?;
+        let _guard = SESSION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let http = self.http.clone();
+        let token = run_blocking(async move {
+            let mut body = json!({});
+            if !invite.trim().is_empty() {
+                body["inviteCode"] = json!(invite.trim());
+            }
+            let response = http
+                .post(format!("{base}/v1/beta/twitch"))
+                .bearer_auth(access)
+                .json(&body)
+                .send()
+                .await
+                .map_err(|_| BetaError::Unavailable)?;
+            match response.status().as_u16() {
+                200..=299 => response
+                    .json::<TokenResponse>()
+                    .await
+                    .map_err(|_| BetaError::Unavailable),
+                401 => Err(BetaError::Unauthorized),
+                403 => Err(BetaError::Invite),
+                503 => Err(BetaError::Disabled),
+                _ => Err(BetaError::Unavailable),
+            }
+        })
+        .map_err(|_| BetaError::Unavailable)??;
+        if !token
+            .account_id
+            .strip_prefix("twitch:")
+            .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return Err(BetaError::Unavailable);
+        }
+        self.storage
+            .set_setting("integration.llm.mode", "managed")
+            .map_err(|_| BetaError::Storage)?;
+        self.save_beta(&token).map_err(|_| BetaError::Storage)
+    }
+
+    fn save_beta(&self, token: &TokenResponse) -> Result<(), ServerError> {
+        let fail = || ServerError::Invalid("could not save beta session".into());
+        if token.session_token.is_empty()
+            || token.refresh_token.is_empty()
+            || token.expires_at_ms <= now_ms()
+        {
+            return Err(fail());
+        }
+        let meta = AccountMeta {
+            account_id: token.account_id.clone(),
+            plan: Some("pro".into()),
+            subscription_status: Some("trialing".into()),
+            expires_at_ms: token.expires_at_ms,
+            ..Default::default()
+        };
+        self.storage
+            .set_setting(
+                account_setting(),
+                &serde_json::to_string(&meta).map_err(|_| fail())?,
+            )
+            .map_err(|_| fail())?;
+        self.secrets
+            .set(&Self::refresh_key(), &token.refresh_token)
+            .map_err(|_| fail())?;
+        self.secrets
+            .set(&Self::session_key(), &token.session_token)
+            .map_err(|_| fail())
     }
 
     /// The cached status with no network call.
@@ -327,6 +450,9 @@ impl ServerClient {
 
     /// Starts the loopback PKCE authorization flow.
     pub fn begin_authorization(&self) -> Result<ServerAuthorization, ServerError> {
+        if beta_url().is_some() {
+            return Err(ServerError::Unauthorized);
+        }
         let base = self.base_url()?;
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .map_err(|error| ServerError::Transport(format!("binding the loopback: {error}")))?;
@@ -433,9 +559,7 @@ impl ServerClient {
 
     /// Refreshes the session token and rotates the refresh token.
     pub fn refresh(&self) -> Result<AccountStatus, ServerError> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        let _guard = LOCK
-            .get_or_init(|| Mutex::new(()))
+        let _guard = SESSION_LOCK
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         let refresh_token = self
@@ -475,7 +599,16 @@ impl ServerClient {
             }
             Err(error) => return Err(error),
         };
-        self.store_tokens(&token);
+        if beta_url().is_some() {
+            if self.meta().is_none_or(|m| m.account_id != token.account_id) {
+                self.clear_tokens();
+                return Err(ServerError::Unauthorized);
+            }
+            self.save_beta(&token)
+                .inspect_err(|_| self.clear_tokens())?;
+        } else {
+            self.store_tokens(&token);
+        }
         Ok(self.status())
     }
 
@@ -567,6 +700,7 @@ impl ServerClient {
 
     /// Revokes the server session and clears the stored tokens.
     pub fn logout(&self) -> Result<AccountStatus, ServerError> {
+        let _guard = SESSION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(token) = self
             .secrets
             .get(&Self::session_key())
@@ -581,14 +715,33 @@ impl ServerClient {
                 let _ = http.post(&url).bearer_auth(token).send().await;
             });
         }
-        self.clear_tokens();
+        if beta_url().is_some() {
+            self.delete_beta()?;
+        } else {
+            self.clear_tokens();
+        }
         Ok(self.status())
+    }
+
+    pub(crate) fn reset_beta(&self) -> Result<(), ServerError> {
+        let _guard = SESSION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        self.delete_beta()
+    }
+
+    fn delete_beta(&self) -> Result<(), ServerError> {
+        for key in [Self::session_key(), Self::refresh_key()] {
+            self.secrets
+                .delete(&key)
+                .map_err(|_| ServerError::Transport("could not clear beta session".into()))?;
+        }
+        let _ = self.storage.set_setting(account_setting(), "");
+        Ok(())
     }
 
     fn clear_tokens(&self) {
         let _ = self.secrets.delete(&Self::session_key());
         let _ = self.secrets.delete(&Self::refresh_key());
-        let _ = self.storage.set_setting(ACCOUNT_SETTING, "");
+        let _ = self.storage.set_setting(account_setting(), "");
     }
 
     /// Fetches the curated library index.
