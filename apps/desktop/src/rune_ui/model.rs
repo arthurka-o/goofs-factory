@@ -118,6 +118,10 @@ impl CoreCtx {
         format!("http://127.0.0.1:{port}")
     }
 
+    pub fn language(&self) -> super::i18n::Language {
+        super::i18n::Language::from_code(&setting_or(self, super::i18n::KEY, "en"))
+    }
+
     /// One setting of the profile.
     pub fn setting(&self, key: &str) -> Option<String> {
         self.storage
@@ -187,6 +191,16 @@ pub struct GoofRow {
     /// Whether the goof renders an overlay; None until a manifest says.
     pub visual: Option<bool>,
     pub example: Option<(String, String)>,
+}
+
+impl GoofRow {
+    pub fn display_description(&self) -> &str {
+        if self.origin == "curated" {
+            super::i18n::tr(&self.description)
+        } else {
+            &self.description
+        }
+    }
 }
 
 /// One live instance of a goof.
@@ -828,7 +842,7 @@ fn profile_row(ctx: &CoreCtx) -> ProfileRow {
         live: ctx.live,
         version: crate::build_info::VERSION.to_string(),
         theme: setting_or(ctx, KEY_THEME, "system"),
-        language: super::i18n::Language::from_code(&setting_or(ctx, super::i18n::KEY, "en")),
+        language: ctx.language(),
         sidebar_collapsed: setting_or(ctx, KEY_SIDEBAR, "false") == "true",
         shortcuts: crate::rune_ui::shortcuts::rows(ctx),
     }

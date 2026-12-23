@@ -89,7 +89,7 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
                 } else {
                     tr("Building your goof…")
                 },
-                "The builder works on a private copy; your goof changes when it passes.",
+                tr("The builder works on a private copy; your goof changes when it passes."),
                 "creation-building",
             ));
         }

@@ -89,7 +89,7 @@ pub fn candidate_preview(state: &Ui, pal: &Pal, candidate: &CandidateRow) -> El 
             .items_center()
             .flex_wrap()
             .child(text(tr("Preview")).font(UI_SMALL).color(pal.text_muted))
-            .child(badge(pal, status, tone)),
+            .child(badge(pal, tr(status), tone)),
     );
     if candidate.preview_states.is_empty() {
         let message = match candidate.preview_status.as_str() {
@@ -141,9 +141,9 @@ pub fn candidate_preview(state: &Ui, pal: &Pal, candidate: &CandidateRow) -> El 
                 .child(badge(
                     pal,
                     if preview.source.is_empty() {
-                        "state"
+                        tr("state")
                     } else {
-                        preview.source.as_str()
+                        tr(&preview.source)
                     },
                     Tone::Muted,
                 ))
@@ -151,9 +151,9 @@ pub fn candidate_preview(state: &Ui, pal: &Pal, candidate: &CandidateRow) -> El 
                 .child(badge(
                     pal,
                     if transparent {
-                        "transparent"
+                        tr("transparent")
                     } else if preview.has_screenshot {
-                        "screenshot"
+                        tr("screenshot")
                     } else {
                         tr("no screenshot")
                     },
@@ -198,7 +198,7 @@ pub fn candidate_preview(state: &Ui, pal: &Pal, candidate: &CandidateRow) -> El 
             ));
         }
         if !preview.errors.is_empty() {
-            state_card = state_card.child(section(pal, "PREVIEW ERRORS"));
+            state_card = state_card.child(section(pal, tr("PREVIEW ERRORS")));
             for error in &preview.errors {
                 state_card = state_card.child(
                     text(error.clone())

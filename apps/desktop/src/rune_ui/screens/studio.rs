@@ -549,7 +549,9 @@ fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
     let mut out = titled_card(
         pal,
         tr("Ask for a change"),
-        Some("Describe what should be different; nothing changes until you approve it."),
+        Some(tr(
+            "Describe what should be different; nothing changes until you approve it.",
+        )),
     );
     for prior in thread {
         out = request_messages(out, pal, prior);
@@ -643,7 +645,7 @@ fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
                 .fill(pal.bg_base)
                 .border(1.0, pal.border_base)
                 .color(pal.text)
-                .placeholder(placeholder, pal.text_faint)
+                .placeholder(tr(placeholder), pal.text_faint)
                 .role("textbox")
                 .label(tr("Ask for a change"))
                 .focus_ring(2.0, 1.0, pal.border_focus)

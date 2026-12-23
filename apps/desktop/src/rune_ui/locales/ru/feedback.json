@@ -402,5 +402,16 @@
   "obs connect": "подключение OBS",
   "twitch connect": "подключение Twitch",
   "update": "обновление",
-  "operation failed": "ошибка операции"
+  "operation failed": "ошибка операции",
+  "{} · {} MB": "{} · {} МБ",
+  "WebSocket server enabled; reconnecting when OBS is ready": "Сервер WebSocket включён. Подключимся, когда OBS будет готов.",
+  "Authorize Goofs Factory in the browser; this window connects when Twitch redirects back.": "Разрешите доступ Goofs Factory в браузере. После подтверждения в Twitch подключение произойдёт автоматически.",
+  "Sign in through the browser; this window connects when the server redirects back.": "Войдите в браузере. После подтверждения на сервере подключение произойдёт автоматически.",
+  "The builder works on a private copy; your goof changes when it passes.": "Сборка идёт в отдельной копии. Гуф обновится после успешной проверки.",
+  "mod is Ctrl on Linux and Windows, Cmd on macOS; separate alternatives with commas": "В Linux и Windows mod означает Ctrl, в macOS — Cmd. Разделяйте варианты запятыми.",
+  "The preferred port was busy; update the browser sources to the new URL": "Выбранный порт занят. Укажите новый URL в браузерных источниках.",
+  "The current overlay capability of the instance stops working; update its browser sources.": "Старый ключ оверлея перестанет работать. Обновите браузерные источники этого экземпляра.",
+  "Every existing overlay pairing stops working; pair each instance again.": "Все подключения оверлеев перестанут работать. Подключите каждый экземпляр заново.",
+  "Describe what should be different; nothing changes until you approve it.": "Опишите, что хотите изменить. Изменения вступят в силу после вашего одобрения.",
+  "invalid: {}": "ошибка: {}"
 }

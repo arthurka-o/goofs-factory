@@ -353,7 +353,9 @@ fn shortcuts_card(state: &Ui, pal: &Pal) -> El {
     let mut out = titled_card(
         pal,
         tr("Shortcuts"),
-        Some("mod is Ctrl on Linux and Windows, Cmd on macOS; separate alternatives with commas"),
+        Some(tr(
+            "mod is Ctrl on Linux and Windows, Cmd on macOS; separate alternatives with commas",
+        )),
     );
     for item in &state.snapshot.profile.shortcuts {
         let key = item.key.clone();
@@ -361,7 +363,7 @@ fn shortcuts_card(state: &Ui, pal: &Pal) -> El {
         let placeholder = if item.valid {
             item.default_value.clone()
         } else {
-            format!("invalid: {}", item.value)
+            message("invalid: {}", &[&item.value])
         };
         out = out.child(
             row()
@@ -443,7 +445,7 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
             .child(status_dot(
                 pal,
                 if twitch.connected {
-                    "connected"
+                    tr("connected")
                 } else {
                     tr("not connected")
                 },
@@ -764,7 +766,7 @@ fn server_account_card(state: &Ui, pal: &Pal) -> El {
         }
         let plan = match (server.plan.as_str(), server.subscription_status.as_str()) {
             ("", _) | (_, "") => "—".to_string(),
-            (plan, status) => format!("{plan} · {status}"),
+            (plan, status) => format!("{plan} · {}", tr(status)),
         };
         out = out.child(key_value(pal, tr("Plan"), &plan));
         if !server.account_id.is_empty() {
@@ -945,7 +947,7 @@ fn extensions_card(state: &Ui, pal: &Pal) -> El {
             tr("Pack"),
             &format!("{}@{}", extension.id, extension.version),
         ));
-        out = out.child(key_value(pal, tr("Status"), &extension.status));
+        out = out.child(key_value(pal, tr("Status"), tr(&extension.status)));
         out = out.child(key_value(pal, tr("Tree"), &extension.tree_sha256));
         if let Some(rejected) = extension.rejected.as_ref() {
             out = out.child(status_dot(pal, rejected, Tone::Danger));
@@ -959,18 +961,17 @@ fn extensions_card(state: &Ui, pal: &Pal) -> El {
             let version = version.clone();
             let tree = tree.clone();
             let consent_key = format!("extension-consent:{id}:{version}:false");
-            let title_id = id.clone();
-            let title_version = version.clone();
+            let warning = message(
+                "{}@{title_version} stops contributing until you allow it again.",
+                &[&id, &version],
+            );
             actions = actions.child(
                 neutral_button_state(pal, tr("Withdraw"), state.is_pending(&consent_key)).on_press(
                     move |s: &mut Ui| {
                         let action_key = format!("extension-consent:{id}:{version}:false");
                         s.open_confirm(
                             tr("Withdraw this extension?"),
-                            message(
-                                "{}@{title_version} stops contributing until you allow it again.",
-                                &[&title_id, &title_version],
-                            ),
+                            warning.clone(),
                             tr("Confirm withdraw"),
                             action_key,
                             Command::ExtensionConsent {
@@ -1036,7 +1037,7 @@ fn service_card(state: &Ui, pal: &Pal) -> El {
     if service.re_pair_required {
         out = out.child(status_dot(
             pal,
-            "The preferred port was busy; update the browser sources to the new URL",
+            tr("The preferred port was busy; update the browser sources to the new URL"),
             Tone::Warning,
         ));
         for url in &service.re_pair_urls {
@@ -1051,8 +1052,8 @@ fn service_card(state: &Ui, pal: &Pal) -> El {
     }
     if let Some(code) = service.pairing_code.as_ref() {
         let label = match service.pairing_instance.as_ref() {
-            Some(instance) => format!("{code} (instance {instance})"),
-            None => format!("{code} (install)"),
+            Some(instance) => message("{code} (instance {instance})", &[&code, &instance]),
+            None => message("{code} (install)", &[&code]),
         };
         out = out.child(key_value(pal, tr("Pairing code"), &label));
     }
@@ -1103,7 +1104,7 @@ fn service_card(state: &Ui, pal: &Pal) -> El {
                 move |s: &mut Ui| {
                     s.open_confirm(
                         tr("Rotate the instance key?"),
-                        "The current overlay capability of the instance stops working; update its browser sources.",
+                        tr("The current overlay capability of the instance stops working; update its browser sources."),
                         tr("Confirm rotate key"),
                         format!("rotate-instance:{}", instance),
                         Command::OverlayRotate {
@@ -1123,7 +1124,7 @@ fn service_card(state: &Ui, pal: &Pal) -> El {
         .on_press(|s: &mut Ui| {
             s.open_confirm(
                 tr("Rotate the install key?"),
-                "Every existing overlay pairing stops working; pair each instance again.",
+                tr("Every existing overlay pairing stops working; pair each instance again."),
                 tr("Confirm rotate key"),
                 "rotate-install",
                 Command::OverlayRotate { instance_id: None },
@@ -1147,11 +1148,11 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
             .child(status_dot(
                 pal,
                 if obs.online {
-                    "online"
+                    tr("online")
                 } else if obs.waiting {
-                    "opening OBS"
+                    tr("opening OBS")
                 } else {
-                    "offline"
+                    tr("offline")
                 },
                 if obs.online {
                     Tone::Success
@@ -1189,7 +1190,7 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
                 crate::rune_ui::widgets::field(
                     pal,
                     state.input("obs.password"),
-                    "the password of the studio",
+                    tr("the password of the studio"),
                 )
                 .secure()
                 .test_id("secure-field")
@@ -1512,7 +1513,7 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
             out = out.child(key_value(
                 pal,
                 tr("Memory"),
-                &format!("~{} MB RAM", model.ram_mb),
+                &message("~{} MB RAM", &[&model.ram_mb]),
             ));
         } else {
             out = out.child(status_dot(
@@ -1560,7 +1561,7 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
                     field(
                         pal,
                         state.input("tts.key"),
-                        "the API key of the speech vendor",
+                        tr("the API key of the speech vendor"),
                     )
                     .secure()
                     .test_id("secure-field")
@@ -1763,7 +1764,7 @@ fn format_tts_download(model: &TtsModelRow) -> String {
             &[&model.size_mb, &model.model_mb, &model.engine_mb],
         )
     } else {
-        format!("{} MB", model.size_mb)
+        message("{} MB", &[&model.size_mb])
     }
 }
 
@@ -1815,7 +1816,7 @@ fn tts_model_row(state: &Ui, pal: &Pal, model: &TtsModelRow) -> El {
     }
     row_out = row_out.child(title);
     row_out = row_out.child(
-        text(model.description.clone())
+        text(tr(&model.description))
             .font(UI_SMALL)
             .color(pal.text_muted)
             .w_full()
@@ -1831,7 +1832,7 @@ fn tts_model_row(state: &Ui, pal: &Pal, model: &TtsModelRow) -> El {
             .child(tts_metric(
                 pal,
                 tr("Resources"),
-                &format!("~{} MB RAM", model.ram_mb),
+                &message("~{} MB RAM", &[&model.ram_mb]),
             ))
             .child(tts_metric(
                 pal,
@@ -1842,8 +1843,8 @@ fn tts_model_row(state: &Ui, pal: &Pal, model: &TtsModelRow) -> El {
                 ),
             ))
             .child(tts_metric(pal, tr("Download"), &format_tts_download(model)))
-            .child(tts_metric(pal, tr("Voices"), &model.voices))
-            .child(tts_metric(pal, tr("Languages"), &model.languages))
+            .child(tts_metric(pal, tr("Voices"), tr(&model.voices)))
+            .child(tts_metric(pal, tr("Languages"), tr(&model.languages)))
             .child(tts_metric(
                 pal,
                 tr("Platforms"),
@@ -1873,7 +1874,7 @@ fn tts_model_row(state: &Ui, pal: &Pal, model: &TtsModelRow) -> El {
         row_out = row_out.child(
             text(format!(
                 "{} · {:.0}% · {:.1} / {:.1} MB",
-                model.download_phase,
+                tr(&model.download_phase),
                 percent,
                 model.download_downloaded_bytes as f64 / 1_048_576.0,
                 model.download_total_bytes as f64 / 1_048_576.0
@@ -1988,11 +1989,11 @@ fn workspace_card(state: &Ui, pal: &Pal) -> El {
             .child(badge(
                 pal,
                 if profile.test_mode {
-                    "test"
+                    tr("test")
                 } else if profile.live {
-                    "live"
+                    tr("live")
                 } else {
-                    "offline"
+                    tr("offline")
                 },
                 if profile.test_mode {
                     Tone::Warning

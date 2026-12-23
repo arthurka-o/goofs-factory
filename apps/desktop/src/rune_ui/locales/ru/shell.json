@@ -288,5 +288,8 @@
   "You are all caught up.": "Всё просмотрено.",
   "Your goof": "Ваш гуф",
   "Your goof is ready": "Ваш гуф готов",
-  "Your goofs": "Ваши гуфы"
+  "Your goofs": "Ваши гуфы",
+  "Chat drives a chaos meter with typed commands, and the overlay shows the mood of the room.": "Команды в чате меняют уровень хаоса. Оверлей показывает настроение зрителей.",
+  "Chat joins a rock, paper or scissors team and the arena fights itself until one team is left standing.": "Чат выбирает камень, ножницы или бумагу. Победит одна команда.",
+  "Type !tomato or redeem Tomato Barrage. Set the number of tomatoes for each in Configure.": "Бросайте помидоры командой !tomato или за награду Tomato Barrage."
 }

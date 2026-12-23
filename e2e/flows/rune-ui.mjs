@@ -261,6 +261,12 @@ export default async function run() {
     const russian = await clickWait("Русский", s => s.texts.includes("Язык"), "switch to Russian");
     assertA11y(russian, "Russian settings");
     assert(russian.elements.some(e => e.role === "button" && e.name === "Главная"), "navigation has Russian accessible names");
+    const workspace = await clickWait("Рабочая область", s => s.texts.includes("тест"), "Russian workspace mode");
+    assert(!workspace.texts.includes("test"), "the test-mode badge is translated");
+    const workbench = await clickWait("Мастерская", s => s.texts.includes("НЕДАВНИЕ ЗАДАЧИ"), "Russian workbench");
+    assert(workbench.texts.includes("СЕАНСЫ АГЕНТА"), "session heading is translated");
+    const dashboard = await clickWait("Главная", s => s.texts.includes("Привет! Какой гуф создадим?"), "Russian dashboard");
+    assert(dashboard.texts.includes("Chat Chaos Meter") && dashboard.texts.some(t => t.startsWith("Команды в чате")), "bundled goofs keep names and translate descriptions");
     await desktop.rpc("ui.key", { key: "cmd+p" });
     await waitSnapshot(s => s.palette, "Russian palette opens");
     await desktop.rpc("ui.setInput", { key: "palette", value: "Настройки: Общие" });

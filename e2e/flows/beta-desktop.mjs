@@ -101,6 +101,10 @@ export default async function run() {
     await click("Русский");
     await text("Подключить Twitch");
     assert(await desktop.rpc("ui.copyText", { target: "Закрытая бета-версия" }), "select and copy Cyrillic prose");
+    await desktop.close({ keepProfile: true });
+    await start();
+    const resumed = await text("Подключить Twitch");
+    assert(resumed.texts.includes("Войти по коду") && !resumed.texts.includes("Connect Twitch"), "the beta gate restores Russian after restart");
     await click("English");
     await click("Connect Twitch");
     await text("Finish signing in on Twitch");
