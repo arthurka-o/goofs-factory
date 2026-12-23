@@ -1,0 +1,54 @@
+{
+  "name": "ui-selectors",
+  "profile": "new",
+  "actions": [
+    {
+      "op": "click",
+      "target": "role:button:Library"
+    },
+    {
+      "op": "waitFor",
+      "label": "library opens through the role selector",
+      "expect": {
+        "screen": "Library"
+      },
+      "textsInclude": "Import",
+      "element": {
+        "role": "button",
+        "name": "Import"
+      },
+      "a11yClean": true
+    },
+    {
+      "op": "click",
+      "target": "role:button:Import"
+    },
+    {
+      "op": "waitFor",
+      "label": "import form opens",
+      "textsInclude": [
+        "Import a goof"
+      ],
+      "element": [
+        {
+          "role": "button",
+          "name": "Import goof"
+        },
+        {
+          "role": "text",
+          "text": "Import a goof"
+        }
+      ]
+    },
+    {
+      "op": "read",
+      "label": "screen",
+      "path": "screen"
+    },
+    {
+      "op": "read",
+      "label": "focusedKey",
+      "path": "focusedKey"
+    }
+  ]
+}

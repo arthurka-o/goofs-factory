@@ -1,0 +1,10 @@
+disallowed-types = [
+  { path = "std::process::Command", reason = "process launch stays in sidecar, preview, browser-open and build.rs" },
+  { path = "tokio::process::Command", reason = "process launch stays in sidecar.rs" },
+  { path = "rusqlite::Connection", reason = "SQLite connections stay in storage.rs" },
+  { path = "reqwest::Client", reason = "HTTP clients stay in desktop integrations and server" },
+  { path = "std::net::TcpListener", reason = "listeners stay in loopback OAuth and server modules" },
+  { path = "tokio::net::TcpListener", reason = "listeners stay in overlay and server" },
+  { path = "std::net::TcpStream", reason = "raw sockets stay in integrations" },
+  { path = "tokio::net::TcpStream", reason = "raw sockets stay in integrations" },
+]

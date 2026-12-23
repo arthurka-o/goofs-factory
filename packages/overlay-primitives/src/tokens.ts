@@ -1,149 +1,201 @@
-/** Views reference tokens only through var(); raw pixel values, hex colors, and custom keyframes are rejected at validation. */
+import type { ColorToken, OverlayTokens, ThemeName, TokenPack } from "@goofs/goof-sdk/tokens";
 
-export const defaultTheme = {
-  // OBS composites the overlay over gameplay, so the stage itself is never painted.
-  "color-bg": "transparent",
-  "color-surface": "rgba(14, 11, 26, 0.82)",
-  "color-surface-raised": "rgba(32, 26, 54, 0.94)",
-  "color-border": "rgba(255, 255, 255, 0.14)",
-  "color-text": "#f6f3ff",
-  "color-text-muted": "rgba(246, 243, 255, 0.72)",
-  "color-accent": "#a855f7",
-  "color-accent-contrast": "#140a24",
-  /** Accent and danger as text, where the saturated fills would be too loud to read. */
-  "color-accent-text": "#cda6ff",
-  "color-danger-text": "#ff9aa4",
-  "color-danger": "#f43f5e",
-  "color-success": "#34d399",
-  "color-highlight": "#fbbf24",
-
-  "space-1": "4px",
-  "space-2": "8px",
-  "space-3": "12px",
-  "space-4": "20px",
-  "space-5": "32px",
-  "space-6": "48px",
-
-  "radius-sm": "6px",
-  "radius-md": "14px",
-  "radius-lg": "24px",
-  "radius-full": "9999px",
-
-  "font-family": "'Space Grotesk', ui-sans-serif, system-ui, sans-serif",
-  // Broadcast sizes: this type is read from a sofa, not from a desk.
-  "font-size-xs": "22px",
-  "font-size-sm": "28px",
-  "font-size-md": "36px",
-  "font-size-lg": "48px",
-  "font-size-xl": "64px",
-  "font-size-2xl": "96px",
-  "font-weight-normal": "500",
-  "font-weight-bold": "800",
-
-  "border-width": "2px",
-  "shadow-md": "0 8px 24px rgba(0, 0, 0, 0.45)",
-  "shadow-lg": "0 18px 48px rgba(0, 0, 0, 0.55)",
-  "shadow-glow": "0 0 32px rgba(168, 85, 247, 0.55)",
-
-  "duration-fast": "120ms",
-  "duration-base": "240ms",
-  "duration-slow": "460ms",
-  "ease-standard": "cubic-bezier(0.2, 0, 0, 1)",
-  "ease-enter": "cubic-bezier(0.16, 1, 0.3, 1)",
-  "ease-exit": "cubic-bezier(0.4, 0, 1, 1)",
-
-  /** Distance every anchor keeps from the canvas edge — the streamer's safe area. */
-  "stage-safe-area": "clamp(24px, 4vh, 64px)",
-  "avatar-size": "clamp(120px, 22vh, 260px)",
-  "board-cell-size": "clamp(56px, 11vh, 140px)",
-
-  "motion-speak-smoothing": "0.7",
-  "motion-speak-scale": "0.35",
-  "motion-speak-lift": "12px",
-  "motion-speak-transition": "60ms",
-} as const;
-
-export type ThemeTokenName = keyof typeof defaultTheme;
-export type ThemeOverrides = Partial<Record<ThemeTokenName, string>>;
-
-export const CSS_VAR_PREFIX = "--goof-";
-
-const v = (name: ThemeTokenName): string => `var(${CSS_VAR_PREFIX}${name})`;
-
-/**
- * What view code actually writes: `tokens.color.accent`, never `"#a855f7"`. Each of these is
- * a `var()` reference, so the value is resolved by the host at paint time.
- */
-export const tokens = {
+/** Dark theme. The default of the overlay shell. */
+export const defaultTokens: OverlayTokens = {
   color: {
-    bg: v("color-bg"),
-    surface: v("color-surface"),
-    surfaceRaised: v("color-surface-raised"),
-    border: v("color-border"),
-    text: v("color-text"),
-    textMuted: v("color-text-muted"),
-    accent: v("color-accent"),
-    accentContrast: v("color-accent-contrast"),
-    accentText: v("color-accent-text"),
-    danger: v("color-danger"),
-    dangerText: v("color-danger-text"),
-    success: v("color-success"),
-    highlight: v("color-highlight"),
-  },
-  space: {
-    1: v("space-1"),
-    2: v("space-2"),
-    3: v("space-3"),
-    4: v("space-4"),
-    5: v("space-5"),
-    6: v("space-6"),
-  },
-  radius: {
-    sm: v("radius-sm"),
-    md: v("radius-md"),
-    lg: v("radius-lg"),
-    full: v("radius-full"),
+    bg: "#161616",
+    bgDeep: "#080808",
+    surface: "#242424",
+    surfaceAlt: "#2e2e2e",
+    overlay: "#3a3a3a",
+    text: "#fafafa",
+    textMuted: "#aeaeae",
+    textFaint: "#808080",
+    textInverse: "#161616",
+    accent: "#3b5cf6",
+    accentText: "#a2bcff",
+    accentHover: "#c3d4fd",
+    border: "#ffffff1a",
+    borderMuted: "#ffffff14",
+    borderStrong: "#ffffff33",
+    focus: "#a2bcff",
+    ok: "#6bd586",
+    warn: "#f2cf76",
+    danger: "#f17471",
+    info: "#7698fd",
+    track: "#ffffff14",
   },
   font: {
-    family: v("font-family"),
-    xs: v("font-size-xs"),
-    sm: v("font-size-sm"),
-    md: v("font-size-md"),
-    lg: v("font-size-lg"),
-    xl: v("font-size-xl"),
-    "2xl": v("font-size-2xl"),
-    normal: v("font-weight-normal"),
-    bold: v("font-weight-bold"),
+    family: '"InterVariable", "Inter", ui-sans-serif, system-ui, sans-serif',
+    mono: '"OpenMono-Regular", ui-monospace, "DejaVu Sans Mono", monospace',
+    size: { xs: 13, sm: 16, md: 20, lg: 28, xl: 40, xxl: 64, xxxl: 96, display: 144 },
+    weight: { regular: 440, medium: 530, bold: 670 },
+    lineHeight: { tight: 1.05, normal: 1.3, relaxed: 1.5 },
   },
-  border: { width: v("border-width") },
+  space: { none: 0, xxs: 2, xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32, xxxl: 64 },
+  radius: { none: 0, xs: 2, sm: 4, md: 6, lg: 8, xl: 10, pill: 999 },
   shadow: {
-    md: v("shadow-md"),
-    lg: v("shadow-lg"),
-    glow: v("shadow-glow"),
+    none: "none",
+    sm: "0 0 0 0.5px #ffffff29, 0 1px 2px -1px #0000004d, 0 2px 4px #0000001a",
+    lg: "0 0 0 0.5px #ffffff29, 0 8px 16px #00000029, 0 16px 32px #0000001a",
   },
-  duration: {
-    fast: v("duration-fast"),
-    base: v("duration-base"),
-    slow: v("duration-slow"),
+  motion: {
+    instantMs: 0,
+    fastMs: 120,
+    standardMs: 200,
+    slowMs: 300,
+    easing: "cubic-bezier(0.22, 1, 0.36, 1)",
   },
-  ease: {
-    standard: v("ease-standard"),
-    enter: v("ease-enter"),
-    exit: v("ease-exit"),
-  },
-  size: {
-    safeArea: v("stage-safe-area"),
-    avatar: v("avatar-size"),
-    boardCell: v("board-cell-size"),
-  },
-} as const;
+  z: { scene: 0, content: 10, overlay: 20, veil: 30, debug: 40 },
+  safeArea: { inset: 48 },
+};
 
-export function themeToCssVars(
-  overrides: ThemeOverrides = {}
-): Record<string, string> {
-  const vars: Record<string, string> = {};
-  for (const [name, value] of Object.entries({ ...defaultTheme, ...overrides })) {
-    vars[`${CSS_VAR_PREFIX}${name}`] = value;
+/** Light theme. Data packs ship their own maps on top of this one. */
+export const lightTokens: OverlayTokens = {
+  color: {
+    bg: "#ffffff",
+    bgDeep: "#fafafa",
+    surface: "#fafafa",
+    surfaceAlt: "#f2f2f2",
+    overlay: "#eeeeee",
+    text: "#161616",
+    textMuted: "#5c5c5c",
+    textFaint: "#808080",
+    textInverse: "#ffffff",
+    accent: "#3b5cf6",
+    accentText: "#3b5cf6",
+    accentHover: "#0b34f4",
+    border: "#0000001a",
+    borderMuted: "#00000014",
+    borderStrong: "#00000033",
+    focus: "#7698fd",
+    ok: "#198b43",
+    warn: "#cb9f34",
+    danger: "#b82d35",
+    info: "#3250df",
+    track: "#00000014",
+  },
+  font: {
+    family: '"InterVariable", "Inter", ui-sans-serif, system-ui, sans-serif',
+    mono: '"OpenMono-Regular", ui-monospace, "DejaVu Sans Mono", monospace',
+    size: { xs: 13, sm: 16, md: 20, lg: 28, xl: 40, xxl: 64, xxxl: 96, display: 144 },
+    weight: { regular: 440, medium: 530, bold: 670 },
+    lineHeight: { tight: 1.05, normal: 1.3, relaxed: 1.5 },
+  },
+  space: { none: 0, xxs: 2, xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32, xxxl: 64 },
+  radius: { none: 0, xs: 2, sm: 4, md: 6, lg: 8, xl: 10, pill: 999 },
+  shadow: {
+    none: "none",
+    sm: "0 0 0 0.5px #0000001a, 0 1px 2px -1px #00000014, 0 2px 4px #0000000a",
+    lg: "0 0 0 0.5px #0000001a, 0 8px 16px #00000014, 0 16px 32px #0000000a",
+  },
+  motion: {
+    instantMs: 0,
+    fastMs: 120,
+    standardMs: 200,
+    slowMs: 300,
+    easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+  },
+  z: { scene: 0, content: 10, overlay: 20, veil: 30, debug: 40 },
+  safeArea: { inset: 48 },
+};
+
+export const themes = { dark: defaultTokens, light: lightTokens };
+
+export function themeTokens(name: ThemeName): OverlayTokens {
+  return themes[name];
+}
+
+const TOKEN_GROUPS = ["color", "font", "space", "radius", "shadow", "motion", "z", "safeArea"] as const;
+
+type TokenGroup = (typeof TOKEN_GROUPS)[number];
+
+/** Unknown keys are rejected; missing keys fall back to the base theme. */
+export function resolveTokens(pack: TokenPack, base: OverlayTokens = defaultTokens): OverlayTokens {
+  if (typeof pack !== "object" || pack === null) return base;
+  for (const key of Object.keys(pack)) {
+    if (!TOKEN_GROUPS.includes(key as TokenGroup)) throw new Error("unknown token group: " + key);
   }
+  const resolved: OverlayTokens = {
+    ...base,
+    color: { ...base.color },
+    font: { ...base.font, size: { ...base.font.size }, weight: { ...base.font.weight }, lineHeight: { ...base.font.lineHeight } },
+    space: { ...base.space },
+    radius: { ...base.radius },
+    shadow: { ...base.shadow },
+    motion: { ...base.motion },
+    z: { ...base.z },
+    safeArea: { ...base.safeArea },
+  };
+  for (const group of TOKEN_GROUPS) {
+    const patch = pack[group];
+    if (!patch) continue;
+    const target = resolved[group] as unknown as Record<string, unknown>;
+    const source = patch as unknown as Record<string, unknown>;
+    for (const key of Object.keys(source)) {
+      if (!(key in target)) throw new Error("unknown token: " + group + "." + key);
+      const value = source[key];
+      if (value === undefined) continue;
+      const current = target[key];
+      if (
+        typeof current === "object" &&
+        current !== null &&
+        typeof value === "object" &&
+        value !== null &&
+        !Array.isArray(current)
+      ) {
+        target[key] = { ...(current as Record<string, unknown>), ...(value as Record<string, unknown>) };
+      } else {
+        target[key] = value;
+      }
+    }
+  }
+  return resolved;
+}
+
+export function kebabCase(value: string): string {
+  return value.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
+}
+
+export const CSS_VAR_PREFIX = "--gf";
+
+/** CSS custom properties for a token set. The shell writes them on the iframe root. */
+export function tokenCssVars(tokens: OverlayTokens): Record<string, string> {
+  const vars: Record<string, string> = {};
+  for (const [name, value] of Object.entries(tokens.color)) {
+    vars[CSS_VAR_PREFIX + "-color-" + kebabCase(name)] = value;
+  }
+  for (const [name, value] of Object.entries(tokens.font.size)) {
+    vars[CSS_VAR_PREFIX + "-font-size-" + kebabCase(name)] = value + "px";
+  }
+  for (const [name, value] of Object.entries(tokens.font.weight)) {
+    vars[CSS_VAR_PREFIX + "-font-weight-" + kebabCase(name)] = String(value);
+  }
+  for (const [name, value] of Object.entries(tokens.font.lineHeight)) {
+    vars[CSS_VAR_PREFIX + "-font-line-height-" + kebabCase(name)] = String(value);
+  }
+  vars[CSS_VAR_PREFIX + "-font-family"] = tokens.font.family;
+  vars[CSS_VAR_PREFIX + "-font-mono"] = tokens.font.mono;
+  for (const [name, value] of Object.entries(tokens.space)) {
+    vars[CSS_VAR_PREFIX + "-space-" + kebabCase(name)] = value + "px";
+  }
+  for (const [name, value] of Object.entries(tokens.radius)) {
+    vars[CSS_VAR_PREFIX + "-radius-" + kebabCase(name)] = value + "px";
+  }
+  for (const [name, value] of Object.entries(tokens.shadow)) {
+    vars[CSS_VAR_PREFIX + "-shadow-" + kebabCase(name)] = value;
+  }
+  for (const [name, value] of Object.entries(tokens.motion)) {
+    const key = name === "easing" ? "easing" : kebabCase(name).replace(/ms$/, "-ms");
+    vars[CSS_VAR_PREFIX + "-motion-" + key] = String(value);
+  }
+  for (const [name, value] of Object.entries(tokens.z)) {
+    vars[CSS_VAR_PREFIX + "-z-" + kebabCase(name)] = String(value);
+  }
+  vars[CSS_VAR_PREFIX + "-safe-area-inset"] = tokens.safeArea.inset + "px";
   return vars;
+}
+
+export function colorVar(token: ColorToken): string {
+  return "var(" + CSS_VAR_PREFIX + "-color-" + kebabCase(token) + ")";
 }

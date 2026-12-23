@@ -1,40 +1,24 @@
-export type { BuildInput, BuildResult, Harness, SessionInput, TurnResult } from "./api";
-export {
-  type BundleFiles,
-  type Emit,
-  type Model,
-  type RunTests,
-  type WorkedExample,
-} from "./ports";
-export { CAPS } from "./caps";
-export { formatProblems } from "./problems";
-export { bundleSchema, scenariosSchema, testsSchema, triageSchema } from "./schemas";
-export { createModel } from "./model";
-export { readBrandPalette, type IconPalette } from "./palette";
-export { searchIcons, type IconRef, type IconStock } from "./stock";
-/** The banned-API lint on its own: the loader runs it before it compiles anything. */
-export { lintBundle } from "./lint";
-export { deriveSurface, registerDrivers, registeredDrivers } from "./surface";
-export {
-  formatExample,
-  formatScenarios,
-  renderPrompt,
-  type PromptName,
-  type PromptSlots,
-} from "./prompts";
-export { runStage } from "./stage";
-
-import type { Harness, HarnessDeps } from "./api";
-import { createBuild, createChangelog } from "./build";
-import { createIcon } from "./icon";
-import { createSession } from "./session";
-
-/** Wires the mechanisms to the ports. The only place the harness is assembled. */
-export function createHarness(deps: HarnessDeps): Harness {
-  return {
-    build: createBuild(deps),
-    open: createSession(deps),
-    changelog: createChangelog(deps),
-    icon: createIcon(deps),
-  };
-}
+export { bundleLogic } from "./bundleLogic";
+export type { BundleLogicOptions, BundleLogicResult } from "./bundleLogic";
+export { bundleView } from "./bundleView";
+export type { BundleViewOptions, BundleViewResult, ViewAsset, ViewManifest } from "./bundleView";
+export { compilePanelFile, compilePanelSource, PANEL_NODE_KINDS } from "./compilePanel";
+export type { CompilePanelResult, PanelCapabilities, PanelKind, PanelNode, PanelTree } from "./compilePanel";
+export { generateDraft } from "./generateDraft";
+export type { GenerateDraftParams, GenerateDraftResult } from "./generateDraft";
+export { lintGoof } from "./lint";
+export type { LintResult } from "./lint";
+export { loadGoof, parseManifest } from "./manifest";
+export type { GoofManifest, LoadedGoof } from "./manifest";
+export { typecheckGoof } from "./typecheck";
+export type { TypecheckResult } from "./typecheck";
+export { validateGoof } from "./validate";
+export type { GoofFingerprints, ValidateGoofResult } from "./validate";
+export { METHODS, HARNESS_VERSION } from "./dispatch";
+export type { RequestContext } from "./dispatch";
+export { ERROR_TAGS, SidecarError } from "./errors";
+export type { ErrorTag, RpcError } from "./errors";
+export type { Diagnostic, Severity } from "./diagnostics";
+export { canonicalJson } from "./canonical";
+export type { JsonValue } from "./canonical";
+export { fingerprint, sha256 } from "./hash";

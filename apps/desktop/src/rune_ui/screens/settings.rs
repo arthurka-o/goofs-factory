@@ -1,0 +1,1933 @@
+//! The settings of the app and the state of the integrations.
+
+use rune::{El, col, el, row, text};
+
+use crate::rune_ui::app::page_header;
+use crate::rune_ui::model::{
+    KEY_LLM_MODE, KEY_SERVER_MODE, KEY_SERVER_URL, KEY_TTS_MODE, KEY_TTS_VENDOR, TtsModelRow,
+    TtsSort,
+};
+use crate::rune_ui::theme::{Pal, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL};
+use crate::rune_ui::widgets::{
+    Clickable, badge, button_state, divider, field, key_value, nav_row, neutral_button,
+    neutral_button_state, section, status_dot, titled_card,
+};
+use crate::rune_ui::{Command, Layout, Ui};
+
+impl SettingsPage {
+    /// The name of the page in the settings rail.
+    pub fn label(self) -> &'static str {
+        match self {
+            SettingsPage::General => "General",
+            SettingsPage::Appearance => "Appearance",
+            SettingsPage::Shortcuts => "Shortcuts",
+            SettingsPage::Twitch => "Twitch",
+            SettingsPage::Obs => "OBS",
+            SettingsPage::Models => "AI service",
+            SettingsPage::Tts => "TTS",
+            SettingsPage::Updates => "Library & Updates",
+            SettingsPage::Extensions => "Extensions",
+            SettingsPage::Service => "Local service",
+            SettingsPage::Workspace => "Workspace",
+        }
+    }
+}
+
+/// The pages of the settings rail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsPage {
+    General,
+    Appearance,
+    Shortcuts,
+    Twitch,
+    Obs,
+    Models,
+    Tts,
+    Updates,
+    Extensions,
+    Service,
+    Workspace,
+}
+
+/// The settings and the integrations.
+pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
+    let page = state.settings_page;
+    let header = page_header(
+        pal,
+        "Settings",
+        &format!("{} · {}", page.label(), state.snapshot.profile.url),
+        vec![],
+    );
+    let mut cards = col().h_full().gap(8.0).min_w(0.0).min_h(0.0);
+    match page {
+        SettingsPage::General => cards = cards.child(general_card(state, pal)),
+        SettingsPage::Appearance => cards = cards.child(appearance_card(state, pal)),
+        SettingsPage::Shortcuts => cards = cards.child(shortcuts_card(state, pal)),
+        SettingsPage::Twitch => cards = cards.child(twitch_card(state, pal)),
+        SettingsPage::Obs => cards = cards.child(obs_card(state, pal)),
+        SettingsPage::Models => {
+            cards = cards
+                .child(llm_card(state, pal))
+                .child(server_account_card(state, pal));
+        }
+        SettingsPage::Tts => cards = cards.child(tts_settings_card(state, pal)),
+        SettingsPage::Updates => {
+            cards = cards
+                .child(library_sync_card(state, pal))
+                .child(updates_card(state, pal));
+        }
+        SettingsPage::Extensions => cards = cards.child(extensions_card(state, pal)),
+        SettingsPage::Service => cards = cards.child(service_card(state, pal)),
+        SettingsPage::Workspace => cards = cards.child(workspace_card(state, pal)),
+    }
+    let cards = cards
+        .scroll(rune::ScrollSpec::default())
+        .shrink()
+        .min_h(0.0)
+        .grow(1.0);
+    let body = if layout.width >= 900.0 {
+        row()
+            .w_full()
+            .h_full()
+            .gap(8.0)
+            .min_w(0.0)
+            .min_h(0.0)
+            .grow(1.0)
+            .child(
+                rail(state, pal)
+                    .shrink()
+                    .w(if layout.compact() { 180.0 } else { 200.0 })
+                    .h_full(),
+            )
+            .child(cards.grow(1.0).min_w(0.0))
+    } else {
+        col()
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .gap(8.0)
+            .child(settings_tabs(state, pal).shrink())
+            .child(cards.w_full())
+    };
+    col()
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .gap(8.0)
+        .child(header)
+        .child(body)
+}
+
+fn rail(state: &Ui, pal: &Pal) -> El {
+    let mut out = col().w_full().h_full().gap(2.0);
+    out = out.child(section(pal, "CLIENT"));
+    for page in [
+        SettingsPage::General,
+        SettingsPage::Appearance,
+        SettingsPage::Shortcuts,
+    ] {
+        out = out.child(
+            nav_row(pal, page.label(), state.settings_page == page, None, None).on_press(
+                move |s: &mut Ui| {
+                    s.tts_catalog_open = false;
+                    s.settings_page = page;
+                },
+            ),
+        );
+    }
+    out = out.child(section(pal, "INTEGRATIONS"));
+    for page in [
+        SettingsPage::Twitch,
+        SettingsPage::Obs,
+        SettingsPage::Models,
+        SettingsPage::Tts,
+    ] {
+        out = out.child(
+            nav_row(pal, page.label(), state.settings_page == page, None, None).on_press(
+                move |s: &mut Ui| {
+                    s.tts_catalog_open = false;
+                    s.settings_page = page;
+                },
+            ),
+        );
+    }
+    out = out.child(section(pal, "ACCOUNT"));
+    let page = SettingsPage::Updates;
+    out = out.child(
+        nav_row(pal, page.label(), state.settings_page == page, None, None).on_press(
+            move |s: &mut Ui| {
+                s.tts_catalog_open = false;
+                s.settings_page = page;
+            },
+        ),
+    );
+    out = out.child(section(pal, "ADVANCED"));
+    for page in [
+        SettingsPage::Extensions,
+        SettingsPage::Service,
+        SettingsPage::Workspace,
+    ] {
+        out = out.child(
+            nav_row(pal, page.label(), state.settings_page == page, None, None).on_press(
+                move |s: &mut Ui| {
+                    s.tts_catalog_open = false;
+                    s.settings_page = page;
+                },
+            ),
+        );
+    }
+    out = out.child(el().grow(1.0));
+    out = out.child(divider(pal));
+    out = out.child(text("Goofs Factory").font(UI_SMALL).color(pal.text_faint));
+    out
+}
+
+fn settings_tabs(state: &Ui, pal: &Pal) -> El {
+    let mut out = row().w_full().min_w(0.0).gap(4.0).flex_wrap();
+    for page in [
+        SettingsPage::General,
+        SettingsPage::Appearance,
+        SettingsPage::Shortcuts,
+        SettingsPage::Twitch,
+        SettingsPage::Obs,
+        SettingsPage::Models,
+        SettingsPage::Tts,
+        SettingsPage::Updates,
+        SettingsPage::Extensions,
+        SettingsPage::Service,
+        SettingsPage::Workspace,
+    ] {
+        let selected = state.settings_page == page;
+        out = out.child(
+            row()
+                .h(26.0)
+                .px(9.0)
+                .items_center()
+                .radius(6.0)
+                .fill(if selected { pal.layer2 } else { pal.bg_base })
+                .border(
+                    1.0,
+                    if selected {
+                        pal.border_base
+                    } else {
+                        pal.border_muted
+                    },
+                )
+                .hover(pal.hover)
+                .press(pal.pressed)
+                .child(
+                    text(page.label())
+                        .font(if selected { UI_MED } else { UI_SMALL })
+                        .color(if selected { pal.text } else { pal.text_muted }),
+                )
+                .checked(selected)
+                .clickable(pal, page.label())
+                .on_press(move |s: &mut Ui| {
+                    s.tts_catalog_open = false;
+                    s.settings_page = page;
+                }),
+        );
+    }
+    out
+}
+
+fn general_card(state: &Ui, pal: &Pal) -> El {
+    let profile = &state.snapshot.profile;
+    let mut out = titled_card(
+        pal,
+        "General",
+        Some("The running app, profile and local service"),
+    );
+    out = out.child(key_value(pal, "Version", &profile.version));
+    out = out.child(key_value(pal, "Profile", &profile.root));
+    out = out.child(key_value(pal, "Server", &profile.url));
+    out = out.child(key_value(
+        pal,
+        "Mode",
+        if profile.test_mode {
+            "test"
+        } else if profile.live {
+            "live"
+        } else {
+            "offline"
+        },
+    ));
+    out
+}
+
+fn appearance_card(state: &Ui, pal: &Pal) -> El {
+    let mut out = titled_card(pal, "Appearance", None);
+    out = out.child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .items_center()
+            .flex_wrap()
+            .child(text("Theme").font(UI).color(pal.text))
+            .child(el().grow(1.0))
+            .child(
+                row()
+                    .gap(4.0)
+                    .flex_wrap()
+                    .child(theme_chip(state, pal, "dark"))
+                    .child(theme_chip(state, pal, "light"))
+                    .child(theme_chip(state, pal, "system")),
+            ),
+    );
+    out
+}
+
+fn shortcuts_card(state: &Ui, pal: &Pal) -> El {
+    let mut out = titled_card(
+        pal,
+        "Shortcuts",
+        Some("mod is Ctrl on Linux and Windows, Cmd on macOS; separate alternatives with commas"),
+    );
+    for item in &state.snapshot.profile.shortcuts {
+        let key = item.key.clone();
+        let input_key = item.key.clone();
+        let placeholder = if item.valid {
+            item.default_value.clone()
+        } else {
+            format!("invalid: {}", item.value)
+        };
+        out = out.child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(8.0)
+                .items_center()
+                .flex_wrap()
+                .child(text(item.label.clone()).font(UI).color(pal.text).w(120.0))
+                .child(
+                    field(pal, state.input(&input_key), &placeholder)
+                        .grow(1.0)
+                        .min_w(120.0)
+                        .max_w(180.0)
+                        .on_edit(move |s: &mut Ui| s.input_mut(&input_key)),
+                )
+                .child(neutral_button(pal, "Save").on_press(move |s: &mut Ui| {
+                    let value = s.input_text(&key);
+                    s.send(Command::SetSetting {
+                        key: key.clone(),
+                        value,
+                    });
+                }))
+                .child(el().grow(1.0))
+                .child(
+                    text(item.display.clone())
+                        .font(UI_SMALL)
+                        .color(pal.text_muted)
+                        .truncate(),
+                ),
+        );
+    }
+    out
+}
+
+fn theme_chip(state: &Ui, pal: &Pal, value: &str) -> El {
+    let selected = state.snapshot.profile.theme == value;
+    let label = match value {
+        "dark" => "Dark",
+        "light" => "Light",
+        _ => "System",
+    };
+    let value = value.to_string();
+    let chip = row()
+        .h(24.0)
+        .px(9.0)
+        .items_center()
+        .radius(6.0)
+        .fill(if selected {
+            pal.accent
+        } else {
+            pal.button_neutral
+        })
+        .border(1.0, pal.border_base)
+        .hover(pal.hover)
+        .press(pal.pressed)
+        .child(text(label).font(UI_SMALL).color(if selected {
+            pal.text_contrast
+        } else {
+            pal.text
+        }));
+    chip.checked(selected)
+        .clickable(pal, label)
+        .on_press(move |s: &mut Ui| s.set_theme(&value))
+}
+
+fn twitch_card(state: &Ui, pal: &Pal) -> El {
+    let twitch = &state.snapshot.integrations.twitch;
+    let mut out = titled_card(pal, "Twitch", None);
+    out = out.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .items_center()
+            .child(text("Channel").font(UI_MED).color(pal.text))
+            .child(el().grow(1.0))
+            .child(status_dot(
+                pal,
+                if twitch.connected {
+                    "connected"
+                } else {
+                    "not connected"
+                },
+                if twitch.connected {
+                    Tone::Success
+                } else {
+                    Tone::Muted
+                },
+            )),
+    );
+    out = out.child(
+        col()
+            .w_full()
+            .gap(4.0)
+            .child(text("Identity").font(UI_SMALL).color(pal.text_muted))
+            .child(
+                crate::rune_ui::widgets::field(
+                    pal,
+                    state.input("twitch.identity"),
+                    &twitch.identity,
+                )
+                .on_edit(|s: &mut Ui| s.input_mut("twitch.identity")),
+            ),
+    );
+    let scopes = if twitch.scopes.is_empty() {
+        "—".to_string()
+    } else {
+        twitch.scopes.join(", ")
+    };
+    out = out.child(key_value(pal, "Scopes", &scopes));
+    if let Some(code) = twitch.user_code.as_ref() {
+        out = out.child(key_value(pal, "Device code", code));
+    }
+    if let Some(uri) = twitch.verification_uri.as_ref() {
+        out = out.child(key_value(pal, "Confirm at", uri));
+    }
+    if let Some(error) = twitch.error.as_ref() {
+        out = out.child(status_dot(pal, error, Tone::Danger));
+    }
+    out = out.child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .flex_wrap()
+            .child(
+                neutral_button_state(pal, "Connect", state.is_pending("twitch-connect")).on_press(
+                    |s: &mut Ui| {
+                        let mut identity = s.input_text("twitch.identity");
+                        if identity.trim().is_empty() {
+                            identity = s.snapshot.integrations.twitch.identity.clone();
+                        } else {
+                            identity = identity.trim().to_string();
+                        }
+                        s.dispatch("twitch-connect", Command::TwitchConnect { identity });
+                    },
+                ),
+            )
+            .child(
+                neutral_button_state(pal, "Device code", state.is_pending("twitch-device"))
+                    .on_press(|s: &mut Ui| {
+                        let mut identity = s.input_text("twitch.identity");
+                        if identity.trim().is_empty() {
+                            identity = s.snapshot.integrations.twitch.identity.clone();
+                        } else {
+                            identity = identity.trim().to_string();
+                        }
+                        s.dispatch("twitch-device", Command::TwitchDeviceCode { identity });
+                    }),
+            )
+            .child(
+                neutral_button_state(pal, "Check", state.is_pending("twitch-poll")).on_press(
+                    |s: &mut Ui| {
+                        s.dispatch("twitch-poll", Command::TwitchPoll);
+                    },
+                ),
+            )
+            .child(
+                neutral_button_state(pal, "Disconnect", state.is_pending("twitch-disconnect"))
+                    .on_press(|s: &mut Ui| {
+                        s.dispatch("twitch-disconnect", Command::TwitchDisconnect);
+                    }),
+            ),
+    );
+    out
+}
+
+fn llm_card(state: &Ui, pal: &Pal) -> El {
+    let integrations = &state.snapshot.integrations;
+    let llm = &integrations.llm;
+    let server = &integrations.server;
+    let managed = llm.mode.eq_ignore_ascii_case("managed");
+    let mut out = titled_card(
+        pal,
+        "AI service",
+        Some(if managed {
+            "MiniMax DeepSeek-Flash through the managed gateway. No local API key is needed."
+        } else {
+            "MiniMax DeepSeek-Flash with a direct MiniMax API key"
+        }),
+    );
+    out = out.child(key_value(pal, "Provider", "MiniMax"));
+    out = out.child(key_value(pal, "Model", &llm.model));
+    out = out.child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .items_center()
+            .flex_wrap()
+            .child(text("Mode").font(UI).color(pal.text))
+            .child(el().grow(1.0))
+            .child(
+                row()
+                    .gap(4.0)
+                    .flex_wrap()
+                    .child(
+                        vendor_chip(pal, KEY_LLM_MODE, &llm.mode, "managed", "Managed")
+                            .test_id("llm-mode-managed"),
+                    )
+                    .child(
+                        vendor_chip(pal, KEY_LLM_MODE, &llm.mode, "byok", "Direct MiniMax key")
+                            .test_id("llm-mode-byok"),
+                    ),
+            ),
+    );
+    if managed {
+        out = out.child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(8.0)
+                .items_center()
+                .flex_wrap()
+                .child(status_dot(
+                    pal,
+                    if server.connected {
+                        "Managed gateway ready"
+                    } else {
+                        "Sign in to your server account below to use the managed gateway"
+                    },
+                    if server.connected {
+                        Tone::Success
+                    } else {
+                        Tone::Muted
+                    },
+                ))
+                .child(el().grow(1.0)),
+        );
+        return out;
+    }
+    out = out.child(
+        col()
+            .w_full()
+            .gap(4.0)
+            .child(text("MiniMax API key").font(UI_SMALL).color(pal.text_muted))
+            .child(
+                field(pal, state.input("llm.key"), "your MiniMax API key")
+                    .secure()
+                    .test_id("secure-field")
+                    .on_edit(|s: &mut Ui| s.input_mut("llm.key")),
+            ),
+    );
+    out = out.child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .items_center()
+            .flex_wrap()
+            .child(status_dot(
+                pal,
+                if llm.key_set {
+                    "A MiniMax API key is stored in the keychain"
+                } else {
+                    "No MiniMax API key is stored yet"
+                },
+                if llm.key_set {
+                    Tone::Success
+                } else {
+                    Tone::Muted
+                },
+            ))
+            .child(el().grow(1.0))
+            .child(
+                neutral_button_state(pal, "Save key", state.is_pending("llm-key-save")).on_press(
+                    |s: &mut Ui| {
+                        let key = s.input_text("llm.key");
+                        let account = s.snapshot.integrations.llm.account.clone();
+                        if s.dispatch(
+                            "llm-key-save",
+                            Command::SetByokKey {
+                                kind: "llm".to_string(),
+                                vendor: crate::integrations::DEFAULT_LLM_VENDOR.to_string(),
+                                account,
+                                key,
+                            },
+                        ) {
+                            s.input_mut("llm.key").text.clear();
+                        }
+                    },
+                ),
+            ),
+    );
+    out
+}
+
+fn server_account_card(state: &Ui, pal: &Pal) -> El {
+    let server = &state.snapshot.integrations.server;
+    let self_hosted = server.mode == crate::integrations::SERVER_MODE_SELF_HOSTED;
+    let mut out = titled_card(
+        pal,
+        "Server account",
+        Some("Sign in for Managed AI, managed TTS and the curated library"),
+    );
+    out = out.child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .items_center()
+            .flex_wrap()
+            .child(text("Mode").font(UI).color(pal.text))
+            .child(el().grow(1.0))
+            .child(
+                row()
+                    .gap(4.0)
+                    .flex_wrap()
+                    .child(vendor_chip(
+                        pal,
+                        KEY_SERVER_MODE,
+                        &server.mode,
+                        crate::integrations::SERVER_MODE_MANAGED,
+                        "Managed",
+                    ))
+                    .child(vendor_chip(
+                        pal,
+                        KEY_SERVER_MODE,
+                        &server.mode,
+                        crate::integrations::SERVER_MODE_SELF_HOSTED,
+                        "Self-hosted",
+                    )),
+            ),
+    );
+    if self_hosted {
+        out = out.child(
+            col()
+                .w_full()
+                .gap(4.0)
+                .child(text("Server URL").font(UI_SMALL).color(pal.text_muted))
+                .child(
+                    crate::rune_ui::widgets::field(
+                        pal,
+                        state.input("server.url"),
+                        "https://goofs.example or http://127.0.0.1:8787",
+                    )
+                    .on_edit(|s: &mut Ui| s.input_mut("server.url")),
+                ),
+        );
+    }
+    out = out.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .items_center()
+            .child(text("Account").font(UI_MED).color(pal.text))
+            .child(el().grow(1.0))
+            .child(status_dot(
+                pal,
+                if server.connected {
+                    "signed in"
+                } else {
+                    "signed out"
+                },
+                if server.connected {
+                    Tone::Success
+                } else {
+                    Tone::Muted
+                },
+            )),
+    );
+    if !server.connected {
+        out = out.child(
+            text("Sign in through your browser to connect. A new email creates the account.")
+                .font(UI_SMALL)
+                .color(pal.text_muted)
+                .w_full()
+                .min_w(0.0)
+                .wrap(),
+        );
+    }
+    if server.connected {
+        if !server.email.is_empty() {
+            out = out.child(key_value(pal, "Email", &server.email));
+        }
+        let plan = match (server.plan.as_str(), server.subscription_status.as_str()) {
+            ("", _) | (_, "") => "—".to_string(),
+            (plan, status) => format!("{plan} · {status}"),
+        };
+        out = out.child(key_value(pal, "Plan", &plan));
+        if !server.account_id.is_empty() {
+            out = out.child(key_value(pal, "Account id", &server.account_id));
+        }
+    }
+    if let Some(error) = server.error.as_ref() {
+        out = out.child(status_dot(pal, error, Tone::Danger));
+    }
+    let mut actions = row().w_full().min_w(0.0).gap(8.0).flex_wrap();
+    if self_hosted {
+        actions = actions.child(
+            neutral_button_state(pal, "Save URL", state.is_pending("server-url")).on_press(
+                |s: &mut Ui| {
+                    let url = s.input_text("server.url");
+                    s.dispatch(
+                        "server-url",
+                        Command::SetSetting {
+                            key: KEY_SERVER_URL.to_string(),
+                            value: url,
+                        },
+                    );
+                },
+            ),
+        );
+    }
+    actions = actions
+        .child(
+            neutral_button_state(pal, "Sign in", state.is_pending("server-sign-in")).on_press(
+                |s: &mut Ui| {
+                    s.dispatch("server-sign-in", Command::ServerSignIn);
+                },
+            ),
+        )
+        .child(
+            neutral_button_state(pal, "Refresh", state.is_pending("server-refresh")).on_press(
+                |s: &mut Ui| {
+                    s.dispatch("server-refresh", Command::ServerRefresh);
+                },
+            ),
+        )
+        .child(
+            neutral_button_state(pal, "Sign out", state.is_pending("server-sign-out")).on_press(
+                |s: &mut Ui| {
+                    s.open_confirm(
+                        "Sign out of the server account?",
+                        "The window stops using Managed AI, managed TTS and the curated library until you sign in again.",
+                        "Confirm sign out",
+                        "server-sign-out",
+                        Command::ServerSignOut,
+                    );
+                },
+            ),
+        );
+    out = out.child(actions);
+    out
+}
+
+fn library_sync_card(state: &Ui, pal: &Pal) -> El {
+    let mut out = titled_card(
+        pal,
+        "Library sync",
+        Some("Signed curated artifacts cached from the server"),
+    );
+    out = out.child(row().w_full().min_w(0.0).gap(8.0).flex_wrap().child(
+        neutral_button_state(pal, "Sync library", state.is_pending("library-sync")).on_press(
+            |s: &mut Ui| {
+                s.dispatch("library-sync", Command::LibrarySync);
+            },
+        ),
+    ));
+    if state.snapshot.curated.is_empty() {
+        out = out.child(status_dot(
+            pal,
+            "No curated artifact is cached",
+            Tone::Muted,
+        ));
+        return out;
+    }
+    for item in &state.snapshot.curated {
+        out = out.child(key_value(
+            pal,
+            &item.id,
+            &format!("{} · {} · {} bytes", item.version, item.channel, item.bytes),
+        ));
+    }
+    out
+}
+
+fn updates_card(state: &Ui, pal: &Pal) -> El {
+    let mut out = titled_card(
+        pal,
+        "Updates",
+        Some("The signed release channel of the app"),
+    );
+    out = out.child(row().w_full().min_w(0.0).gap(8.0).flex_wrap().child(
+        neutral_button_state(pal, "Check updates", state.is_pending("updates-check")).on_press(
+            |s: &mut Ui| {
+                s.dispatch("updates-check", Command::UpdatesCheck);
+            },
+        ),
+    ));
+    if let Some(update) = state.snapshot.update.as_ref() {
+        if update.available {
+            out = out.child(key_value(
+                pal,
+                "Update",
+                &format!("{} · sequence {}", update.release_id, update.sequence),
+            ));
+            if let Some(path) = update.downloaded_path.as_ref() {
+                out = out.child(key_value(pal, "Downloaded", path));
+                out = out.child(
+                    neutral_button_state(pal, "Install update", state.is_pending("updates-install"))
+                        .on_press(|s: &mut Ui| {
+                            s.open_confirm(
+                                "Install the downloaded update?",
+                                "The app switches to the new release and keeps the previous one for rollback.",
+                                "Confirm install",
+                                "updates-install",
+                                Command::UpdatesInstall,
+                            );
+                        }),
+                );
+            } else {
+                out = out.child(
+                    neutral_button_state(
+                        pal,
+                        "Download update",
+                        state.is_pending("updates-download"),
+                    )
+                    .on_press(|s: &mut Ui| {
+                        s.dispatch("updates-download", Command::UpdatesDownload);
+                    }),
+                );
+            }
+        } else {
+            out = out.child(status_dot(
+                pal,
+                "No newer release on this channel",
+                Tone::Muted,
+            ));
+        }
+    }
+    if let Some(release) = update_installed_label(state) {
+        out = out.child(key_value(pal, "Installed", &release));
+    }
+    let rollback_available = state
+        .snapshot
+        .update
+        .as_ref()
+        .is_some_and(|update| update.rollback_available);
+    if rollback_available {
+        out = out.child(
+            neutral_button_state(
+                pal,
+                "Roll back update",
+                state.is_pending("updates-rollback"),
+            )
+            .on_press(|s: &mut Ui| {
+                s.open_confirm(
+                    "Roll back to the previous release?",
+                    "The current update is replaced by the previous installed release.",
+                    "Confirm roll back",
+                    "updates-rollback",
+                    Command::UpdatesRollback,
+                );
+            }),
+        );
+    }
+    out
+}
+
+fn update_installed_label(state: &Ui) -> Option<String> {
+    let update = state.snapshot.update.as_ref()?;
+    let release = update.installed_release_id.as_ref()?;
+    Some(format!(
+        "{} · sequence {}",
+        release, update.installed_sequence
+    ))
+}
+
+fn extensions_card(state: &Ui, pal: &Pal) -> El {
+    let extensions = &state.snapshot.extensions;
+    let mut out = titled_card(
+        pal,
+        "Extensions",
+        Some("Extension packs contribute only after consent"),
+    );
+    out = out.child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .items_center()
+            .flex_wrap()
+            .child(
+                crate::rune_ui::widgets::field(
+                    pal,
+                    state.input("extensions.path"),
+                    "/path/to/extension-pack",
+                )
+                .grow(1.0)
+                .min_w(0.0)
+                .on_edit(|s: &mut Ui| s.input_mut("extensions.path")),
+            )
+            .child(
+                neutral_button_state(pal, "Install pack", state.is_pending("extension-install"))
+                    .on_press(|s: &mut Ui| {
+                        let path = s.input_text("extensions.path");
+                        if !path.trim().is_empty() {
+                            s.dispatch("extension-install", Command::ExtensionInstall { path });
+                        }
+                    }),
+            ),
+    );
+    if extensions.is_empty() {
+        out = out.child(status_dot(pal, "No extension is installed", Tone::Muted));
+        return out;
+    }
+    for extension in extensions {
+        out = out.child(divider(pal));
+        out = out.child(key_value(
+            pal,
+            "Pack",
+            &format!("{}@{}", extension.id, extension.version),
+        ));
+        out = out.child(key_value(pal, "Status", &extension.status));
+        out = out.child(key_value(pal, "Tree", &extension.tree_sha256));
+        if let Some(rejected) = extension.rejected.as_ref() {
+            out = out.child(status_dot(pal, rejected, Tone::Danger));
+        }
+        let mut actions = row().w_full().min_w(0.0).gap(8.0).flex_wrap();
+        let id = extension.id.clone();
+        let version = extension.version.clone();
+        let tree = extension.tree_sha256.clone();
+        if extension.active {
+            let id = id.clone();
+            let version = version.clone();
+            let tree = tree.clone();
+            let consent_key = format!("extension-consent:{id}:{version}:false");
+            let title_id = id.clone();
+            let title_version = version.clone();
+            actions = actions.child(
+                neutral_button_state(pal, "Withdraw", state.is_pending(&consent_key)).on_press(
+                    move |s: &mut Ui| {
+                        let action_key = format!("extension-consent:{id}:{version}:false");
+                        s.open_confirm(
+                            "Withdraw this extension?",
+                            format!(
+                                "{}@{title_version} stops contributing until you allow it again.",
+                                title_id
+                            ),
+                            "Confirm withdraw",
+                            action_key,
+                            Command::ExtensionConsent {
+                                id: id.clone(),
+                                version: version.clone(),
+                                tree_sha256: tree.clone(),
+                                granted: false,
+                            },
+                        );
+                    },
+                ),
+            );
+        } else {
+            if extension.needs_consent {
+                let id = id.clone();
+                let version = version.clone();
+                let tree = tree.clone();
+                let allow_key = format!("extension-consent:{id}:{version}:true");
+                actions = actions.child(
+                    button_state(pal, "Allow", state.is_pending(&allow_key)).on_press(
+                        move |s: &mut Ui| {
+                            s.dispatch(
+                                format!("extension-consent:{}:{}:true", id, version),
+                                Command::ExtensionConsent {
+                                    id: id.clone(),
+                                    version: version.clone(),
+                                    tree_sha256: tree.clone(),
+                                    granted: true,
+                                },
+                            );
+                        },
+                    ),
+                );
+            }
+            let reload_key = format!("extension-reload:{id}:{version}");
+            actions = actions.child(
+                neutral_button_state(pal, "Reload", state.is_pending(&reload_key)).on_press(
+                    move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("extension-reload:{}:{}", id, version),
+                            Command::ExtensionReload {
+                                id: id.clone(),
+                                version: version.clone(),
+                            },
+                        );
+                    },
+                ),
+            );
+        }
+        out = out.child(actions);
+    }
+    out
+}
+
+fn service_card(state: &Ui, pal: &Pal) -> El {
+    let service = &state.snapshot.integrations.service;
+    let mut out = titled_card(
+        pal,
+        "Local service",
+        Some("The loopback overlay server and its capabilities"),
+    );
+    out = out.child(key_value(pal, "URL", &service.url));
+    if service.re_pair_required {
+        out = out.child(status_dot(
+            pal,
+            "The preferred port was busy; update the browser sources to the new URL",
+            Tone::Warning,
+        ));
+        for url in &service.re_pair_urls {
+            out = out.child(key_value(pal, "Browser source", url));
+        }
+    } else {
+        out = out.child(status_dot(
+            pal,
+            "The server is on its stable port",
+            Tone::Muted,
+        ));
+    }
+    if let Some(code) = service.pairing_code.as_ref() {
+        let label = match service.pairing_instance.as_ref() {
+            Some(instance) => format!("{code} (instance {instance})"),
+            None => format!("{code} (install)"),
+        };
+        out = out.child(key_value(pal, "Pairing code", &label));
+    }
+    let pair_instance = state
+        .snapshot
+        .integrations
+        .obs
+        .instance_id
+        .clone()
+        .or_else(|| {
+            state
+                .snapshot
+                .instances
+                .first()
+                .map(|instance| instance.id.clone())
+        });
+    let rotate_instance = pair_instance.clone();
+    let pair_key = format!(
+        "pair:{}",
+        pair_instance
+            .clone()
+            .unwrap_or_else(|| "install".to_string())
+    );
+    let mut buttons = row().w_full().min_w(0.0).gap(8.0).flex_wrap();
+    buttons = buttons.child(
+        neutral_button_state(pal, "Issue pairing code", state.is_pending(&pair_key)).on_press(
+            move |s: &mut Ui| {
+                let key = format!(
+                    "pair:{}",
+                    pair_instance
+                        .clone()
+                        .unwrap_or_else(|| "install".to_string())
+                );
+                s.dispatch(
+                    key,
+                    Command::OverlayPair {
+                        instance_id: pair_instance.clone(),
+                    },
+                );
+            },
+        ),
+    );
+    if let Some(instance) = rotate_instance {
+        let rotate_key = format!("rotate-instance:{instance}");
+        let pending = state.is_pending(&rotate_key);
+        buttons = buttons.child(
+            neutral_button_state(pal, "Rotate instance key", pending).on_press(
+                move |s: &mut Ui| {
+                    s.open_confirm(
+                        "Rotate the instance key?",
+                        "The current overlay capability of the instance stops working; update its browser sources.",
+                        "Confirm rotate key",
+                        format!("rotate-instance:{}", instance),
+                        Command::OverlayRotate {
+                            instance_id: Some(instance.clone()),
+                        },
+                    );
+                },
+            ),
+        );
+    }
+    buttons = buttons.child(
+        neutral_button_state(
+            pal,
+            "Rotate install key",
+            state.is_pending("rotate-install"),
+        )
+        .on_press(|s: &mut Ui| {
+            s.open_confirm(
+                "Rotate the install key?",
+                "Every existing overlay pairing stops working; pair each instance again.",
+                "Confirm rotate key",
+                "rotate-install",
+                Command::OverlayRotate { instance_id: None },
+            );
+        }),
+    );
+    out = out.child(buttons);
+    out
+}
+
+fn obs_card(state: &Ui, pal: &Pal) -> El {
+    let obs = &state.snapshot.integrations.obs;
+    let mut out = titled_card(pal, "OBS", None);
+    out = out.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .items_center()
+            .child(text("Studio").font(UI_MED).color(pal.text))
+            .child(el().grow(1.0))
+            .child(status_dot(
+                pal,
+                if obs.online {
+                    "online"
+                } else if obs.waiting {
+                    "opening OBS"
+                } else {
+                    "offline"
+                },
+                if obs.online {
+                    Tone::Success
+                } else if obs.waiting {
+                    Tone::Warning
+                } else {
+                    Tone::Muted
+                },
+            )),
+    );
+    if !obs.online {
+        out = out.child(super::obs::setup(state, pal));
+    }
+    out = out.child(
+        col()
+            .w_full()
+            .gap(4.0)
+            .child(
+                text("Manual connection")
+                    .font(UI_SMALL)
+                    .color(pal.text_faint),
+            )
+            .child(text("Address").font(UI_SMALL).color(pal.text_muted))
+            .child(
+                crate::rune_ui::widgets::field(pal, state.input("obs.url"), "ws://127.0.0.1:4455")
+                    .on_edit(|s: &mut Ui| s.input_mut("obs.url")),
+            ),
+    );
+    out = out.child(
+        col()
+            .w_full()
+            .gap(4.0)
+            .child(text("Password").font(UI_SMALL).color(pal.text_muted))
+            .child(
+                crate::rune_ui::widgets::field(
+                    pal,
+                    state.input("obs.password"),
+                    "the password of the studio",
+                )
+                .secure()
+                .test_id("secure-field")
+                .on_edit(|s: &mut Ui| s.input_mut("obs.password")),
+            ),
+    );
+    out = out.child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .items_center()
+            .flex_wrap()
+            .child(text("Write mode").font(UI).color(pal.text))
+            .child(el().grow(1.0))
+            .child(
+                row()
+                    .gap(4.0)
+                    .flex_wrap()
+                    .child(write_mode_chip(state, pal, "read_only"))
+                    .child(write_mode_chip(state, pal, "confirm"))
+                    .child(write_mode_chip(state, pal, "live")),
+            ),
+    );
+    let scenes = if obs.scenes.is_empty() {
+        "—".to_string()
+    } else {
+        obs.scenes.join(", ")
+    };
+    out = out.child(key_value(pal, "Scenes", &scenes));
+    out = out.child(key_value(
+        pal,
+        "Current scene",
+        obs.current_scene.as_deref().unwrap_or("—"),
+    ));
+    out = out.child(key_value(
+        pal,
+        "Streaming",
+        if obs.streaming { "yes" } else { "no" },
+    ));
+    out = out.child(key_value(
+        pal,
+        "Recording",
+        if obs.recording { "yes" } else { "no" },
+    ));
+    for pending in &obs.pending {
+        let allow_id = pending.id.clone();
+        let deny_id = pending.id.clone();
+        out = out.child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(
+                    col()
+                        .grow(1.0)
+                        .gap(2.0)
+                        .child(
+                            text(format!("{} {}", pending.operation, pending.target))
+                                .font(UI)
+                                .color(pal.text),
+                        )
+                        .child(
+                            text(format!("{} -> {}", pending.before, pending.after))
+                                .font(UI_SMALL)
+                                .color(pal.text_muted),
+                        ),
+                )
+                .child(neutral_button(pal, "Allow").on_press(move |s: &mut Ui| {
+                    s.send(Command::ObsConfirm {
+                        id: allow_id.clone(),
+                        allow: true,
+                    })
+                }))
+                .child(neutral_button(pal, "Deny").on_press(move |s: &mut Ui| {
+                    s.send(Command::ObsConfirm {
+                        id: deny_id.clone(),
+                        allow: false,
+                    })
+                })),
+        );
+    }
+    if obs.pending_reverts > 0 {
+        out = out.child(status_dot(
+            pal,
+            &format!("{} writes wait for a revert", obs.pending_reverts),
+            Tone::Warning,
+        ));
+    }
+    if let Some(error) = obs.error.as_ref() {
+        out = out.child(status_dot(pal, error, Tone::Danger));
+    }
+    out = out.child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .flex_wrap()
+            .child(
+                neutral_button_state(pal, "Connect", state.is_pending("obs-connect")).on_press(
+                    |s: &mut Ui| {
+                        let url = s.input_text("obs.url");
+                        let password = s.input_text("obs.password");
+                        let write_mode = s.snapshot.integrations.obs.write_mode.clone();
+                        if !s.begin_action("obs-connect") {
+                            return;
+                        }
+                        s.input_mut("obs.password").text.clear();
+                        s.send(Command::ObsConnect {
+                            url,
+                            password: if password.is_empty() {
+                                None
+                            } else {
+                                Some(password)
+                            },
+                            write_mode,
+                        });
+                    },
+                ),
+            )
+            .child(
+                neutral_button_state(pal, "Probe", state.is_pending("obs-probe")).on_press(
+                    |s: &mut Ui| {
+                        s.dispatch("obs-probe", Command::ObsRefresh);
+                    },
+                ),
+            )
+            .child(
+                neutral_button_state(pal, "Reset OBS state", state.is_pending("obs-reset"))
+                    .on_press(|s: &mut Ui| {
+                        s.dispatch("obs-reset", Command::ObsReset);
+                    }),
+            ),
+    );
+    out
+}
+
+fn write_mode_chip(state: &Ui, pal: &Pal, value: &str) -> El {
+    let selected = state.snapshot.integrations.obs.write_mode == value;
+    let label = match value {
+        "read_only" => "Read only",
+        "live" => "Live",
+        _ => "Confirm",
+    };
+    let value = value.to_string();
+    let chip = row()
+        .h(24.0)
+        .px(9.0)
+        .items_center()
+        .radius(6.0)
+        .fill(if selected {
+            pal.accent
+        } else {
+            pal.button_neutral
+        })
+        .border(1.0, pal.border_base)
+        .hover(pal.hover)
+        .press(pal.pressed)
+        .child(text(label).font(UI_SMALL).color(if selected {
+            pal.text_contrast
+        } else {
+            pal.text
+        }));
+    let key = match &state.snapshot.integrations.obs.instance_id {
+        Some(id) => format!("{}.{}", crate::rune_ui::model::KEY_OBS_MODE, id),
+        None => crate::rune_ui::model::KEY_OBS_MODE.to_string(),
+    };
+    chip.checked(selected)
+        .clickable(pal, label)
+        .on_press(move |s: &mut Ui| {
+            s.send(Command::SetSetting {
+                key: key.clone(),
+                value: value.clone(),
+            })
+        })
+}
+
+fn vendor_chip(pal: &Pal, key: &str, current: &str, value: &str, label: &str) -> El {
+    let selected = current.eq_ignore_ascii_case(value);
+    let key = key.to_string();
+    let value = value.to_string();
+    let chip = row()
+        .h(24.0)
+        .px(9.0)
+        .items_center()
+        .radius(6.0)
+        .fill(if selected {
+            pal.accent
+        } else {
+            pal.button_neutral
+        })
+        .border(1.0, pal.border_base)
+        .hover(pal.hover)
+        .press(pal.pressed)
+        .child(text(label).font(UI_SMALL).color(if selected {
+            pal.text_contrast
+        } else {
+            pal.text
+        }));
+    chip.checked(selected)
+        .clickable(pal, label)
+        .on_press(move |s: &mut Ui| {
+            s.send(Command::SetSetting {
+                key: key.clone(),
+                value: value.clone(),
+            })
+        })
+}
+
+fn tts_settings_card(state: &Ui, pal: &Pal) -> El {
+    if state.tts_catalog_open {
+        tts_catalog_card(state, pal)
+    } else {
+        tts_card(state, pal)
+    }
+}
+
+fn tts_card(state: &Ui, pal: &Pal) -> El {
+    let integrations = &state.snapshot.integrations;
+    let tts = &integrations.tts;
+    let local = &integrations.tts_local;
+    let mode = if tts.mode.is_empty() {
+        "managed".to_string()
+    } else {
+        tts.mode.clone()
+    };
+    let mut out = titled_card(
+        pal,
+        "Text to speech",
+        Some("The voice engine goofs use when they speak"),
+    );
+    let (status, tone) = if mode == "local" {
+        match local.active_name.as_ref() {
+            Some(name) => (format!("Local · {name}"), Tone::Success),
+            None => ("Local · no model installed".to_string(), Tone::Warning),
+        }
+    } else if mode == "byok" {
+        let status = format!("API key · {}", tts.vendor);
+        (
+            status,
+            if tts.key_set {
+                Tone::Success
+            } else {
+                Tone::Warning
+            },
+        )
+    } else {
+        (
+            "Managed gateway".to_string(),
+            if integrations.server.connected {
+                Tone::Success
+            } else {
+                Tone::Muted
+            },
+        )
+    };
+    out = out.child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .items_center()
+            .child(
+                col()
+                    .gap(2.0)
+                    .min_w(0.0)
+                    .child(text("Current engine").font(UI_MED).color(pal.text))
+                    .child(
+                        text("Goofs ask the host to speak and the host uses this engine.")
+                            .font(UI_SMALL)
+                            .color(pal.text_muted),
+                    ),
+            )
+            .child(el().grow(1.0))
+            .child(status_dot(pal, &status, tone)),
+    );
+    out = out.child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .items_center()
+            .flex_wrap()
+            .child(text("Mode").font(UI).color(pal.text))
+            .child(el().grow(1.0))
+            .child(
+                row()
+                    .gap(4.0)
+                    .flex_wrap()
+                    .child(vendor_chip(pal, KEY_TTS_MODE, &mode, "local", "Local"))
+                    .child(vendor_chip(pal, KEY_TTS_MODE, &mode, "managed", "Managed"))
+                    .child(vendor_chip(pal, KEY_TTS_MODE, &mode, "byok", "API key")),
+            ),
+    );
+    if mode == "local" {
+        if let Some(active_id) = local.active_model.as_deref()
+            && let Some(model) = local.catalog.iter().find(|model| model.id == active_id)
+        {
+            out = out.child(key_value(pal, "Active model", &model.name));
+            out = out.child(key_value(pal, "License", &model.license));
+            out = out.child(key_value(pal, "Download", &format_tts_download(model)));
+            out = out.child(key_value(
+                pal,
+                "Speed",
+                &format!("~{:.1}x real time", 1.0 / model.rtf.max(0.01)),
+            ));
+            out = out.child(key_value(
+                pal,
+                "Memory",
+                &format!("~{} MB RAM", model.ram_mb),
+            ));
+        } else {
+            out = out.child(status_dot(
+                pal,
+                "No local voice is installed yet. Install one from the catalog.",
+                Tone::Warning,
+            ));
+        }
+    } else if mode == "byok" {
+        out = out.child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(8.0)
+                .items_center()
+                .flex_wrap()
+                .child(text("Vendor").font(UI).color(pal.text))
+                .child(el().grow(1.0))
+                .child(
+                    row()
+                        .gap(4.0)
+                        .flex_wrap()
+                        .child(vendor_chip(
+                            pal,
+                            KEY_TTS_VENDOR,
+                            &tts.vendor,
+                            "elevenlabs",
+                            "ElevenLabs",
+                        ))
+                        .child(vendor_chip(
+                            pal,
+                            KEY_TTS_VENDOR,
+                            &tts.vendor,
+                            "openai-speech",
+                            "OpenAI speech",
+                        )),
+                ),
+        );
+        out = out.child(
+            col()
+                .w_full()
+                .gap(4.0)
+                .child(text("API key").font(UI_SMALL).color(pal.text_muted))
+                .child(
+                    field(
+                        pal,
+                        state.input("tts.key"),
+                        "the API key of the speech vendor",
+                    )
+                    .secure()
+                    .test_id("secure-field")
+                    .on_edit(|s: &mut Ui| s.input_mut("tts.key")),
+                ),
+        );
+        out = out.child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(8.0)
+                .items_center()
+                .flex_wrap()
+                .child(status_dot(
+                    pal,
+                    if tts.key_set {
+                        "A key is stored in the keychain"
+                    } else {
+                        "No key is stored yet"
+                    },
+                    if tts.key_set {
+                        Tone::Success
+                    } else {
+                        Tone::Muted
+                    },
+                ))
+                .child(el().grow(1.0))
+                .child(
+                    neutral_button_state(pal, "Save key", state.is_pending("tts-key-save"))
+                        .on_press(|s: &mut Ui| {
+                            let key = s.input_text("tts.key");
+                            let vendor = s.snapshot.integrations.tts.vendor.clone();
+                            let account = s.snapshot.integrations.tts.account.clone();
+                            if s.dispatch(
+                                "tts-key-save",
+                                Command::SetByokKey {
+                                    kind: "tts".to_string(),
+                                    vendor,
+                                    account,
+                                    key,
+                                },
+                            ) {
+                                s.input_mut("tts.key").text.clear();
+                            }
+                        }),
+                ),
+        );
+    } else {
+        out = out.child(
+            text("Sign in from the AI service page to use the managed gateway.")
+                .font(UI_SMALL)
+                .color(pal.text_muted)
+                .w_full()
+                .min_w(0.0)
+                .wrap(),
+        );
+        out = out.child(
+            row().w_full().min_w(0.0).gap(8.0).flex_wrap().child(
+                neutral_button(pal, "Open AI service")
+                    .on_press(|s: &mut Ui| s.goto_settings(SettingsPage::Models)),
+            ),
+        );
+    }
+    out = out.child(divider(pal));
+    out = out.child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .items_center()
+            .flex_wrap()
+            .child(
+                col()
+                    .gap(2.0)
+                    .min_w(0.0)
+                    .grow(1.0)
+                    .child(
+                        text("Open-source voices")
+                            .font(UI_MED)
+                            .color(pal.text),
+                    )
+                    .child(
+                        text(
+                            "Download a local model to speak offline. Models are ordered by resources, speed and download size.",
+                        )
+                        .font(UI_SMALL)
+                        .color(pal.text_muted)
+                        .wrap(),
+                    ),
+            )
+            .child(
+                neutral_button(pal, "Install new TTS")
+                    .on_press(|s: &mut Ui| s.open_tts_catalog()),
+            ),
+    );
+    out
+}
+
+fn tts_catalog_card(state: &Ui, pal: &Pal) -> El {
+    let models = state.sorted_tts_catalog();
+    let local = &state.snapshot.integrations.tts_local;
+    let installed = models.iter().filter(|model| model.installed).count();
+    let mut out = titled_card(
+        pal,
+        "Available TTS",
+        Some(
+            "Open-source speech models for local speech, sorted by resource use, speed or download size",
+        ),
+    );
+    out = out.child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .items_center()
+            .flex_wrap()
+            .child(neutral_button(pal, "Back to TTS").on_press(|s: &mut Ui| s.close_tts_catalog()))
+            .child(el().grow(1.0))
+            .child(status_dot(
+                pal,
+                &format!(
+                    "{installed} installed{}",
+                    if local.engine_ready {
+                        " · Piper engine ready"
+                    } else {
+                        ""
+                    }
+                ),
+                if installed > 0 {
+                    Tone::Success
+                } else {
+                    Tone::Muted
+                },
+            )),
+    );
+    let mut sort_row = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .items_center()
+        .flex_wrap()
+        .child(text("Sort").font(UI).color(pal.text))
+        .child(el().grow(1.0));
+    for sort in [TtsSort::Resources, TtsSort::Speed, TtsSort::Size] {
+        sort_row = sort_row.child(tts_sort_chip(state, pal, sort));
+    }
+    out = out.child(sort_row);
+    for model in &models {
+        out = out.child(tts_model_row(state, pal, model));
+    }
+    out
+}
+
+fn tts_sort_chip(state: &Ui, pal: &Pal, sort: TtsSort) -> El {
+    let selected = state.tts_sort == sort;
+    let label = sort.label();
+    let chip = row()
+        .h(24.0)
+        .px(9.0)
+        .items_center()
+        .radius(6.0)
+        .fill(if selected {
+            pal.accent
+        } else {
+            pal.button_neutral
+        })
+        .border(1.0, pal.border_base)
+        .hover(pal.hover)
+        .press(pal.pressed)
+        .child(text(label).font(UI_SMALL).color(if selected {
+            pal.text_contrast
+        } else {
+            pal.text
+        }));
+    chip.checked(selected)
+        .clickable(pal, label)
+        .on_press(move |s: &mut Ui| s.tts_sort = sort)
+}
+
+fn tts_metric(pal: &Pal, label: &str, value: &str) -> El {
+    col()
+        .gap(1.0)
+        .min_w(0.0)
+        .max_w(260.0)
+        .child(text(label).font(UI_SMALL).color(pal.text_muted))
+        .child(text(value).font(UI).color(pal.text).wrap())
+}
+
+fn format_tts_download(model: &TtsModelRow) -> String {
+    if model.engine_mb > 0 {
+        format!(
+            "{} MB ({} MB voice + {} MB engine)",
+            model.size_mb, model.model_mb, model.engine_mb
+        )
+    } else {
+        format!("{} MB", model.size_mb)
+    }
+}
+
+fn tts_model_row(state: &Ui, pal: &Pal, model: &TtsModelRow) -> El {
+    let mut row_out = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(6.0)
+        .padding(8.0)
+        .radius(ROW_RADIUS)
+        .fill(pal.layer2)
+        .border(1.0, pal.border_muted);
+    let mut title = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(6.0)
+        .items_center()
+        .flex_wrap()
+        .child(text(model.name.clone()).font(UI_MED).color(pal.text));
+    title = title
+        .child(badge(pal, &model.license, Tone::Muted))
+        .child(badge(
+            pal,
+            if model.in_app {
+                "Download in app"
+            } else {
+                "Download link"
+            },
+            if model.in_app {
+                Tone::Info
+            } else {
+                Tone::Muted
+            },
+        ));
+    if model.installed {
+        title = title.child(badge(
+            pal,
+            if model.active { "Active" } else { "Installed" },
+            if model.active {
+                Tone::Success
+            } else {
+                Tone::Info
+            },
+        ));
+    }
+    row_out = row_out.child(title);
+    row_out = row_out.child(
+        text(model.description.clone())
+            .font(UI_SMALL)
+            .color(pal.text_muted)
+            .w_full()
+            .min_w(0.0)
+            .wrap(),
+    );
+    row_out = row_out.child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(14.0)
+            .flex_wrap()
+            .child(tts_metric(
+                pal,
+                "Resources",
+                &format!("~{} MB RAM", model.ram_mb),
+            ))
+            .child(tts_metric(
+                pal,
+                "Speed",
+                &format!("~{:.1}x real time", 1.0 / model.rtf.max(0.01)),
+            ))
+            .child(tts_metric(pal, "Download", &format_tts_download(model)))
+            .child(tts_metric(pal, "Voices", &model.voices))
+            .child(tts_metric(pal, "Languages", &model.languages))
+            .child(tts_metric(pal, "Platforms", &model.platforms.join(", "))),
+    );
+    row_out = row_out.child(
+        text(model.notes.clone())
+            .font(UI_SMALL)
+            .color(pal.text_faint)
+            .w_full()
+            .min_w(0.0)
+            .wrap(),
+    );
+    if !model.in_app {
+        row_out = row_out.child(
+            text(model.download_url.clone())
+                .font(UI_SMALL)
+                .color(pal.text_muted)
+                .w_full()
+                .min_w(0.0)
+                .truncate(),
+        );
+    }
+    if model.downloading {
+        let percent = model.download_percent.clamp(0.0, 100.0);
+        row_out = row_out.child(
+            text(format!(
+                "{} · {:.0}% · {:.1} / {:.1} MB",
+                model.download_phase,
+                percent,
+                model.download_downloaded_bytes as f64 / 1_048_576.0,
+                model.download_total_bytes as f64 / 1_048_576.0
+            ))
+            .font(UI_SMALL)
+            .color(pal.text_muted)
+            .w_full()
+            .min_w(0.0),
+        );
+        row_out = row_out.child(
+            row()
+                .key(format!("tts-progress:{}", model.id))
+                .w_full()
+                .min_w(0.0)
+                .h(6.0)
+                .radius(3.0)
+                .fill(pal.layer3)
+                .child(
+                    el().h(6.0)
+                        .radius(3.0)
+                        .fill(pal.accent)
+                        .w_frac((percent / 100.0).clamp(0.0, 1.0)),
+                ),
+        );
+    }
+    let mut actions = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .items_center()
+        .flex_wrap();
+    let id = model.id.clone();
+    let name = model.name.clone();
+    if model.in_app {
+        if model.installed {
+            if model.active {
+                actions = actions.child(status_dot(pal, "In use by goofs", Tone::Success));
+            } else {
+                let key = format!("tts-use:{id}");
+                let pending = state.is_pending(&key);
+                actions = actions.child(
+                    neutral_button_state(pal, "Use", pending)
+                        .label(format!("Use {name}"))
+                        .on_press(move |s: &mut Ui| {
+                            s.dispatch(
+                                format!("tts-use:{id}"),
+                                Command::TtsUse {
+                                    model_id: id.clone(),
+                                },
+                            );
+                        }),
+                );
+            }
+        } else {
+            let key = format!("tts-install:{id}");
+            let downloading = model.downloading;
+            let pending = state.is_pending(&key) || downloading;
+            let label = if downloading {
+                "Downloading"
+            } else {
+                "Download"
+            };
+            actions = actions.child(
+                neutral_button_state(pal, label, pending)
+                    .label(format!("Download {name}"))
+                    .on_press(move |s: &mut Ui| {
+                        if downloading {
+                            return;
+                        }
+                        s.dispatch(
+                            format!("tts-install:{id}"),
+                            Command::TtsInstall {
+                                model_id: id.clone(),
+                            },
+                        );
+                    }),
+            );
+        }
+    } else {
+        let key = format!("tts-link:{id}");
+        actions = actions.child(
+            neutral_button_state(pal, "Open download page", state.is_pending(&key))
+                .label(format!("Open download page {name}"))
+                .on_press(move |s: &mut Ui| {
+                    s.dispatch(
+                        format!("tts-link:{id}"),
+                        Command::TtsOpenLink {
+                            model_id: id.clone(),
+                        },
+                    );
+                }),
+        );
+    }
+    row_out = row_out.child(actions);
+    row_out
+}
+
+fn workspace_card(state: &Ui, pal: &Pal) -> El {
+    let profile = &state.snapshot.profile;
+    let mut out = titled_card(pal, "Workspace", None);
+    out = out.child(key_value(pal, "Profile", &profile.root));
+    out = out.child(key_value(pal, "Workspace", &profile.workspace));
+    out = out.child(key_value(pal, "Server", &profile.url));
+    out = out.child(key_value(pal, "Version", &profile.version));
+    out = out.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .items_center()
+            .child(text("Mode").font(UI).color(pal.text))
+            .child(el().grow(1.0))
+            .child(badge(
+                pal,
+                if profile.test_mode {
+                    "test"
+                } else if profile.live {
+                    "live"
+                } else {
+                    "offline"
+                },
+                if profile.test_mode {
+                    Tone::Warning
+                } else {
+                    Tone::Muted
+                },
+            )),
+    );
+    if profile.test_mode {
+        out = out.child(status_dot(
+            pal,
+            "The test mode uses the file store and the fake vendors",
+            Tone::Warning,
+        ));
+    }
+    out
+}

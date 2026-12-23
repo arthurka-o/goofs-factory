@@ -1,0 +1,1481 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://goofs.factory/schemas/WireServer.schema.json",
+  "title": "WireServer",
+  "description": "Goofs Factory WireServer contracts.",
+  "x-goofs-family": "WireServer",
+  "x-goofs-generated": true,
+  "$defs": {
+    "AccountResponse": {
+      "type": "object",
+      "properties": {
+        "accountId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 320,
+          "minLength": 1
+        },
+        "plan": {
+          "type": "string",
+          "enum": [
+            "free",
+            "pro"
+          ]
+        },
+        "subscriptionStatus": {
+          "type": "string",
+          "enum": [
+            "active",
+            "trialing",
+            "past_due",
+            "canceled",
+            "incomplete"
+          ]
+        }
+      },
+      "required": [
+        "accountId",
+        "plan",
+        "subscriptionStatus"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "AuthAuthorizeQuery": {
+      "type": "object",
+      "properties": {
+        "redirectUri": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1
+        },
+        "codeChallenge": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
+        },
+        "codeChallengeMethod": {
+          "type": "string",
+          "const": "S256"
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "redirectUri",
+        "codeChallenge",
+        "codeChallengeMethod"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "AuthAuthorizeResponse": {
+      "type": "object",
+      "properties": {
+        "authorizationUrl": {
+          "type": "string",
+          "maxLength": 2048,
+          "minLength": 1
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "codeChallenge": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "authorizationUrl",
+        "state",
+        "codeChallenge"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "AuthSession": {
+      "type": "object",
+      "properties": {
+        "accountId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 320,
+          "minLength": 1
+        },
+        "plan": {
+          "type": "string",
+          "enum": [
+            "free",
+            "pro"
+          ]
+        },
+        "subscriptionStatus": {
+          "type": "string",
+          "enum": [
+            "active",
+            "trialing",
+            "past_due",
+            "canceled",
+            "incomplete"
+          ]
+        },
+        "expiresAtMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4102444800000
+        }
+      },
+      "required": [
+        "accountId",
+        "plan",
+        "subscriptionStatus",
+        "expiresAtMs"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 5
+    },
+    "AuthTokenRequest": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1
+        },
+        "codeVerifier": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "redirectUri": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "code",
+        "codeVerifier",
+        "redirectUri"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "AuthTokenResponse": {
+      "type": "object",
+      "properties": {
+        "accountId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "sessionToken": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "refreshToken": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "expiresAtMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4102444800000
+        }
+      },
+      "required": [
+        "accountId",
+        "sessionToken",
+        "refreshToken",
+        "expiresAtMs"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "BoundedJsonValue": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        {
+          "type": "number",
+          "minimum": -1000000000,
+          "maximum": 1000000000
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BoundedJsonValue"
+          },
+          "maxItems": 32
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/BoundedJsonValue"
+          },
+          "maxProperties": 64
+        }
+      ]
+    },
+    "CheckoutSessionRequest": {
+      "type": "object",
+      "properties": {
+        "planId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "returnUrl": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "planId",
+        "returnUrl"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 2
+    },
+    "CheckoutSessionResponse": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "maxLength": 2048,
+          "minLength": 1
+        },
+        "sessionId": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "url",
+        "sessionId"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 2
+    },
+    "Effect": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "ask",
+        "deny"
+      ]
+    },
+    "ExtensionDependency": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 32,
+          "minLength": 1
+        },
+        "treeSha256": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "treeSha256"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "GatewayError": {
+      "type": "object",
+      "properties": {
+        "tag": {
+          "$ref": "#/$defs/GatewayErrorTag"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "charged": {
+          "type": "boolean"
+        },
+        "logRef": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "tag",
+        "message",
+        "retryable",
+        "charged"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 5
+    },
+    "GatewayErrorTag": {
+      "type": "string",
+      "enum": [
+        "unauthorized",
+        "model_not_allowed",
+        "payload_too_large",
+        "quota_exceeded",
+        "rate_limited",
+        "cancelled",
+        "upstream_failed",
+        "kill_switch",
+        "internal"
+      ]
+    },
+    "GatewayFinishReason": {
+      "type": "string",
+      "enum": [
+        "stop",
+        "length",
+        "cancelled",
+        "error"
+      ]
+    },
+    "GatewayInput": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "llm.complete"
+            },
+            "messages": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/GatewayMessage"
+              },
+              "maxItems": 256
+            },
+            "tools": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/GatewayTool"
+              },
+              "maxItems": 64
+            }
+          },
+          "required": [
+            "_tag",
+            "messages"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 3
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "tts.speak"
+            },
+            "text": {
+              "type": "string",
+              "maxLength": 1024,
+              "minLength": 1
+            },
+            "voice": {
+              "type": "string",
+              "maxLength": 64,
+              "minLength": 1
+            }
+          },
+          "required": [
+            "_tag",
+            "text"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 3
+        }
+      ]
+    },
+    "GatewayMessage": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": [
+            "system",
+            "user",
+            "assistant",
+            "tool"
+          ]
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 65536
+        },
+        "toolCalls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GatewayToolCall"
+          },
+          "maxItems": 64
+        },
+        "toolCallId": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "role",
+        "content"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "GatewayOperation": {
+      "type": "string",
+      "enum": [
+        "llm.complete",
+        "tts.speak"
+      ]
+    },
+    "GatewayOutput": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "llm.complete"
+            },
+            "text": {
+              "type": "string",
+              "maxLength": 65536
+            },
+            "toolCalls": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/GatewayToolCall"
+              },
+              "maxItems": 64
+            }
+          },
+          "required": [
+            "_tag",
+            "text"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 3
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "tts.speak"
+            },
+            "audioUrl": {
+              "type": "string",
+              "maxLength": 512,
+              "minLength": 1
+            },
+            "durationMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 600000
+            }
+          },
+          "required": [
+            "_tag"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 3
+        }
+      ]
+    },
+    "GatewayRequest": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/IdempotencyKey"
+        },
+        "operation": {
+          "$ref": "#/$defs/GatewayOperation"
+        },
+        "model": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
+        },
+        "input": {
+          "$ref": "#/$defs/GatewayInput"
+        },
+        "maxTokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        }
+      },
+      "required": [
+        "requestId",
+        "idempotencyKey",
+        "operation",
+        "model",
+        "input"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 6
+    },
+    "GatewayResult": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "output": {
+          "$ref": "#/$defs/GatewayOutput"
+        },
+        "usage": {
+          "$ref": "#/$defs/GatewayUsage"
+        },
+        "finishReason": {
+          "$ref": "#/$defs/GatewayFinishReason"
+        }
+      },
+      "required": [
+        "requestId",
+        "output",
+        "usage",
+        "finishReason"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "GatewayTool": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1024,
+          "minLength": 1
+        },
+        "parameters": {
+          "$ref": "#/$defs/BoundedJsonValue"
+        }
+      },
+      "required": [
+        "name",
+        "parameters"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "GatewayToolArguments": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 65536
+        },
+        {
+          "type": "number",
+          "minimum": -1000000000,
+          "maximum": 1000000000
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GatewayToolArguments"
+          },
+          "maxItems": 32
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/GatewayToolArguments"
+          },
+          "maxProperties": 64
+        }
+      ]
+    },
+    "GatewayToolCall": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "arguments": {
+          "$ref": "#/$defs/GatewayToolArguments"
+        }
+      },
+      "required": [
+        "name",
+        "arguments"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "GatewayUsage": {
+      "type": "object",
+      "properties": {
+        "inputTokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "outputTokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "characters": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "estimated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "estimated"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "GoofScenario": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "testDigest": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id",
+        "testDigest"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "IdempotencyKey": {
+      "type": "string",
+      "maxLength": 128,
+      "minLength": 8
+    },
+    "IntegrationId": {
+      "type": "string",
+      "enum": [
+        "chat",
+        "twitch",
+        "tts",
+        "llm",
+        "obs",
+        "host",
+        "audio",
+        "scene",
+        "workspace"
+      ]
+    },
+    "LibraryGoofEntry": {
+      "type": "object",
+      "properties": {
+        "goofId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1024,
+          "minLength": 1
+        },
+        "curatedVersion": {
+          "type": "string",
+          "maxLength": 32,
+          "minLength": 1
+        },
+        "artifact": {
+          "$ref": "#/$defs/SignedArtifact"
+        },
+        "integrations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/IntegrationId"
+          },
+          "maxItems": 16
+        },
+        "permissionsSummary": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PermissionGrant"
+          },
+          "maxItems": 64
+        },
+        "extensionDependencies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtensionDependency"
+          },
+          "maxItems": 16
+        }
+      },
+      "required": [
+        "goofId",
+        "name",
+        "curatedVersion",
+        "artifact",
+        "integrations",
+        "permissionsSummary",
+        "extensionDependencies"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 8
+    },
+    "LibraryIndex": {
+      "type": "object",
+      "properties": {
+        "releaseId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryGoofEntry"
+          },
+          "maxItems": 512
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 2
+    },
+    "LibraryTestResult": {
+      "type": "object",
+      "properties": {
+        "scenario": {
+          "$ref": "#/$defs/GoofScenario"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "passed",
+            "failed",
+            "skipped"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "scenario",
+        "status"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "PermissionAction": {
+      "type": "string",
+      "enum": [
+        "chat.send",
+        "twitch.chat.read",
+        "twitch.chat.send",
+        "twitch.stream.read",
+        "twitch.events.read",
+        "twitch.poll.manage",
+        "twitch.prediction.manage",
+        "twitch.points.manage",
+        "tts.speak",
+        "llm.complete",
+        "obs.state.read",
+        "obs.scene.switch",
+        "obs.input.write",
+        "obs.filter.write",
+        "obs.stream.stop",
+        "scene.draw",
+        "audio.play",
+        "state.read",
+        "state.write",
+        "controls.update"
+      ]
+    },
+    "PermissionGrant": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/PermissionAction"
+        },
+        "resource": {
+          "$ref": "#/$defs/PermissionResource"
+        },
+        "effect": {
+          "$ref": "#/$defs/Effect"
+        }
+      },
+      "required": [
+        "action",
+        "resource",
+        "effect"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "PermissionResource": {
+      "type": "string",
+      "maxLength": 128,
+      "minLength": 1
+    },
+    "PortalSessionRequest": {
+      "type": "object",
+      "properties": {
+        "returnUrl": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "returnUrl"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 1
+    },
+    "PortalSessionResponse": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "maxLength": 2048,
+          "minLength": 1
+        },
+        "sessionId": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "url",
+        "sessionId"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 2
+    },
+    "QuotaStatusResponse": {
+      "type": "object",
+      "properties": {
+        "spendLimitCents": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "spendUsedCents": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "concurrencyLimit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "requestLimitPerMinute": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "killSwitch": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "spendUsedCents",
+        "concurrencyLimit",
+        "requestLimitPerMinute",
+        "killSwitch"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 5
+    },
+    "RequestId": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1
+    },
+    "ServerHealthResponse": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "maxLength": 32,
+          "minLength": 1
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "killSwitch": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "version",
+        "ok",
+        "killSwitch"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "SessionRevokeRequest": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 1
+    },
+    "SessionRevokeResponse": {
+      "type": "object",
+      "properties": {
+        "revoked": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "revoked"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 1
+    },
+    "SignedArtifact": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "maxLength": 2048,
+          "minLength": 1
+        },
+        "digest": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "signature": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "mediaType": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "url",
+        "digest",
+        "signature",
+        "sizeBytes",
+        "mediaType"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 5
+    },
+    "StripeWebhook": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
+        },
+        "created": {
+          "type": "string",
+          "maxLength": 40,
+          "minLength": 1
+        },
+        "livemode": {
+          "type": "boolean"
+        },
+        "data": {
+          "$ref": "#/$defs/StripeWebhookData"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "created",
+        "livemode",
+        "data"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 5
+    },
+    "StripeWebhookData": {
+      "type": "object",
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/BoundedJsonValue"
+        }
+      },
+      "required": [
+        "object"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 1
+    },
+    "SubscriptionStatusResponse": {
+      "type": "object",
+      "properties": {
+        "plan": {
+          "type": "string",
+          "enum": [
+            "free",
+            "pro"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "trialing",
+            "past_due",
+            "canceled",
+            "incomplete"
+          ]
+        },
+        "currentPeriodEndMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4102444800000
+        },
+        "cancelAtPeriodEnd": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "plan",
+        "status",
+        "cancelAtPeriodEnd"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "UpdateArch": {
+      "type": "string",
+      "enum": [
+        "x64",
+        "arm64"
+      ]
+    },
+    "UpdateArtifact": {
+      "type": "object",
+      "properties": {
+        "platform": {
+          "$ref": "#/$defs/UpdatePlatform"
+        },
+        "arch": {
+          "$ref": "#/$defs/UpdateArch"
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 2048,
+          "minLength": 1
+        },
+        "digest": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "signature": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "platform",
+        "arch",
+        "url",
+        "digest",
+        "signature",
+        "sizeBytes"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 6
+    },
+    "UpdateChannel": {
+      "type": "string",
+      "enum": [
+        "stable",
+        "beta"
+      ]
+    },
+    "UpdateCheckRequest": {
+      "type": "object",
+      "properties": {
+        "currentSequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4102444800000
+        },
+        "platform": {
+          "$ref": "#/$defs/UpdatePlatform"
+        },
+        "arch": {
+          "$ref": "#/$defs/UpdateArch"
+        },
+        "channel": {
+          "$ref": "#/$defs/UpdateChannel"
+        }
+      },
+      "required": [
+        "currentSequence",
+        "platform",
+        "arch"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "UpdateManifest": {
+      "type": "object",
+      "properties": {
+        "sequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4102444800000
+        },
+        "releaseId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "channel": {
+          "$ref": "#/$defs/UpdateChannel"
+        },
+        "publishedAtMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4102444800000
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UpdateArtifact"
+          },
+          "maxItems": 32
+        },
+        "signature": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "sequence",
+        "releaseId",
+        "channel",
+        "publishedAtMs",
+        "artifacts",
+        "signature"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 6
+    },
+    "UpdatePlatform": {
+      "type": "string",
+      "enum": [
+        "linux",
+        "windows",
+        "macos"
+      ]
+    },
+    "UsageLedgerEntry": {
+      "type": "object",
+      "properties": {
+        "entryId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "accountId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "requestId": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/IdempotencyKey"
+        },
+        "kind": {
+          "$ref": "#/$defs/UsageLedgerKind"
+        },
+        "reservationId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "units": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "vendorReportedUnits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "createdAtMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4102444800000
+        }
+      },
+      "required": [
+        "entryId",
+        "accountId",
+        "requestId",
+        "idempotencyKey",
+        "kind",
+        "units",
+        "createdAtMs"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 9
+    },
+    "UsageLedgerKind": {
+      "type": "string",
+      "enum": [
+        "reserve",
+        "settle",
+        "refund"
+      ]
+    },
+    "UsageRefundRequest": {
+      "type": "object",
+      "properties": {
+        "reservationId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "reservationId",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 2
+    },
+    "UsageReserveRequest": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/IdempotencyKey"
+        },
+        "operation": {
+          "$ref": "#/$defs/GatewayOperation"
+        },
+        "estimatedUnits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000
+        }
+      },
+      "required": [
+        "requestId",
+        "idempotencyKey",
+        "operation",
+        "estimatedUnits"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "UsageReserveResponse": {
+      "type": "object",
+      "properties": {
+        "reservationId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "reservedUnits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "expiresAtMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4102444800000
+        }
+      },
+      "required": [
+        "reservationId",
+        "reservedUnits",
+        "expiresAtMs"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "UsageSettleRequest": {
+      "type": "object",
+      "properties": {
+        "reservationId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "actualUnits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "vendorReported": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000
+        }
+      },
+      "required": [
+        "reservationId",
+        "actualUnits"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "WebhookAck": {
+      "type": "object",
+      "properties": {
+        "received": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "received"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 1
+    }
+  }
+}

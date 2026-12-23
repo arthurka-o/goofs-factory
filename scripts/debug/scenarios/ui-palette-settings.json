@@ -1,0 +1,98 @@
+{
+  "name": "ui-palette-settings",
+  "profile": "new",
+  "actions": [
+    {
+      "op": "rpc",
+      "method": "settings.set",
+      "params": {
+        "key": "ui.shortcut.palette",
+        "value": "mod+p"
+      }
+    },
+    {
+      "op": "key",
+      "key": "cmd+p"
+    },
+    {
+      "op": "waitFor",
+      "label": "command palette opens",
+      "expect": {
+        "palette": true,
+        "paletteLabel": "Go to Dashboard"
+      }
+    },
+    {
+      "op": "setInput",
+      "key": "palette",
+      "value": "Settings: General"
+    },
+    {
+      "op": "waitFor",
+      "label": "palette filters to settings",
+      "expect": {
+        "paletteQuery": "Settings: General",
+        "paletteLabel": "Settings: General"
+      }
+    },
+    {
+      "op": "key",
+      "key": "Enter"
+    },
+    {
+      "op": "waitFor",
+      "label": "settings general opens",
+      "expect": {
+        "screen": "Settings",
+        "settingsPage": "General",
+        "palette": false
+      }
+    },
+    {
+      "op": "key",
+      "key": "cmd+p"
+    },
+    {
+      "op": "waitFor",
+      "label": "palette reopens",
+      "expect": {
+        "palette": true
+      }
+    },
+    {
+      "op": "setInput",
+      "key": "palette",
+      "value": "Go to Settings"
+    },
+    {
+      "op": "waitFor",
+      "label": "palette filters to Go to Settings",
+      "expect": {
+        "paletteQuery": "Go to Settings",
+        "paletteLabel": "Go to Settings"
+      }
+    },
+    {
+      "op": "key",
+      "key": "Enter"
+    },
+    {
+      "op": "waitFor",
+      "label": "palette opens settings",
+      "expect": {
+        "screen": "Settings",
+        "palette": false
+      }
+    },
+    {
+      "op": "read",
+      "label": "screen",
+      "path": "screen"
+    },
+    {
+      "op": "read",
+      "label": "settingsPage",
+      "path": "settingsPage"
+    }
+  ]
+}

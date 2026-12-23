@@ -1,3 +1,7 @@
+# Business model — proposal
+
+> Prices, margins and allowances below are proposals, not entitlements.
+
 ## Free tier
 
 - 3 static goofs per month, picked from the library (the curated/tested permanent roster) — these only cost us server compute, no LLM/TTS spend, since they're pre-built and just run.

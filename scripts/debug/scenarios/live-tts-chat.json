@@ -1,0 +1,15 @@
+{
+  "name": "live-tts-chat",
+  "instance": "each-chat-message-should-be-read-with-tts-each-u",
+  "timeoutMs": 30000,
+  "expect": {
+    "audio": {
+      "format": "wav",
+      "nonSilent": true
+    },
+    "state": {
+      "path": "spokenCount",
+      "increases": true
+    }
+  }
+}

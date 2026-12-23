@@ -1,0 +1,610 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://goofs.factory/schemas/WireSidecar.schema.json",
+  "title": "WireSidecar",
+  "description": "Goofs Factory WireSidecar contracts.",
+  "x-goofs-family": "WireSidecar",
+  "x-goofs-generated": true,
+  "$defs": {
+    "BoundedJsonValue": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        {
+          "type": "number",
+          "minimum": -1000000000,
+          "maximum": 1000000000
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BoundedJsonValue"
+          },
+          "maxItems": 32
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/BoundedJsonValue"
+          },
+          "maxProperties": 64
+        }
+      ]
+    },
+    "SidecarBundleResult": {
+      "type": "object",
+      "properties": {
+        "outFile": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "digest": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "byteLength": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 268435456
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1
+          },
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "outFile",
+        "digest",
+        "byteLength",
+        "warnings"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "SidecarCancel": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 2
+    },
+    "SidecarCheckResult": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SidecarDiagnostic"
+          },
+          "maxItems": 256
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 600000
+        }
+      },
+      "required": [
+        "ok",
+        "diagnostics",
+        "durationMs"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "SidecarDiagnostic": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ]
+        },
+        "expected": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "code",
+        "path",
+        "severity",
+        "message"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 5
+    },
+    "SidecarDraftLimits": {
+      "type": "object",
+      "properties": {
+        "maxFiles": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024
+        },
+        "maxBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 268435456
+        },
+        "maxTokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4000000
+        }
+      },
+      "required": [
+        "maxFiles",
+        "maxBytes",
+        "maxTokens"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "SidecarError": {
+      "type": "object",
+      "properties": {
+        "jsonrpc": {
+          "type": "string",
+          "const": "2.0"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "ok": {
+          "type": "boolean",
+          "const": false
+        },
+        "error": {
+          "$ref": "#/$defs/SidecarErrorBody"
+        }
+      },
+      "required": [
+        "jsonrpc",
+        "id",
+        "ok",
+        "error"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "SidecarErrorBody": {
+      "type": "object",
+      "properties": {
+        "tag": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "expected": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "logRef": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "tag",
+        "message",
+        "retryable"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 6
+    },
+    "SidecarMethod": {
+      "type": "string",
+      "enum": [
+        "ping",
+        "validateGoof",
+        "bundleLogic",
+        "bundleView",
+        "compilePanel",
+        "typecheck",
+        "lint",
+        "generateDraft"
+      ]
+    },
+    "SidecarMetric": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "value": {
+          "type": "number",
+          "minimum": -1000000000,
+          "maximum": 1000000000
+        },
+        "atMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4102444800000
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "atMs"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "SidecarParams": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "ping"
+            }
+          },
+          "required": [
+            "_tag"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 1
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "validateGoof"
+            },
+            "packagePath": {
+              "type": "string",
+              "maxLength": 256,
+              "minLength": 1
+            }
+          },
+          "required": [
+            "_tag",
+            "packagePath"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 2
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "bundleLogic"
+            },
+            "entryFile": {
+              "type": "string",
+              "maxLength": 256,
+              "minLength": 1
+            },
+            "outFile": {
+              "type": "string",
+              "maxLength": 256,
+              "minLength": 1
+            }
+          },
+          "required": [
+            "_tag",
+            "entryFile",
+            "outFile"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 3
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "bundleView"
+            },
+            "entryFile": {
+              "type": "string",
+              "maxLength": 256,
+              "minLength": 1
+            },
+            "outFile": {
+              "type": "string",
+              "maxLength": 256,
+              "minLength": 1
+            }
+          },
+          "required": [
+            "_tag",
+            "entryFile",
+            "outFile"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 3
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "compilePanel"
+            },
+            "entryFile": {
+              "type": "string",
+              "maxLength": 256,
+              "minLength": 1
+            },
+            "outFile": {
+              "type": "string",
+              "maxLength": 256,
+              "minLength": 1
+            }
+          },
+          "required": [
+            "_tag",
+            "entryFile",
+            "outFile"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 3
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "typecheck"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 256,
+                "minLength": 1
+              },
+              "maxItems": 64
+            }
+          },
+          "required": [
+            "_tag",
+            "files"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 2
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "lint"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 256,
+                "minLength": 1
+              },
+              "maxItems": 64
+            }
+          },
+          "required": [
+            "_tag",
+            "files"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 2
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "generateDraft"
+            },
+            "goal": {
+              "type": "string",
+              "maxLength": 1024,
+              "minLength": 1
+            },
+            "hints": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 256,
+                "minLength": 1
+              },
+              "maxItems": 32
+            }
+          },
+          "required": [
+            "_tag",
+            "goal"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 3
+        }
+      ]
+    },
+    "SidecarProgress": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "stage": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 1024,
+          "minLength": 1
+        },
+        "percent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "id",
+        "stage"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "SidecarRequest": {
+      "type": "object",
+      "properties": {
+        "jsonrpc": {
+          "type": "string",
+          "const": "2.0"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "method": {
+          "$ref": "#/$defs/SidecarMethod"
+        },
+        "params": {
+          "$ref": "#/$defs/SidecarParams"
+        }
+      },
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "SidecarResult": {
+      "type": "object",
+      "properties": {
+        "jsonrpc": {
+          "type": "string",
+          "const": "2.0"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "value": {
+          "$ref": "#/$defs/BoundedJsonValue"
+        }
+      },
+      "required": [
+        "jsonrpc",
+        "id",
+        "ok",
+        "value"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "SidecarRpc": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SidecarRequest"
+        },
+        {
+          "$ref": "#/$defs/SidecarProgress"
+        },
+        {
+          "$ref": "#/$defs/SidecarCancel"
+        },
+        {
+          "$ref": "#/$defs/SidecarResult"
+        },
+        {
+          "$ref": "#/$defs/SidecarError"
+        }
+      ]
+    }
+  }
+}

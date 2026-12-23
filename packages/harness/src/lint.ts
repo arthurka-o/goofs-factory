@@ -1,141 +1,260 @@
-/** Generated code reaches the outside world only through what `GoofContext` hands it; any API that opens a second door is banned. */
-import { Linter } from "eslint";
-import tsParser from "@typescript-eslint/parser";
-import { BUNDLE_VIEW } from "@goofs/goof-sdk";
-import type { BundleFiles, Problem } from "./ports";
-import { CONTRACT_PACKAGES } from "./surface";
+import ts from "typescript";
 
-/** Use `goof.random()` and `goof.now()` instead of `Math.random` and `Date.now`; a view must stay pure because a re-render can happen at any time. */
-const NONDETERMINISM = [
-  {
-    selector: "MemberExpression[object.name='Math'][property.name='random']",
-    message:
-      "Math.random is banned — call goof.random(). A view has no goof: derive per-item variation from state.",
-  },
-  {
-    selector: "MemberExpression[object.name='Date'][property.name='now']",
-    message: "Date.now is banned — call goof.now(). A view renders whatever time its state carries.",
-  },
-  {
-    // Argument-taking `new Date(goof.now())` is fine: formatting a timestamp the goof was given
-    // reads no clock. It is the zero-argument form that reaches for the ambient one.
-    selector: "NewExpression[callee.name='Date'][arguments.length=0]",
-    message: "new Date() reads the ambient clock — pass the time in, as new Date(goof.now()).",
-  },
-  {
-    selector: "MemberExpression[object.name='performance'][property.name='now']",
-    message:
-      "performance.now is banned — logic reads goof.now(), and a view animates through the motion primitives rather than hand-rolling.",
-  },
-  {
-    selector: "MemberExpression[object.name='crypto'][property.name=/^(randomUUID|getRandomValues)$/]",
-    message:
-      "crypto.randomUUID/getRandomValues are banned — an id a goof invents should come from goof.random().",
-  },
-];
+import { parseSource, positionOf } from "./ast";
+import { diagnostic, type Diagnostic } from "./diagnostics";
+import { loadGoof } from "./manifest";
+import { fileExists, normalizeText, readText } from "./paths";
+import { panelComponents, PANEL_ALIASES, PANEL_CAPITALIZED_ALIASES } from "./compilePanel";
 
-/** An esquery selector cannot express the allow list: `!=` against a missing attribute is true, so a "not allowed import" selector also matches every `export const`. */
-function importOffences(source: string, path: string): Problem[] {
-  const { ast } = tsParser.parseForESLint(source, {
-    ecmaFeatures: { jsx: path.endsWith(".tsx") },
-  });
+export type LintFileKind = "logic" | "view" | "panel" | "data";
 
-  const offences: Problem[] = [];
-  for (const node of ast.body) {
-    if (
-      node.type !== "ImportDeclaration" &&
-      node.type !== "ExportNamedDeclaration" &&
-      node.type !== "ExportAllDeclaration"
-    ) {
-      continue;
-    }
-    const from = node.source?.value;
-    if (typeof from !== "string") continue;
-    if (from.startsWith(".")) continue;
-    if ((CONTRACT_PACKAGES as readonly string[]).includes(from)) continue;
-
-    offences.push({
-      file: path,
-      line: node.loc.start.line,
-      message:
-        from === "zod"
-          ? "A shape is a data literal, not a schema object — describe the shape in the data and let the platform validate it."
-          : `A bundle may only import ${CONTRACT_PACKAGES.join(", ")}, or its own files — what a goof may do is handed to it, never imported (imported "${from}").`,
-    });
-  }
-  return offences;
+export interface LintOptions {
+  files?: string[];
 }
 
-/** Applies to every file in a bundle. */
-const UNIVERSAL = [
-  {
-    selector: "ImportExpression",
-    message: "Dynamic import() is banned — only static imports from the goof SDK are allowed.",
-  },
-  {
-    selector: "ImportDeclaration[source.value=/^(node:)?(http|https|fs|child_process|net|dns)$/]",
-    message: "Direct network/filesystem/process access is banned — use the goof context instead.",
-  },
-  {
-    selector: "CallExpression[callee.name='require']",
-    message: "require() is banned — only static imports from the goof SDK are allowed.",
-  },
-  {
-    // `process.env` is the reason: the runtime loads real vendor credentials into its environment,
-    // and a goof that publishes one into state has exfiltrated it without touching the network.
-    selector: "MemberExpression[object.name='process']",
-    message: "process is banned — a goof reaches everything outside itself through the goof context.",
-  },
-  ...NONDETERMINISM,
-];
+export interface LintResult {
+  ok: boolean;
+  diagnostics: Diagnostic[];
+}
 
-const UNIVERSAL_RULES: Linter.RulesRecord = {
-  "no-restricted-globals": ["error", "fetch", "XMLHttpRequest"],
-  "no-restricted-syntax": ["error", ...UNIVERSAL],
+const NODE_BUILTINS = new Set([
+  "node:fs",
+  "node:path",
+  "node:os",
+  "node:http",
+  "node:https",
+  "node:net",
+  "node:tls",
+  "node:crypto",
+  "node:child_process",
+  "node:worker_threads",
+  "node:vm",
+  "node:zlib",
+  "node:stream",
+  "node:url",
+  "node:util",
+  "node:events",
+  "node:buffer",
+  "fs",
+  "path",
+  "os",
+  "http",
+  "https",
+  "net",
+  "tls",
+  "crypto",
+  "child_process",
+  "worker_threads",
+  "vm",
+  "zlib",
+  "stream",
+]);
+
+const NETWORK_GLOBALS = new Set([
+  "fetch",
+  "XMLHttpRequest",
+  "WebSocket",
+  "EventSource",
+  "navigator",
+]);
+
+const TIMER_GLOBALS = new Set(["setTimeout", "setInterval", "setImmediate", "requestAnimationFrame"]);
+
+const PROCESS_GLOBALS = new Set([
+  "process",
+  "global",
+  "globalThis",
+  "Buffer",
+  "__dirname",
+  "__filename",
+  "Deno",
+  "Bun",
+]);
+
+const ALLOWED_IMPORTS: Record<LintFileKind, (specifier: string) => boolean> = {
+  logic: (specifier) => specifier === "@goofs/goof-sdk" || specifier.startsWith("@goofs/goof-sdk/") || specifier.startsWith("."),
+  view: (specifier) =>
+    specifier === "@goofs/overlay-primitives" ||
+    specifier.startsWith("@goofs/overlay-primitives/") ||
+    specifier === "@goofs/goof-sdk" ||
+    specifier.startsWith("@goofs/goof-sdk/") ||
+    specifier === "react" ||
+    specifier === "react/jsx-runtime" ||
+    specifier.startsWith("."),
+  panel: (specifier) =>
+    specifier === "@goofs/goof-sdk" || specifier.startsWith("@goofs/goof-sdk/") || specifier.startsWith("."),
+  data: (specifier) =>
+    specifier === "@goofs/goof-sdk" || specifier.startsWith("@goofs/goof-sdk/") || specifier.startsWith("."),
 };
 
-/** `VIEW_RULES` must spread `UNIVERSAL_RULES`: overriding a single rule drops the rest, exempting view.tsx from the universal bans. */
-const VIEW_RULES: Linter.RulesRecord = {
-  ...UNIVERSAL_RULES,
-  "no-restricted-syntax": [
-    "error",
-    ...UNIVERSAL,
-    {
-      selector: "JSXAttribute[name.name='dangerouslySetInnerHTML']",
-      message: "dangerouslySetInnerHTML is banned — chat-derived text must stay escaped by construction.",
-    },
-    {
-      selector: "MemberExpression[object.name='document']",
-      message: "Direct DOM access is banned in view code — render through overlay primitives.",
-    },
-    {
-      selector: "MemberExpression[object.name='window']",
-      message: "Direct window access is banned in view code.",
-    },
-  ],
-};
+function isIdentifierReference(node: ts.Identifier): boolean {
+  const parent = node.parent;
+  if (!parent) return true;
+  if (ts.isPropertyAccessExpression(parent) && parent.name === node) return false;
+  if (ts.isPropertyAssignment(parent) && parent.name === node) return false;
+  if (ts.isQualifiedName(parent) && parent.right === node) return false;
+  if (ts.isJsxAttribute(parent) || ts.isJsxNamespacedName(parent)) return false;
+  if (ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent)) return false;
+  if (ts.isBindingElement(parent) && parent.name === node) return false;
+  if (ts.isMethodDeclaration(parent) || ts.isPropertyDeclaration(parent) || ts.isParameter(parent)) return false;
+  if (ts.isVariableDeclaration(parent) && parent.name === node) return false;
+  if (ts.isFunctionDeclaration(parent) && parent.name === node) return false;
+  return true;
+}
 
-/** In-process through ESLint's `Linter`: no config file, no disk round-trip, so a bundle costs milliseconds. */
-export function lintBundle(files: BundleFiles): Problem[] {
-  const linter = new Linter();
+function walk(node: ts.Node, visit: (node: ts.Node) => void): void {
+  visit(node);
+  ts.forEachChild(node, (child) => walk(child, visit));
+}
 
-  return Object.entries(files).flatMap(([path, source]) => {
-    const messages = linter.verify(source, {
-      languageOptions: {
-        parser: tsParser as Linter.Parser,
-        ecmaVersion: 2022,
-        sourceType: "module",
-        parserOptions: { ecmaFeatures: { jsx: path.endsWith(".tsx") } },
-      },
-      rules: path === BUNDLE_VIEW ? VIEW_RULES : UNIVERSAL_RULES,
-    });
+function lintSource(sf: ts.SourceFile, filePath: string, kind: LintFileKind): Diagnostic[] {
+  const diagnostics: Diagnostic[] = [];
+  const push = (
+    code: string,
+    message: string,
+    node: ts.Node,
+    expected?: string,
+    severity: "error" | "warning" = "error",
+  ): void => {
+    const position = positionOf(node);
+    diagnostics.push(
+      diagnostic(code, message, {
+        severity,
+        ...(filePath ? { path: filePath } : {}),
+        line: position.line,
+        column: position.column,
+        ...(expected ? { expected } : {}),
+      }),
+    );
+  };
 
-    // Severity 2 only: a warning is a nudge for the model, not a reason to reject a bundle.
-    return [
-      ...messages
-        .filter((message) => message.severity === 2)
-        .map((message) => ({ file: path, line: message.line, message: message.message })),
-      ...importOffences(source, path),
-    ];
+  const components = kind === "panel" ? panelComponents(sf) : undefined;
+  const allowDomGlobals = sf.fileName.endsWith("bootstrap.tsx");
+
+  for (const statement of sf.statements) {
+    if (!ts.isImportDeclaration(statement)) continue;
+    const specifier = statement.moduleSpecifier;
+    if (!ts.isStringLiteral(specifier)) continue;
+    const value = specifier.text;
+    if (NODE_BUILTINS.has(value) || value.startsWith("node:")) {
+      push("import_node_builtin", "node builtins are not allowed in goof sources: " + value, specifier, "browser-safe imports");
+      continue;
+    }
+    if (!ALLOWED_IMPORTS[kind](value)) {
+      push("import_not_allowed", "import is not allowed here: " + value, specifier, "allowed: @goofs/goof-sdk, @goofs/overlay-primitives, relative files");
+    }
+  }
+
+  walk(sf, (node) => {
+    if (ts.isCallExpression(node)) {
+      if (node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        push("dynamic_import", "dynamic import() is not allowed", node, "static imports only");
+      } else if (ts.isIdentifier(node.expression)) {
+        const callee = node.expression.text;
+        if (callee === "eval") {
+          push("eval_used", "eval() is not allowed", node, "no dynamic code execution");
+        } else if (callee === "require") {
+          push("require_used", "require() is not allowed", node, "static imports only");
+        } else if (callee === "Function") {
+          push("new_function", "Function() is not allowed", node, "no dynamic code execution");
+        } else if (callee === "RegExp") {
+          push("regexp_used", "RegExp is not allowed in generated logic", node, "no regular expressions");
+        } else if (NETWORK_GLOBALS.has(callee)) {
+          push("network_used", callee + "() is not allowed", node, "host bindings only");
+        } else if (TIMER_GLOBALS.has(callee)) {
+          push("timer_used", callee + "() is not allowed; host time comes from the runner", node, "no timers");
+        }
+      }
+    }
+
+    if (ts.isNewExpression(node) && ts.isIdentifier(node.expression)) {
+      const callee = node.expression.text;
+      if (callee === "Function") {
+        push("new_function", "new Function() is not allowed", node, "no dynamic code execution");
+      } else if (callee === "RegExp") {
+        push("regexp_used", "new RegExp() is not allowed in generated logic", node, "no regular expressions");
+      } else if (callee === "WebSocket") {
+        push("network_used", "new WebSocket() is not allowed", node, "host bindings only");
+      } else if (callee === "XMLHttpRequest" || callee === "EventSource") {
+        push("network_used", "new " + callee + "() is not allowed", node, "host bindings only");
+      }
+    }
+
+    if (ts.isRegularExpressionLiteral(node)) {
+      push("regexp_literal", "regular expression literals are not allowed in generated logic", node, "no regular expressions");
+    }
+
+    if (ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword) {
+      push("import_meta", "import.meta is not allowed", node, "no environment access");
+    }
+
+    if (ts.isIdentifier(node) && isIdentifierReference(node)) {
+      const name = node.text;
+      if (PROCESS_GLOBALS.has(name)) {
+        push("global_access", "access to '" + name + "' is not allowed", node, "host bindings only");
+      } else if (kind === "view" && !allowDomGlobals && (name === "document" || name === "window")) {
+        push("dom_access", "direct '" + name + "' access is not allowed in views", node, "props and host messages only");
+      } else if (kind === "view" && (name === "localStorage" || name === "sessionStorage")) {
+        push("storage_access", "browser storage is not available to views", node, "props and host messages only");
+      }
+    }
+
+    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression)) {
+      if (node.expression.text === "Math" && node.name.text === "random") {
+        push("random_used", "Math.random() is not allowed; the host seeds randomness", node, "ctx.random");
+      }
+      if (node.expression.text === "window" && node.name.text === "open") {
+        push("window_open", "window.open() is not allowed", node, "no navigation");
+      }
+    }
+
+    if (ts.isJsxAttribute(node)) {
+      if (node.name.getText() === "dangerouslySetInnerHTML") {
+        push("dangerous_html", "dangerouslySetInnerHTML is not allowed", node, "text props only");
+      }
+    }
+
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      const tag = node.tagName;
+      if (kind === "panel") {
+        const name = ts.isIdentifier(tag) ? tag.text : tag.getText();
+        const dotted = name.startsWith("ui.") ? name : undefined;
+        const alias = dotted ? PANEL_ALIASES[dotted.slice(3)] : PANEL_CAPITALIZED_ALIASES[name];
+        if (!alias && !components?.has(name)) {
+          push("panel_component_not_allowed", "use ui.* or a local function returning static JSX: " + name, tag, "ui.screen, ui.row, ui.column, ...");
+        }
+      }
+    }
   });
+
+  return diagnostics;
+}
+
+export function lintGoof(dir: string, options: LintOptions = {}): LintResult {
+  const loaded = loadGoof(dir);
+  const diagnostics: Diagnostic[] = [...loaded.diagnostics];
+  const goof = loaded.goof;
+  if (!goof) return { ok: false, diagnostics };
+
+  const targets: { file: string; kind: LintFileKind }[] = [
+    { file: goof.files.logic, kind: "logic" },
+    { file: goof.files.state, kind: "data" },
+    { file: goof.files.controls, kind: "data" },
+    { file: goof.files.view, kind: "view" },
+  ];
+  if (goof.files.panel) targets.push({ file: goof.files.panel, kind: "panel" });
+  if (goof.files.test) targets.push({ file: goof.files.test, kind: "data" });
+
+  const explicit = options.files?.map((file) => file);
+  for (const target of targets) {
+    if (explicit && !explicit.includes(target.file)) continue;
+    if (!fileExists(target.file)) continue;
+    const text = normalizeText(readText(target.file));
+    const kind = target.file.endsWith(".tsx") ? "tsx" : "ts";
+    const sf = parseSource(target.file, text, kind);
+    diagnostics.push(...lintSource(sf, target.file, target.kind));
+  }
+
+  const errors = diagnostics.filter((d) => d.severity === "error");
+  return { ok: errors.length === 0, diagnostics };
 }

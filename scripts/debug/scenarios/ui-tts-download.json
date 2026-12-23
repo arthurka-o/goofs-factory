@@ -1,0 +1,113 @@
+{
+  "name": "ui-tts-download",
+  "profile": "new",
+  "network": true,
+  "timeoutMs": 20000,
+  "actions": [
+    {
+      "op": "rpc",
+      "method": "settings.set",
+      "params": {
+        "key": "ui.shortcut.palette",
+        "value": "mod+p"
+      }
+    },
+    {
+      "op": "key",
+      "key": "cmd+p"
+    },
+    {
+      "op": "waitFor",
+      "label": "palette opens",
+      "expect": {
+        "palette": true
+      }
+    },
+    {
+      "op": "setInput",
+      "key": "palette",
+      "value": "Settings: TTS"
+    },
+    {
+      "op": "waitFor",
+      "label": "palette selects TTS settings",
+      "expect": {
+        "paletteLabel": "Settings: TTS"
+      }
+    },
+    {
+      "op": "key",
+      "key": "Enter"
+    },
+    {
+      "op": "waitFor",
+      "label": "TTS settings open",
+      "expect": {
+        "screen": "Settings",
+        "settingsPage": "TTS",
+        "palette": false
+      }
+    },
+    {
+      "op": "click",
+      "target": "Install new TTS"
+    },
+    {
+      "op": "waitFor",
+      "label": "TTS catalog opens",
+      "expect": {
+        "ttsCatalogOpen": true
+      }
+    },
+    {
+      "op": "click",
+      "target": "Download Piper · Lessac (medium)"
+    },
+    {
+      "op": "waitFor",
+      "label": "TTS download shows progress",
+      "timeoutMs": 30000,
+      "expect": {
+        "tts": {
+          "catalog": [
+            {
+              "id": "piper-lessac-medium",
+              "downloading": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "read",
+      "label": "progress",
+      "path": "tts.catalog[0]"
+    },
+    {
+      "op": "waitFor",
+      "label": "TTS model installed",
+      "timeoutMs": 240000,
+      "expect": {
+        "tts": {
+          "catalog": [
+            {
+              "id": "piper-lessac-medium",
+              "installed": true,
+              "downloading": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "read",
+      "label": "catalogEntry",
+      "path": "tts.catalog[0]"
+    },
+    {
+      "op": "read",
+      "label": "toast",
+      "path": "toast"
+    }
+  ]
+}

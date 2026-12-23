@@ -1,0 +1,74 @@
+[package]
+name = "goofs-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Goofs Factory desktop app: local overlay server, storage, goof runner and agent sessions"
+
+[lib]
+name = "goofs_desktop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "goofs-factory"
+path = "src/main.rs"
+
+[features]
+default = ["rune-ui"]
+headless = []
+test-tooling = []
+tooling = ["dep:rune", "rune/tooling", "rune/devtools"]
+rune-ui = ["dep:rune", "dep:rodio"]
+embedded-preview = ["rune-ui", "rune/media", "dep:rustix"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["net"], optional = true }
+
+[dependencies]
+goofs-protocol = { workspace = true }
+
+axum = { workspace = true }
+futures-util = { workspace = true }
+tokio = { workspace = true }
+tokio-stream = { workspace = true }
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots", "rustls-tls-webpki-roots"] }
+tower-http = { workspace = true }
+
+serde = { workspace = true }
+serde_json = { workspace = true }
+schemars = "1.2"
+
+rusqlite = { workspace = true }
+psychoscript = { workspace = true }
+keyring = { workspace = true }
+reqwest = { workspace = true }
+
+sha2 = { workspace = true }
+hmac = { workspace = true }
+base64 = { workspace = true }
+hex = { workspace = true }
+uuid = { workspace = true }
+rand = { workspace = true }
+libc = { workspace = true }
+zip = { workspace = true }
+flate2 = { workspace = true }
+png = { workspace = true }
+jpeg-decoder = { version = "0.3", default-features = false }
+symphonia = { version = "0.6", default-features = false, features = ["mp3"] }
+rodio = { version = "0.23", optional = true, default-features = false, features = ["playback"] }
+tar = { workspace = true }
+ed25519-dalek = { workspace = true }
+
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+url = { workspace = true }
+
+# The window draws with the bundled Inter and IBM Plex Mono; without them the app has no glyphs.
+rune = { workspace = true, optional = true, features = ["embedded-fonts", "native-file-dialog", "png", "jpeg"] }
+
+[lints]
+workspace = true

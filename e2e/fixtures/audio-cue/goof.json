@@ -1,0 +1,16 @@
+{
+  "goofApi": 1,
+  "id": "audio-cue",
+  "name": "Audio Cue",
+  "description": "Plays a manifest audio cue through the overlay shell.",
+  "version": "1.0.0",
+  "author": "E2E",
+  "license": "MIT",
+  "entry": "logic.ts",
+  "state": "state.ts",
+  "controls": "controls.ts",
+  "view": "view.tsx",
+  "permissions": [],
+  "integrations": [],
+  "scenarios": ["logic.test.ts"]
+}

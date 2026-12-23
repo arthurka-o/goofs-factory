@@ -1,0 +1,17 @@
+{
+  "goofApi": 1,
+  "id": "chat-identity",
+  "name": "Chat Identity",
+  "description": "Shows stable chat identity, roles and subscription tiers, including unknown tiers.",
+  "version": "1.0.0",
+  "author": "E2E",
+  "license": "MIT",
+  "entry": "logic.ts",
+  "state": "state.ts",
+  "controls": "controls.ts",
+  "view": "view.tsx",
+  "panel": "panel.tsx",
+  "permissions": [],
+  "integrations": [],
+  "scenarios": ["logic.test.ts"]
+}

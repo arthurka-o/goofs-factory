@@ -1,0 +1,21 @@
+{
+  "goofApi": 1,
+  "id": "rps-battle-royale",
+  "name": "RPS Battle Royale",
+  "description": "Chat joins a rock, paper or scissors team and the arena fights itself until one team is left standing.",
+  "version": "1.0.0",
+  "author": "Goofs Factory",
+  "license": "MIT",
+  "provenance": "curated:goofs-factory@0.1.0",
+  "entry": "logic.ts",
+  "state": "state.ts",
+  "controls": "controls.ts",
+  "view": "view.tsx",
+  "panel": "panel.tsx",
+  "permissions": [
+    { "action": "scene.draw", "resource": "scene/rps-battle-royale", "effect": "allow" },
+    { "action": "twitch.chat.read", "resource": "twitch/chat", "effect": "allow" }
+  ],
+  "integrations": ["twitch", "scene"],
+  "scenarios": ["logic.test.ts"]
+}
