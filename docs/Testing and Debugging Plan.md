@@ -113,6 +113,10 @@ stage durations include waits. Check invalid, absent and measured-zero cache rep
 
 ## Release readiness
 
+- Use [quick checks](../scripts/check.mjs) on pull requests. Check the full Rust and Windows
+  jobs on `master` after merging.
+- Run the full suite with `pnpm e2e` or select **Run the full end-to-end suite** under
+  [check → Run workflow](../.github/workflows/check.yml) before a release.
 - Run [cross-os.yml](../.github/workflows/cross-os.yml) for the Windows x64 portable build.
   Check the [packaged startup smoke](../e2e/windows-package.mjs), then extract the artifact on a
   clean Windows machine and rehearse Tomato Throw. Verify OBS and Twitch separately.
