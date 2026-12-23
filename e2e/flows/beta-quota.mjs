@@ -76,6 +76,19 @@ export default async function run() {
       requestId: randomUUID(), idempotencyKey: randomUUID(), operation: "tts.speak",
       model: "fake-tts", input: { _tag: "tts.speak", text: "hello" },
     })).status, 403);
+    const ambiguous = await request(a, 3, "/v2/gateway/llm/complete", {
+      requestId: randomUUID(), idempotencyKey: randomUUID(), operation: "llm.complete",
+      model: "default", maxTokens: 128,
+      input: {
+        _tag: "llm.complete", messages: [{ role: "user", content: "wrong session tag" }],
+        tools: [{ name: "fixture_write", parameters: { type: "object" } }],
+      },
+    });
+    assert.equal(ambiguous.status, 502);
+    assert.equal(ambiguous.body.charged, true);
+    assert.equal(ambiguous.body.retryable, false);
+    const retained = (await request(a, 3, "/v1/gateway/usage")).body.spendMicroCents;
+    assert(retained > 0);
     const startMs = cycleStart(new Date(now));
     await seed(1, 100000000, startMs - 1);
     assert.equal((await request(a, 1, "/v1/quota")).body.spendUsedCents, 0);
@@ -97,7 +110,7 @@ export default async function run() {
     const charged = (await request(a, 2, "/v1/gateway/usage")).body.spendMicroCents;
     assert.equal(charged, ok.body.usage.inputTokens * 30 + ok.body.usage.outputTokens * 120);
     await seed(2, 99900000 - charged, startMs);
-    await seed(3, 100000000, startMs);
+    await seed(3, 100000000 - retained, startMs);
     const global = await Promise.all([call(a, 4), call(b, 5)]);
     assert.deepEqual(global.map(r => r.status).sort(), [200, 402]);
     assert.equal((await call(a, 5)).status, 402);
