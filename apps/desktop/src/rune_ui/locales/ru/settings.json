@@ -40,7 +40,7 @@
   "Checking beta access…": "Проверяем доступ к бета-версии…",
   "Closed beta": "Закрытая бета-версия",
   "Beta access verified": "Доступ к бета-версии подтверждён",
-  "Connect the Twitch account you stream with. Goofs Factory verifies your Twitch token and saves your Twitch ID and login to track beta access and usage.": "Подключите аккаунт Twitch, с которого ведёте трансляции. Goofs Factory проверит токен Twitch и сохранит ваш ID и логин для проверки доступа и учёта расхода лимита.",
+  "Connect your streaming account. We verify your Twitch token and save your Twitch ID and login to track beta access and usage. Crash and error reports are on by default. Turn them off in Settings → General.": "Подключите аккаунт, с которого ведёте трансляции. Мы проверим токен Twitch и сохраним ваш ID и логин для проверки доступа к бете и учёта расхода лимита. Отчёты о сбоях и ошибках включены по умолчанию. Отключить их можно в разделе «Настройки → Общие».",
   "Confirm on Twitch": "Подтвердите вход в Twitch",
   "Enter this code at twitch.tv/activate. This window will continue automatically.": "Введите этот код на twitch.tv/activate. Вход завершится автоматически.",
   "Enter your invite code": "Введите код приглашения",

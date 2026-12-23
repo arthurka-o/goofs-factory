@@ -134,7 +134,10 @@ pub(crate) fn connect(state: &AppState) {
         .root
         .join(format!("beta-analytics-{key}"));
     let consent = root.with_extension("consent");
-    let enabled = fs::read(&consent).is_ok_and(|bytes| bytes == b"yes");
+    let enabled = match fs::read(&consent) {
+        Ok(bytes) => bytes == b"yes",
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    };
     let session = Session {
         account,
         server,
@@ -193,7 +196,7 @@ pub(crate) fn set_enabled(account: &str, enabled: bool) -> bool {
         s.enabled
     } else {
         s.enabled = false;
-        remove(&s.consent) & remove(&s.pending)
+        fs::write(&s.consent, b"no").is_ok() & remove(&s.pending)
     }
 }
 
