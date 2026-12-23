@@ -34,7 +34,9 @@ export default async function run() {
   };
   const db = postgres(databaseUrl, { max: 1 });
   const sql = statement => db.unsafe(statement).simple();
-  const tokens = Array.from({ length: 6 }, () => randomBytes(32).toString("hex"));
+  const service = 6;
+  const accountId = i => i === service ? "service:release-notes" : i ? `twitch:${i}` : "regular";
+  const tokens = Array.from({ length: 7 }, () => randomBytes(32).toString("hex"));
   const request = async (server, user, path, body) => readJson(await fetch(server.base + path, {
     method: body ? "POST" : "GET",
     headers: { authorization: "Bearer " + tokens[user], "content-type": "application/json" },
@@ -50,7 +52,7 @@ export default async function run() {
     return sql(`INSERT INTO usage_ledger
       (entry_id, account_id, request_id, idempotency_key, kind, reservation_id, operation,
        model, units, amount_micro_cents, reason, created_at_ms)
-      VALUES ('${id}', 'twitch:${user}', '${id}', '${id}', 'reserve', '${id}',
+      VALUES ('${id}', '${accountId(user)}', '${id}', '${id}', 'reserve', '${id}',
       'llm.complete', 'deepseek-v4.1-flash', 1, ${amount}, 'beta_go', ${time})`);
   };
 
@@ -58,11 +60,11 @@ export default async function run() {
     const paused = await start();
     const now = Date.now();
     await sql(tokens.map((token, i) => {
-      const account = i ? `twitch:${i}` : "regular";
+      const account = accountId(i);
       const hash = createHash("sha256").update(token).digest("hex");
       return `INSERT INTO accounts (id,plan,subscription_status,created_at_ms,updated_at_ms)
         VALUES ('${account}','pro','active',${now},${now});
-        ${i ? `INSERT INTO beta_invites (code_hash,account_id,twitch_login,claimed_at_ms)
+        ${account.startsWith("twitch:") ? `INSERT INTO beta_invites (code_hash,account_id,twitch_login,claimed_at_ms)
           VALUES ('${hash}','${account}','tester${i}',${now});` : ""}
         INSERT INTO sessions (id,account_id,token_hash,created_at_ms,expires_at_ms)
         VALUES ('${randomUUID()}','${account}','${hash}',${now},${now + 3600000});`;
@@ -125,7 +127,45 @@ export default async function run() {
     assert.deepEqual(shared.map(r => r.status).sort(), [200, 402]);
     assert.equal((await call(a, 4)).status, 402);
     assert.equal((await daily(b, 4)).sharedLimit, held + 7000);
+    const notes = (content = "Public PR notes") => ({
+      requestId: randomUUID(), idempotencyKey: randomUUID(), operation: "llm.complete",
+      model: "default", maxTokens: 4096,
+      input: { _tag: "llm.complete", messages: [{ role: "system", content: "Translate" }, { role: "user", content }] },
+    });
+    const translate = (server, body = notes()) => request(server, service, "/v2/gateway/llm/complete", body);
+    for (const route of ["/v1/account", "/v1/auth/session", "/v1/gateway/usage", "/v1/quota"]) {
+      assert.equal((await request(a, service, route)).status, 401, route);
+    }
+    for (const route of ["/v1/gateway", "/v1/gateway/llm/complete", "/v1/gateway/tts/speak"]) {
+      assert.equal((await request(a, service, route, notes())).status, 401, route);
+    }
+    assert.equal((await translate(paused)).status, 503);
+    assert.equal((await translate(killed)).status, 503);
+    assert.equal((await translate(a)).status, 402, "shared daily cap");
     await sql("UPDATE beta_daily_limits SET shared_limit = DEFAULT");
+    const translation = notes();
+    const { input } = translation;
+    for (const patch of [
+      { maxTokens: 4097 }, { maxTokens: undefined },
+      { input: { ...input, tools: tool.input.tools } },
+      { input: { ...input, messages: input.messages.slice(1) } },
+      { input: { ...input, messages: [input.messages[0], { role: "assistant", content: "hello" }] } },
+      { input: { ...input, messages: [input.messages[0], { ...input.messages[1], toolCallId: "x" }] } },
+    ]) {
+      assert.equal((await translate(a, { ...translation, ...patch })).status, 400);
+    }
+    const tester = await daily(a, 4);
+    const translated = await translate(a, translation);
+    assert.equal(translated.status, 200);
+    assert.match(translated.body.output.text, /fake completion/);
+    const { inputTokens, outputTokens } = translated.body.usage;
+    assert.equal((await translate(a, translation)).status, 200);
+    assert.deepEqual(await daily(b, 4), {
+      ...tester, sharedUsed: tester.sharedUsed + inputTokens + outputTokens,
+    });
+    assert.equal((await translate(b, notes("cache_no_prompt"))).status, 200);
+    assert((await daily(a, 4)).sharedUsed > tester.sharedUsed + 8192);
+    assert.equal((await translate(a, notes("x".repeat(50000)))).status, 402, "service daily cap");
     const beforeFailure = (await daily(a, 3)).used;
     const beforeSpend = await spend(3);
     const ambiguous = await request(a, 3, "/v2/gateway/llm/complete", {
@@ -143,6 +183,11 @@ export default async function run() {
     assert(retained > beforeSpend);
     assert((await daily(b, 3)).used > beforeFailure + 4096);
     const startMs = cycleStart(new Date(now));
+    const [cost] = await db`SELECT sum(amount_micro_cents)::int AS spent FROM usage_ledger
+      WHERE account_id = ${accountId(service)} AND kind = 'settle'`;
+    assert(cost.spent > 4096 * 120);
+    await seed(service, 20000000 - cost.spent, startMs);
+    assert.equal((await translate(b)).status, 402, "service monthly cap");
     await seed(1, 100000000, startMs - 1);
     assert.equal((await request(a, 1, "/v1/quota")).body.spendUsedCents, 0);
     await seed(1, 99800000, startMs);
@@ -163,7 +208,7 @@ export default async function run() {
     assert.equal(ok.status, 200);
     const charged = await spend(2);
     assert.equal(charged - beforeOk, ok.body.usage.inputTokens * 30 + ok.body.usage.outputTokens * 120);
-    await seed(2, 99900000 - charged, startMs);
+    await seed(2, 99900000 - 20000000 - charged, startMs);
     await seed(3, 100000000 - retained, startMs);
     const global = await Promise.all([call(a, 4), call(b, 5)]);
     assert.deepEqual(global.map(r => r.status).sort(), [200, 402]);

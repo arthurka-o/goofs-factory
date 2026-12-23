@@ -175,6 +175,18 @@ struct SessionList {
 
 /// Resolves the bearer token to a live session and its account.
 pub async fn require_session(state: &AppState, headers: &HeaderMap) -> Result<Session, ApiError> {
+    let session = require_completion_session(state, headers).await?;
+    if session.account_id == crate::gateway::beta::RELEASE_NOTES {
+        return Err(ApiError::unauthorized());
+    }
+    Ok(session)
+}
+
+/// The v2 completion route also accepts the release job's bearer.
+pub(crate) async fn require_completion_session(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<Session, ApiError> {
     let token = bearer(headers).ok_or_else(ApiError::unauthorized)?;
     if !is_token(token) {
         return Err(ApiError::unauthorized());

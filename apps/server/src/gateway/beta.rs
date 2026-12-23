@@ -4,14 +4,42 @@ use super::{
 };
 
 // Go Flash: $100/month, $0.15/$0.60 per million tokens. Always budget the 2x peak rate.
-pub(super) const USER_LIMIT: i64 = 100_000_000;
+pub(crate) const RELEASE_NOTES: &str = "service:release-notes";
+const USER_LIMIT: i64 = 100_000_000;
 const SHARED_LIMIT: i64 = 3 * USER_LIMIT;
 const INPUT_PRICE: i64 = 30;
 const OUTPUT_PRICE: i64 = 120;
 
 pub(crate) fn account(id: &str) -> bool {
-    id.strip_prefix("twitch:")
-        .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+    id == RELEASE_NOTES
+        || id
+            .strip_prefix("twitch:")
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+}
+
+pub(super) fn monthly_limit(id: &str) -> i64 {
+    if id == RELEASE_NOTES {
+        20_000_000
+    } else {
+        USER_LIMIT
+    }
+}
+
+pub(super) fn release_request(request: &GatewayRequest) -> bool {
+    use goofs_protocol::GatewayMessageRole::{System, User};
+
+    let GatewayInput::LlmComplete {
+        messages,
+        tools: None,
+    } = &request.input
+    else {
+        return false;
+    };
+    matches!(request.max_tokens, Some(1..=4096))
+        && matches!(messages.as_slice(), [system, user] if system.role == System && user.role == User)
+        && messages.iter().all(|m| {
+            m.tool_calls.is_none() && m.tool_call_id.is_none() && !m.content.trim().is_empty()
+        })
 }
 
 const DAY_MS: i64 = 86_400_000;
@@ -41,7 +69,7 @@ pub(crate) async fn daily_tokens(
             FROM usage_ledger r LEFT JOIN usage_ledger s
               ON s.reservation_id = r.reservation_id AND s.kind = 'settle'
             WHERE r.kind = 'reserve' AND r.operation = 'llm.complete'
-              AND r.account_id ~ '^twitch:[0-9]+$'
+              AND (r.account_id ~ '^twitch:[0-9]+$' OR r.account_id = $4)
               AND r.created_at_ms >= $1 AND r.created_at_ms < $2
          )
          SELECT coalesce(sum(tokens) FILTER (WHERE account_id = $3),0)::bigint,
@@ -50,13 +78,17 @@ pub(crate) async fn daily_tokens(
                          (SELECT user_limit FROM beta_daily_limits)),
                 (SELECT shared_limit FROM beta_daily_limits)
          FROM charges",
-            &[&start, &end, &id],
+            &[&start, &end, &id, &RELEASE_NOTES],
         )
         .await?;
     Ok(DailyTokens {
         used: row.get(0),
         shared_used: row.get(1),
-        limit: row.try_get(2)?,
+        limit: if id == RELEASE_NOTES {
+            64_000
+        } else {
+            row.try_get(2)?
+        },
         shared_limit: row.try_get(3)?,
         resets_at_ms: end,
     })
@@ -147,7 +179,7 @@ pub(super) async fn reserve(
         return Ok(ReserveOutcome::DailyLimit);
     }
     let used = spend(&tx, &state.config, id, now).await?;
-    if amount > USER_LIMIT - used.user || amount > SHARED_LIMIT - used.shared {
+    if amount > monthly_limit(id) - used.user || amount > SHARED_LIMIT - used.shared {
         return Ok(ReserveOutcome::OverQuota);
     }
     let reservation = Reservation {
