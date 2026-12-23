@@ -24,6 +24,7 @@ const MAX_FAKE_BODY: usize = 1024 * 1024;
 /// The routes mounted only when test mode is on.
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
+        .route("/test/beta/invites", post(beta_invites))
         .route("/test/kill-switch", post(kill_switch))
         .route("/test/usage/caps", post(usage_caps))
         .route("/test/auth/sessions/expire", post(expire_sessions))
@@ -134,6 +135,32 @@ fn require_test_key(state: &AppState, headers: &HeaderMap) -> Result<(), ApiErro
     } else {
         Err(ApiError::unauthorized())
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum BetaControl {
+    Seed(String),
+    Revoke(String),
+}
+
+async fn beta_invites(
+    State(state): State<Arc<AppState>>,
+    req: Request,
+) -> Result<Json<u64>, ApiError> {
+    require_test_key(&state, req.headers())?;
+    let control = read_json(req, 512).await?;
+    let conn = state.db.conn().await?;
+    let count = match control {
+        BetaControl::Seed(hash) => conn.client().execute(
+            "INSERT INTO beta_invites (code_hash) VALUES ($1)", &[&hash],
+        ).await?,
+        BetaControl::Revoke(id) => conn.client().execute(
+            "UPDATE beta_invites SET revoked_at_ms = $2 WHERE account_id = $1 AND revoked_at_ms IS NULL",
+            &[&id, &now_ms()],
+        ).await?,
+    };
+    Ok(Json(count))
 }
 
 async fn expire_sessions(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {

@@ -493,6 +493,22 @@ impl AuthAuthorizeResponse {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct BetaTwitchRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invite_code: Option<String>,
+}
+
+impl BetaTwitchRequest {
+    pub fn validate(&self) -> Result<(), ContractError> {
+        if let Some(value) = &self.invite_code {
+            check_string(value, "inviteCode", 1, 256)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AuthTokenRequest {
     pub code: String,
     pub code_verifier: String,

@@ -81,6 +81,8 @@ pub struct Config {
     pub bind_addr: SocketAddr,
     pub app_public_url: Option<String>,
     pub kill_switch: bool,
+    pub beta_twitch_client_id: Option<String>,
+    pub test_twitch_port: Option<u16>,
     pub test_mode: bool,
     pub test_control_key: Option<String>,
     pub test_account_email: String,
@@ -271,6 +273,15 @@ impl Config {
             app_public_url,
             kill_switch: boolean("KILL_SWITCH", "--kill-switch", false)?,
             test_mode,
+            beta_twitch_client_id: optional("BETA_TWITCH_CLIENT_ID", ""),
+            test_twitch_port: if test_mode {
+                optional("TEST_TWITCH_PORT", "")
+                    .map(|value| parse_i64("TEST_TWITCH_PORT", &value, 1, 65535))
+                    .transpose()?
+                    .map(|port| port as u16)
+            } else {
+                None
+            },
             test_control_key: optional("TEST_CONTROL_KEY", ""),
             test_account_email: optional("TEST_ACCOUNT_EMAIL", "")
                 .unwrap_or_else(|| "test@goofs.local".to_string()),

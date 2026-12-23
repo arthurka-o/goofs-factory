@@ -196,6 +196,10 @@ export const AuthAuthorizeResponse = Schema.Struct({
   codeChallenge: BoundedString(128),
 }).annotate({ identifier: "AuthAuthorizeResponse" })
 
+export const BetaTwitchRequest = Schema.Struct({
+  inviteCode: Optional(BoundedString(256)),
+}).annotate({ identifier: "BetaTwitchRequest" })
+
 /** Exchange of an authorization code for a session. */
 export const AuthTokenRequest = Schema.Struct({
   code: BoundedString(512),
