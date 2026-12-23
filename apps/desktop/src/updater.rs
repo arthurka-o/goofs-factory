@@ -21,7 +21,13 @@ pub enum Status {
 mod native;
 
 static STATUS: Mutex<Status> = Mutex::new(Status::Disabled);
-static WORKER: OnceLock<mpsc::SyncSender<bool>> = OnceLock::new();
+enum Check {
+    Automatic,
+    Focus,
+    Manual,
+}
+
+static WORKER: OnceLock<mpsc::SyncSender<Check>> = OnceLock::new();
 #[cfg(windows)]
 type Backend = rune_update::windows::WindowsPlatform;
 #[cfg(not(windows))]
@@ -43,7 +49,7 @@ pub fn start(profile: &Path) {
             return;
         };
         let (tx, rx) = mpsc::sync_channel(1);
-        let _ = tx.try_send(false);
+        let _ = tx.try_send(Check::Automatic);
         if WORKER.set(tx).is_err() {
             return;
         }
@@ -58,23 +64,30 @@ pub fn start(profile: &Path) {
                     return;
                 };
                 let _ = PLATFORM.set(platform.clone());
+                let mut last = std::time::SystemTime::now();
                 loop {
-                    let manual = match rx.recv_timeout(interval) {
-                        Ok(manual) => manual,
-                        Err(mpsc::RecvTimeoutError::Timeout) => false,
+                    let elapsed = last.elapsed().unwrap_or(interval);
+                    let trigger = match rx.recv_timeout(interval.saturating_sub(elapsed)) {
+                        Ok(Check::Focus) if last.elapsed().is_ok_and(|age| age < interval / 2) => {
+                            continue;
+                        }
+                        Ok(trigger) => trigger,
+                        Err(mpsc::RecvTimeoutError::Timeout) => Check::Automatic,
                         Err(mpsc::RecvTimeoutError::Disconnected) => return,
                     };
                     {
                         let mut status = state();
                         if matches!(*status, Status::Ready(_) | Status::Installing) {
+                            last = std::time::SystemTime::now();
                             continue;
                         }
                         *status = Status::Checking;
                     }
-                    if manual {
+                    if matches!(trigger, Check::Manual) {
                         platform.clear_last_apply_failure();
                     }
                     let next = stage(platform.as_ref()).unwrap_or_else(Status::Failed);
+                    last = std::time::SystemTime::now();
                     *state() = next;
                 }
             });
@@ -86,11 +99,19 @@ pub fn start(profile: &Path) {
     let _ = profile;
 }
 
+pub fn on_focus() {
+    request(Check::Focus);
+}
+
 pub fn check() {
+    request(Check::Manual);
+}
+
+fn request(trigger: Check) {
     if matches!(status(), Status::Idle | Status::Current | Status::Failed(_))
         && let Some(worker) = WORKER.get()
     {
-        let _ = worker.try_send(true);
+        let _ = worker.try_send(trigger);
     }
 }
 
