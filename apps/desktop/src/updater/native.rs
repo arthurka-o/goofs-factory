@@ -36,6 +36,7 @@ pub(super) fn config() -> Option<UpdaterConfig> {
             ..Default::default()
         });
     config.app_slug = APP.into();
+    config.check_interval = std::time::Duration::from_secs(60);
     config.install_on_quit = true;
     config.prewarm = false;
     config.validate().ok()?;

@@ -5,6 +5,7 @@ import { createReadStream, cpSync, existsSync, mkdtempSync, readFileSync, rmSync
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { assert, waitFor } from "./lib/util.mjs";
 
 const origin = "http://127.0.0.1:39574/";
@@ -29,6 +30,7 @@ function build(dir) {
     command(process.execPath, ["scripts/package-desktop.mjs", "--bin", bin, "--out", out], env);
     cpSync(join(out, `GoofsFactory-${target.slice(6)}.AppImage`), join(dir, version + ".AppImage"));
   }
+  writeFileSync(join(dir, "current.json"), sign("sign", "0.2.0", "1", origin, `${target}=${dir}/0.2.0.AppImage`));
   writeFileSync(join(dir, "beta.json"), sign("sign", "0.2.1", "2", origin, `${target}=${dir}/0.2.1.AppImage`));
 }
 
@@ -37,7 +39,8 @@ async function exercise() {
     PATH: "/tools/bin:/usr/bin", LD_LIBRARY_PATH: "/tools/lib", DISPLAY: ":92", HOME: "/case", TMPDIR: "/case", XDG_RUNTIME_DIR: "/case",
     APPIMAGE_EXTRACT_AND_RUN: "1", GOOFS_FILE_SECRETS: "1", XDG_DATA_HOME: "/case/data",
   };
-  const manifest = JSON.parse(readFileSync("beta.json"));
+  let manifest = readFileSync("current.json");
+  let checks = 0;
   const app = "/case/0.2.0.AppImage";
   const profile = "data/goofs-factory-beta/profile/";
   const read = name => JSON.parse(readFileSync(profile + name));
@@ -45,7 +48,10 @@ async function exercise() {
   const x = (...args) => command("xdotool", args, env);
   const xserver = spawn("Xvfb", [env.DISPLAY, "-screen", "0", "1280x800x24", "-nolisten", "tcp", "-noreset"], { env });
   const server = createServer((req, res) => {
-    if (req.url === "/beta.json") return res.end(JSON.stringify(manifest));
+    if (req.url === "/beta.json") {
+      checks++;
+      return res.end(manifest);
+    }
     if (req.url !== "/0.2.1.AppImage") return res.writeHead(404).end();
     createReadStream("0.2.1.AppImage").pipe(res);
   });
@@ -66,7 +72,16 @@ async function exercise() {
       identity ??= service.install_capability;
       assert(identity && service.install_capability === identity, "same profile");
       const marker = "data/goofs-factory-beta/Goofs/kept.txt";
-      if (phase === "busy") writeFileSync(marker, "keep");
+      if (phase === "busy") {
+        writeFileSync(marker, "keep");
+        await waitFor(() => checks === 1, { label: "startup check" });
+        // Allow the 1.5s bridge tick to paint the current-version footer on the fixed 1280×800 display.
+        await delay(2000);
+        assert(checks === 1 && !ready(), "opening the window did not double-check");
+        manifest = readFileSync("beta.json");
+        x("mousemove", "165", "777", "click", "1");
+        await waitFor(() => checks === 2, { timeout: 8000, label: "bottom-left manual check" });
+      }
       if (phase === "verify") {
         assert(readFileSync(marker, "utf8") === "keep", "preserved workspace");
         assert(existsSync(profile + "resources/0.2.1/sidecar.mjs"), "matching resources");

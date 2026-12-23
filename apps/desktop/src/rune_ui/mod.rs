@@ -1384,7 +1384,13 @@ fn on_key(state: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// The view of the window.
 fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
-    i18n::with_language(state.snapshot.profile.language, || app::view(state, cx))
+    i18n::with_language(state.snapshot.profile.language, || app::view(state, cx)).on_window_focus(
+        |_: &mut Ui, focused, _| {
+            if focused {
+                crate::updater::on_focus();
+            }
+        },
+    )
 }
 
 /// Starts the native window over the already initialized app state.

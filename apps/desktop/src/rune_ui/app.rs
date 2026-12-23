@@ -218,7 +218,8 @@ fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
         )
         .child(search);
     out = out.child(el().grow(1.0));
-    if !(state.screen == Screen::Settings && state.settings_page == SettingsPage::Updates)
+    if !layout.shows_sidebar()
+        && !(state.screen == Screen::Settings && state.settings_page == SettingsPage::Updates)
         && let Some(action) = update_button(state, pal)
     {
         out = out.child(action);
@@ -230,24 +231,26 @@ pub(super) fn update_button(state: &Ui, pal: &Pal) -> Option<El> {
     let crate::updater::Status::Ready(version) = &state.snapshot.update else {
         return None;
     };
-    let title = message("Restart to install {}?", &[version]);
+    Some(restart_button(pal, version))
+}
+
+fn restart_button(pal: &Pal, version: &str) -> El {
+    let title = message("Restart to install {}?", &[&version]);
     let detail =
         tr("Goofs Factory will close and reopen. Your goofs and settings stay on this device.")
             .to_owned();
     let confirm = tr("Restart now").to_owned();
-    Some(
-        button(pal, tr("Restart to update"))
-            .key("update-ready")
-            .on_press(move |s: &mut Ui| {
-                s.open_confirm(
-                    title.clone(),
-                    detail.clone(),
-                    confirm.clone(),
-                    "apply-update",
-                    super::Command::ApplyUpdate { restart: true },
-                );
-            }),
-    )
+    button(pal, tr("Restart to update"))
+        .key("update-ready")
+        .on_press(move |s: &mut Ui| {
+            s.open_confirm(
+                title.clone(),
+                detail.clone(),
+                confirm.clone(),
+                "apply-update",
+                super::Command::ApplyUpdate { restart: true },
+            );
+        })
 }
 
 fn compact_nav(state: &Ui, pal: &Pal) -> El {
@@ -492,6 +495,69 @@ fn integration_rows(state: &Ui) -> Vec<(&'static str, bool, SettingsPage)> {
     ]
 }
 
+fn update_footer(state: &Ui, pal: &Pal) -> El {
+    use crate::updater::Status;
+    let version = text(format!("v{}", state.snapshot.profile.version))
+        .font(UI_SMALL)
+        .color(pal.text_faint)
+        .shrink()
+        .min_w(0.)
+        .truncate();
+    let mut line = row()
+        .key("version")
+        .w_full()
+        .h(28.)
+        .px(4.)
+        .gap(6.)
+        .items_center()
+        .radius(ROW_RADIUS)
+        .child(version);
+    let status = &state.snapshot.update;
+    let label = match status {
+        Status::Disabled => return line,
+        Status::Checking => tr("Checking…"),
+        Status::Downloading => tr("Downloading…"),
+        Status::Installing => tr("Installing…"),
+        Status::Failed(_) => tr("Retry update"),
+        Status::Ready(next) => {
+            let action = restart_button(pal, next);
+            return col()
+                .w_full()
+                .gap(4.)
+                .child(
+                    line.child(el().grow(1.)).child(
+                        text(message("v{} ready", &[next]))
+                            .font(UI_SMALL)
+                            .color(pal.success_fg),
+                    ),
+                )
+                .child(action.key("sidebar-restart").w_full().justify_center());
+        }
+        Status::Idle | Status::Current => tr("Check updates"),
+    };
+    let active = matches!(status, Status::Idle | Status::Current | Status::Failed(_));
+    let ink = if active {
+        pal.text_accent
+    } else {
+        pal.text_muted
+    };
+    line = line
+        .child(el().grow(1.))
+        .child(icon_color(IconName::Refresh, 14., ink))
+        .child(text(label).font(UI_SMALL).color(ink));
+    if active {
+        line = line
+            .hover(pal.hover)
+            .press(pal.pressed)
+            .clickable(pal, label)
+            .on_press(|s: &mut Ui| {
+                crate::updater::check();
+                s.goto_settings(SettingsPage::Updates);
+            });
+    }
+    line
+}
+
 fn sidebar_footer(state: &Ui, pal: &Pal) -> El {
     let items = integration_rows(state);
     let connected = items.iter().filter(|(_, ok, _)| *ok).count();
@@ -593,14 +659,7 @@ fn sidebar_footer(state: &Ui, pal: &Pal) -> El {
                 )
                 .on_press(|s: &mut Ui| s.integrations_open = !s.integrations_open),
         )
-        .child(
-            text(format!("v{}", state.snapshot.profile.version))
-                .font(UI_SMALL)
-                .color(pal.text_faint)
-                .w_full()
-                .truncate()
-                .px(4.0),
-        );
+        .child(update_footer(state, pal));
     footer
 }
 
