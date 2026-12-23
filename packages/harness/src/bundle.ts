@@ -11,17 +11,6 @@ export interface BundleOutcome {
 
 const MAX_ERROR_LENGTH = 4000;
 
-export function relativeSpecifier(fromDir: string, target: string): string {
-  const parts = target.split("/");
-  const fromParts = fromDir.split("/");
-  let common = 0;
-  while (common < parts.length && common < fromParts.length && parts[common] === fromParts[common]) common++;
-  const up = fromParts.length - common;
-  const down = parts.slice(common);
-  const specifier = up > 0 ? "../".repeat(up) + down.join("/") : down.join("/");
-  return specifier.startsWith(".") ? specifier : "./" + specifier;
-}
-
 export async function bundleWithEsbuild(
   options: esbuild.BuildOptions,
   signal: AbortSignal,

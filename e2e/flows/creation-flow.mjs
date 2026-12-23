@@ -563,11 +563,13 @@ export function writeScripts(profile, creation, agent) {
   };
 }
 
-export function scoreBuildScripts(profile, delayMs) {
-  return writeScripts(profile, { interpret: [contractAnswer()], acceptance: [{ source: TWO_CHAT_TEST }] }, [{
+export function scoreBuildScripts(profile, delayMs, view) {
+  const contract = { ...contractAnswer(), viewerOverlay: !!view };
+  return writeScripts(profile, { interpret: [contract], acceptance: [{ source: TWO_CHAT_TEST }] }, [{
     delayMs,
     tool_calls: [
       { tool: "write_file", path: "logic.ts", content: FIXED_LOGIC },
+      ...(view ? [{ tool: "write_file", path: "view.tsx", content: view }] : []),
       { tool: "finish", summary: "built the counter", caveats: [] },
     ],
   }]);

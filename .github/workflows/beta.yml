@@ -146,6 +146,9 @@ jobs:
           $zip = "$env:RUNNER_TEMP\resources.zip"
           node scripts/package-resources.mjs --out $zip
           "GOOFS_UPDATE_RESOURCES=$zip" >> $env:GITHUB_ENV
+          # A clean Windows install lacks the Visual C++ runtime present on hosted runners.
+          "CARGO_BUILD_TARGET=x86_64-pc-windows-msvc" >> $env:GITHUB_ENV
+          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-C target-feature=+crt-static" >> $env:GITHUB_ENV
       - if: runner.os == 'Linux'
         name: Install Linux build and smoke dependencies
         run: |
@@ -159,7 +162,10 @@ jobs:
           if (!(Test-Path $nsis)) { choco install nsis -y --no-progress }
           $dir = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\assets").FullName
           $setup = "$dir\Goofs-Factory-Beta.exe"
-          $binary = Get-Item -ErrorAction Stop target\release\goofs-factory.exe
+          $binary = Get-Item -ErrorAction Stop target\x86_64-pc-windows-msvc\release\goofs-factory.exe
+          $imports = & llvm-readobj --coff-imports $binary.FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($imports -match 'Name: (VCRUNTIME|MSVCP|CONCRT)14') { throw 'Windows runtime dependency' }
           & $nsis /V2 /DEMBEDDED_RESOURCES "/DPACKAGE=$($binary.DirectoryName)" "/DOUTPUT=$setup" packaging\windows-beta.nsi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $install = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
@@ -168,6 +174,21 @@ jobs:
           if ((Get-FileHash $exe).Hash -ne (Get-FileHash $binary.FullName).Hash) { throw 'Installer mismatch' }
           Copy-Item $exe "$dir\Goofs-Factory-Beta.bin"
           node e2e/beta-package.mjs "$exe"
+      - if: runner.os == 'Windows'
+        name: Run bundled and generated goofs with the embedded Windows resources
+        timeout-minutes: 25
+        run: |
+          pnpm exec playwright install --only-shell chromium
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # The installer and OTA binary are already isolated in assets. Reuse release dependencies and the same zip.
+          Remove-Item Env:GOOFS_BETA_URL
+          Remove-Item Env:GOOFS_CHROMIUM, Env:GOOFS_BROWSER, Env:PLAYWRIGHT_BROWSERS_PATH -ErrorAction SilentlyContinue
+          cargo build --locked --release -p goofs-desktop --bin goofs-factory --features headless,test-tooling
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:GOOFS_DESKTOP_BIN = "$env:RUNNER_TEMP\goofs-test.exe"
+          Copy-Item -ErrorAction Stop target\x86_64-pc-windows-msvc\release\goofs-factory.exe $env:GOOFS_DESKTOP_BIN
+          $env:GOOFS_E2E_NO_BUILD = '1'
+          node e2e/run.mjs beta-goofs
       - if: runner.os == 'Linux'
         name: Package and launch the Linux beta
         env:

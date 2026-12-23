@@ -1,9 +1,9 @@
 import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import ts from "typescript";
 
 import { parseSource } from "./ast";
-import { bundleWithEsbuild, relativeSpecifier } from "./bundle";
+import { bundleWithEsbuild } from "./bundle";
 import { SidecarError } from "./errors";
 import { fingerprint, sha256 } from "./hash";
 import { workspaceResolverPlugin } from "./esbuildResolve";
@@ -183,11 +183,11 @@ export async function bundleView(
   }
 
   const primitivesImport = workspace.primitives
-    ? 'import * as primitives from "' + relativeSpecifier(dirname(viewFile), workspace.primitives.entry) + '";'
+    ? 'import * as primitives from "@goofs/overlay-primitives";'
     : "";
   const primitivesRef = workspace.primitives ? "primitives.mountView" : "undefined";
 
-  const entry = VIEW_ENTRY.replace("__GOOF_VIEW__", relativeSpecifier(dirname(viewFile), viewFile))
+  const entry = VIEW_ENTRY.replace("__GOOF_VIEW__", "./" + basename(viewFile))
     .replace("__GOOF_PRIMITIVES_IMPORT__", primitivesImport)
     .replace("__GOOF_PRIMITIVES__", primitivesRef);
 
