@@ -279,12 +279,14 @@ impl Ui {
         });
     }
     /// Builds the window state around a started bridge.
-    pub fn new(bridge: Bridge) -> Self {
+    pub fn new(bridge: Bridge, language: i18n::Language) -> Self {
+        let mut snapshot = Snapshot::default();
+        snapshot.profile.language = language;
         Self {
             #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
             preview: preview::Preview::default(),
             bridge,
-            snapshot: Snapshot::default(),
+            snapshot,
             screen: Screen::Dashboard,
             workspace: Workspace::Rehearse,
             show_live_chat: false,
@@ -1432,14 +1434,18 @@ pub async fn run_native(state: AppState, args: Vec<String>) -> Result<()> {
     let entered_ms = crate::storage::now_ms();
     let state_for_ctx = state.clone();
     // The view model opens on a worker thread; the window thread never touches the database.
-    let ctx = tokio::task::spawn_blocking(move || CoreCtx::from_state(&state_for_ctx))
-        .await
-        .context("the view context did not open")?;
+    let (ctx, language) = tokio::task::spawn_blocking(move || {
+        let ctx = CoreCtx::from_state(&state_for_ctx);
+        let language = ctx.language();
+        (ctx, language)
+    })
+    .await
+    .context("the view context did not open")?;
     if !ctx.test_mode {
         crate::updater::start(&ctx.paths.root);
     }
     let bridge = Bridge::start(&tokio::runtime::Handle::current(), state, ctx);
-    let state = Ui::new(bridge);
+    let state = Ui::new(bridge, language);
     #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
     let visible = state.preview.visible.clone();
     let spec = AppSpec {

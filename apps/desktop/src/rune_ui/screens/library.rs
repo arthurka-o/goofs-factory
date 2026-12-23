@@ -39,6 +39,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
             query.is_empty()
                 || goof.name.to_lowercase().contains(&query)
                 || goof.description.to_lowercase().contains(&query)
+                || goof.display_description().to_lowercase().contains(&query)
         })
         .partition(|(_, goof)| goof.origin == "workspace");
     let matching_curated: Vec<(usize, &CuratedRow)> = state
@@ -228,7 +229,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                         &CardData {
                             id: goof.id.clone(),
                             name: goof.name.clone(),
-                            description: cards::snippet(&goof.description, 78),
+                            description: cards::snippet(goof.display_description(), 78),
                             version: goof.version.clone(),
                             label,
                             tone,
@@ -392,11 +393,11 @@ fn import_card(state: &Ui, pal: &Pal, pending: &ImportRow) -> El {
     if !pending.version.is_empty() {
         out = out.child(key_value(pal, tr("Version"), &pending.version));
     }
-    out = out.child(key_value(pal, tr("Signature"), &pending.signature));
+    out = out.child(key_value(pal, tr("Signature"), tr(&pending.signature)));
     out = out.child(key_value(
         pal,
         tr("Checks"),
-        if pending.ok { "passed" } else { "failed" },
+        tr(if pending.ok { "passed" } else { "failed" }),
     ));
     if !pending.integrations.is_empty() {
         out = out.child(section(pal, tr("INTEGRATIONS")));
@@ -430,8 +431,6 @@ fn import_card(state: &Ui, pal: &Pal, pending: &ImportRow) -> El {
         }
     }
     let session = pending.session_id.clone();
-    let pending_name = pending.name.clone();
-    let pending_id = pending.goof_id.clone();
     let existing = pending.existing;
     let approve_decision = if existing {
         "replace_archive"
@@ -447,8 +446,10 @@ fn import_card(state: &Ui, pal: &Pal, pending: &ImportRow) -> El {
     let decline_key = format!("import-decide:{session}:decline");
     let session_approve = session.clone();
     let session_decline = session.clone();
-    let name = pending_name.clone();
-    let goof_id = pending_id.clone();
+    let replace_warning = message(
+        "{name} ({goof_id}) is replaced in the workspace. A backup is kept for rollback.",
+        &[&pending.name, &pending.goof_id],
+    );
     let buttons = row()
         .w_full()
         .min_w(0.0)
@@ -461,7 +462,7 @@ fn import_card(state: &Ui, pal: &Pal, pending: &ImportRow) -> El {
                     if existing {
                         s.open_confirm(
                             tr("Replace the installed goof?"),
-                            message("{name} ({goof_id}) is replaced in the workspace. A backup is kept for rollback.", &[&name, &goof_id]),
+                            replace_warning.clone(),
                             tr("Confirm replace"),
                             approve_key.clone(),
                             Command::ImportDecide {
@@ -478,8 +479,7 @@ fn import_card(state: &Ui, pal: &Pal, pending: &ImportRow) -> El {
                             },
                         );
                     }
-                },
-            ),
+                }),
         )
         .child(
             neutral_button_state(pal, tr("Decline"), state.is_pending(&decline_key))
@@ -581,13 +581,13 @@ fn manage_actions(state: &Ui, pal: &Pal, goof: &GoofRow, instance: Option<&Insta
     );
     if goof.origin == "workspace" && !goof.read_only {
         let delete_id = goof.id.clone();
-        let name = goof.name.clone();
+        let delete_title = message("Delete {name}?", &[&goof.name]);
         let delete_key = format!("delete:{}", goof.id);
         actions = actions.child(
             neutral_button_state(pal, tr("Delete"), state.is_pending(&delete_key)).on_press(
                 move |s: &mut Ui| {
                     s.open_confirm(
-                        message("Delete {name}?", &[&name]),
+                        delete_title.clone(),
                         tr("The workspace goof and its files are removed. Exported packages are not affected."),
                         tr("Confirm delete"),
                         format!("delete:{}", delete_id),
@@ -692,6 +692,7 @@ fn media_library(state: &Ui, pal: &Pal) -> El {
                     &[&affected],
                 ));
             }
+            let remove_title = message("Remove {name}?", &[&name]);
             line = line
                 .child(
                     text(label)
@@ -714,7 +715,7 @@ fn media_library(state: &Ui, pal: &Pal) -> El {
                         .label(message("Remove {name}", &[&name]))
                         .on_press(move |s: &mut Ui| {
                             s.open_confirm(
-                                message("Remove {name}?", &[&name]),
+                                remove_title.clone(),
                                 warning.clone(),
                                 tr("Remove copy"),
                                 "media-edit",

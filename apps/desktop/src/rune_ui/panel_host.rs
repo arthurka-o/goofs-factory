@@ -16,6 +16,7 @@ use crate::goofs::panel::{
 };
 
 use super::Ui;
+use super::i18n::{message, tr};
 use super::model::CoreCtx;
 use super::panel_actions::{self, ActionLayout, ActionStyle, ActionTemplate, PanelShortcut};
 use super::theme::{
@@ -46,10 +47,10 @@ impl PanelHostStatus {
     /// The label the studio shows.
     pub fn label(self) -> &'static str {
         match self {
-            PanelHostStatus::Active => "Contributing",
-            PanelHostStatus::Inactive => "Not applied",
-            PanelHostStatus::Rejected => "Rejected",
-            PanelHostStatus::Empty => "No panel",
+            PanelHostStatus::Active => tr("Contributing"),
+            PanelHostStatus::Inactive => tr("Not applied"),
+            PanelHostStatus::Rejected => tr("Rejected"),
+            PanelHostStatus::Empty => tr("No panel"),
         }
     }
 
@@ -571,7 +572,7 @@ impl<'a> RenderCtx<'a> {
         if items.is_empty() {
             let empty = self
                 .text_value(node, "empty")
-                .unwrap_or_else(|| "Nothing here".into());
+                .unwrap_or_else(|| tr("Nothing here").into());
             return out.child(text(empty).font(UI).color(self.pal.text_muted));
         }
         let mut seen = std::collections::HashSet::new();
@@ -581,7 +582,8 @@ impl<'a> RenderCtx<'a> {
                 .and_then(Value::as_str)
                 .filter(|id| !id.trim().is_empty() && id.len() <= 128 && seen.insert(*id))
             else {
-                return text("Each row needs a unique short text ID.").color(self.pal.danger_fg);
+                return text(tr("Each row needs a unique short text ID."))
+                    .color(self.pal.danger_fg);
             };
             let scope = RenderCtx {
                 bindings: Bindings {
@@ -599,7 +601,7 @@ impl<'a> RenderCtx<'a> {
         }
         if items.len() > max {
             out = out.child(
-                text(format!("Showing {max} of {}", items.len()))
+                text(message("Showing {max} of {}", &[&max, &items.len()]))
                     .font(UI_SMALL)
                     .color(self.pal.text_muted),
             );
@@ -917,7 +919,7 @@ impl<'a> RenderCtx<'a> {
                     element = self.press(node, element, payload);
                 }
                 if let Some(shortcut) = shortcut {
-                    element = element.description(format!("Shortcut {}", shortcut.label));
+                    element = element.description(message("Shortcut {}", &[&shortcut.label]));
                 }
                 element
             }
@@ -1043,7 +1045,7 @@ impl<'a> RenderCtx<'a> {
                 let placeholder = self
                     .text_value(node, "placeholder")
                     .or_else(|| self.prop_text(node, "value"))
-                    .unwrap_or_else(|| "Value".to_string());
+                    .unwrap_or_else(|| tr("Value").to_string());
                 let key = match self.target {
                     PanelTarget::Live(id) => format!("live.{}:{id}:{}", self.panel_id, node.id),
                     PanelTarget::Rehearsal(id) => format!("practice.{id}:{}", node.id),
@@ -1052,7 +1054,7 @@ impl<'a> RenderCtx<'a> {
                 let edit_key = key.clone();
                 let mut field =
                     super::widgets::field(pal, edit, &placeholder).label(if label.is_empty() {
-                        "Panel value".to_string()
+                        tr("Panel value").to_string()
                     } else {
                         label.clone()
                     });
@@ -1081,8 +1083,8 @@ impl<'a> RenderCtx<'a> {
                         .border(1.0, pal.border_base)
                         .hover(pal.hover)
                         .press(pal.pressed)
-                        .child(text("Set").font(UI_SMALL).color(pal.text))
-                        .clickable(pal, "Set")
+                        .child(text(tr("Set")).font(UI_SMALL).color(pal.text))
+                        .clickable(pal, tr("Set"))
                         .on_press(move |s: &mut Ui| {
                             let value = s.panel_input_text(&read_key);
                             s.dispatch_panel_action(
@@ -1185,7 +1187,7 @@ impl<'a> RenderCtx<'a> {
                 if items.is_empty() {
                     let empty = self
                         .text_value(node, "empty")
-                        .unwrap_or_else(|| "Nothing here".to_string());
+                        .unwrap_or_else(|| tr("Nothing here").to_string());
                     out = out.child(text(empty).font(UI).color(pal.text_muted));
                 }
                 for item in items {

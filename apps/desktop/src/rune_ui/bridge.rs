@@ -28,6 +28,7 @@ use crate::integrations::twitch::{
 };
 use crate::storage::{TwitchTokenMeta, now_ms};
 
+use super::i18n::{self, message};
 use super::model::{
     self, CandidatePreviewStateRow, CandidateRow, CoreCtx, CreationItemRow, CreationRow,
     CuratedRow, ExtensionRow, Focus, GoofRow, ImportRow, KEY_LLM_BUDGET, KEY_OBS_MODE, KEY_OBS_URL,
@@ -1152,7 +1153,7 @@ impl Worker {
                 self.invalidate();
                 vec![Notice::info(
                     "TTS download started",
-                    format!("{} · {} MB", spec.name, spec.size_mb),
+                    message("{} · {} MB", &[&spec.name, &spec.size_mb]),
                 )]
             }
             Err(error) => vec![Notice::error(
@@ -1182,7 +1183,10 @@ impl Worker {
                         .unwrap_or_else(|| model_id.clone());
                     notices.push(Notice::success(
                         "TTS model installed",
-                        format!("{name} · download complete · goofs now speak with it"),
+                        message(
+                            "{name} · download complete · goofs now speak with it",
+                            &[&name],
+                        ),
                     ));
                 }
                 Err(error) => notices.push(Notice::error("The TTS model was not installed", error)),
@@ -1198,7 +1202,7 @@ impl Worker {
         if !crate::integrations::local_tts::is_installed(&self.ctx.paths.root, spec) {
             return vec![Notice::error(
                 "The TTS model is not installed",
-                format!("Download {} first", spec.name),
+                message("Download {} first", &[&spec.name]),
             )];
         }
         let stored = self
@@ -1215,7 +1219,7 @@ impl Worker {
                 self.invalidate();
                 vec![Notice::success(
                     "TTS model selected",
-                    format!("{} · goofs now speak with it", spec.name),
+                    message("{} · goofs now speak with it", &[&spec.name]),
                 )]
             }
             Err(error) => vec![Notice::error(
@@ -1627,7 +1631,7 @@ impl Worker {
         match agent.approve(id, allow, Some("user".to_string())) {
             Ok(turn) => vec![Notice::success(
                 if allow { "Approved" } else { "Denied" },
-                format!("{} · {} pending", id, turn.pending.len()),
+                message("{} · {} pending", &[&id, &turn.pending.len()]),
             )],
             Err(error) => vec![Notice::error("The decision failed", error.to_string())],
         }
@@ -2194,7 +2198,10 @@ impl Worker {
                     "Authorize Goofs Factory in the browser; this window connects when Twitch redirects back."
                         .to_string()
                 } else {
-                    format!("Open this URL in a browser: {authorize_url}")
+                    message(
+                        "Open this URL in a browser: {authorize_url}",
+                        &[&authorize_url],
+                    )
                 };
                 vec![Notice::info("Authorize Twitch in the browser", detail)]
             }
@@ -2202,7 +2209,7 @@ impl Worker {
             Err(error) => {
                 let mut notices = vec![Notice::info(
                     "Using the device code flow",
-                    format!("Loopback redirect unavailable: {error}"),
+                    message("Loopback redirect unavailable: {error}", &[&error]),
                 )];
                 notices.extend(self.twitch_device_code(&identity));
                 notices
@@ -2482,7 +2489,7 @@ impl Worker {
                     "Sign in through the browser; this window connects when the server redirects back."
                         .to_string()
                 } else {
-                    format!("Open this URL in a browser: {url}")
+                    message("Open this URL in a browser: {url}", &[&url])
                 };
                 vec![Notice::info("Sign in to your account", detail)]
             }
@@ -2592,12 +2599,15 @@ impl Worker {
                 if errors > 0 {
                     vec![Notice::info(
                         "Curated library synced",
-                        format!("{cached} artifacts cached, {errors} failed verification"),
+                        message(
+                            "{cached} artifacts cached, {errors} failed verification",
+                            &[&cached, &errors],
+                        ),
                     )]
                 } else {
                     vec![Notice::success(
                         "Curated library synced",
-                        format!("{cached} artifacts cached"),
+                        message("{cached} artifacts cached", &[&cached]),
                     )]
                 }
             }
@@ -2673,7 +2683,7 @@ impl Worker {
                 self.invalidate();
                 vec![Notice::success(
                     "Goof forked",
-                    format!("{} · from {goof_id}", outcome.id),
+                    message("{} · from {goof_id}", &[&outcome.id, &goof_id]),
                 )]
             }
             Err(error) => vec![Notice::error("The goof was not forked", error.to_string())],
@@ -3003,7 +3013,10 @@ impl Worker {
         self.probe.pairing_code = Some(pairing.code.clone());
         self.probe.pairing_instance = pairing.instance_id.clone();
         let detail = match &pairing.instance_id {
-            Some(instance) => format!("{instance} · enter the code once within a minute"),
+            Some(instance) => message(
+                "{instance} · enter the code once within a minute",
+                &[&instance],
+            ),
             None => "install · enter the code once within a minute".to_string(),
         };
         vec![Notice::info("Pairing code issued", detail)]
@@ -3017,7 +3030,7 @@ impl Worker {
                 .state
                 .core()
                 .rotate_instance_capability(instance)
-                .map(|_| format!("The capability of {instance} was rotated")),
+                .map(|_| message("The capability of {instance} was rotated", &[&instance])),
             None => self
                 .state
                 .core()
@@ -3428,7 +3441,7 @@ async fn run(
                         Command::Placement{instance_id,request:Some(request),..}=>Some((instance_id.clone(),*request)),
                         _=>None,
                     };
-                    let notices=guard.apply(command, &events);
+                    let notices = i18n::with_language(guard.ctx.language(), || guard.apply(command, &events));
                     if let Some(instance)=replay && notices.is_empty() && let Some(s)=&guard.rehearsal {
                         let _=events.send(Event::Replayed(s.view.goof_id.clone(),instance));
                     }
@@ -3477,7 +3490,9 @@ async fn run(
                     let events = events.clone();
                     let waker = waker.clone();
                     let _ = tokio::task::spawn_blocking(move || {
-                        let notices = worker.lock().expect("worker lock").poll_tts_downloads();
+                        let mut guard = worker.lock().expect("worker lock");
+                        let notices = i18n::with_language(guard.ctx.language(), || guard.poll_tts_downloads());
+                        drop(guard);
                         emit_notices(&events, notices);
                         publish(&worker, &events, &waker);
                     })

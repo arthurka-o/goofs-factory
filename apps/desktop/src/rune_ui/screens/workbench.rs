@@ -140,7 +140,7 @@ fn history_list(
         .fill(pal.layer1)
         .border(1.0, pal.border_muted)
         .scroll(rune::ScrollSpec::default());
-    out = out.child(section(pal, "RECENT WORK"));
+    out = out.child(section(pal, tr("RECENT WORK")));
     if jobs.is_empty() {
         out = out.child(
             text(tr("Nothing has been started yet."))
@@ -215,7 +215,7 @@ fn history_list(
     }
     out = out
         .child(divider(pal))
-        .child(section(pal, "AGENT SESSIONS"));
+        .child(section(pal, tr("AGENT SESSIONS")));
     if sessions.is_empty() {
         out = out.child(
             text(tr(
@@ -262,8 +262,12 @@ fn history_list(
                     .gap(5.0)
                     .items_center()
                     .flex_wrap()
-                    .child(badge(pal, &session.kind, Tone::Muted))
-                    .child(badge(pal, &session.status, session_tone(&session.status)))
+                    .child(badge(pal, tr(&session.kind), Tone::Muted))
+                    .child(badge(
+                        pal,
+                        tr(&session.status),
+                        session_tone(&session.status),
+                    ))
                     .child(el().grow(1.0))
                     .child(
                         text(age_label(state.now, session.updated_at))
@@ -324,8 +328,12 @@ fn session_detail(state: &Ui, pal: &Pal, session: &SessionRow) -> El {
         .gap(6.0)
         .items_center()
         .flex_wrap()
-        .child(badge(pal, &session.kind, Tone::Muted))
-        .child(badge(pal, &session.status, session_tone(&session.status)))
+        .child(badge(pal, tr(&session.kind), Tone::Muted))
+        .child(badge(
+            pal,
+            tr(&session.status),
+            session_tone(&session.status),
+        ))
         .child(
             text(message(
                 "Updated {}",
@@ -383,7 +391,7 @@ fn session_detail(state: &Ui, pal: &Pal, session: &SessionRow) -> El {
                     .min_w(0.0)
                     .gap(6.0)
                     .items_center()
-                    .child(badge(pal, &message.role, tone))
+                    .child(badge(pal, tr(&message.role), tone))
                     .child(el().grow(1.0))
                     .child(
                         text(age_label(state.now, message.created_at))

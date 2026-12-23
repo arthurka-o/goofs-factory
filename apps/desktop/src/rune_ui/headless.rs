@@ -128,8 +128,9 @@ pub fn start(
         .name("goofs-rune-headless".to_string())
         .spawn(move || {
             let ctx = CoreCtx::from_state(&state);
+            let language = ctx.language();
             let bridge = Bridge::start(&runtime, state, ctx);
-            let initial = Ui::new(bridge);
+            let initial = Ui::new(bridge, language);
             let spec = AppSpec {
                 setup: Some(super::setup),
                 poll: Some(super::poll),

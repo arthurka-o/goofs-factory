@@ -152,7 +152,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                 &CardData {
                     id: goof.id.clone(),
                     name: goof.name.clone(),
-                    description: cards::snippet(&goof.description, 78),
+                    description: cards::snippet(goof.display_description(), 78),
                     version: goof.version.clone(),
                     label,
                     tone: if running { Tone::Success } else { Tone::Muted },
@@ -179,7 +179,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
             &CardData {
                 id: goof.id.clone(),
                 name: goof.name.clone(),
-                description: cards::snippet(&goof.description, 78),
+                description: cards::snippet(goof.display_description(), 78),
                 version: goof.version.clone(),
                 label: tr("Curated").to_string(),
                 tone: Tone::Muted,
