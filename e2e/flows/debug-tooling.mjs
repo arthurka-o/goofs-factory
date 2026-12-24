@@ -545,6 +545,53 @@ async function caseRedactionAndCleanup() {
       assert((refused.stderr + refused.stdout).includes("refusing to launch a test desktop on the live profile"), "the refusal names the live profile guard");
       assert(treeOf(live) === before, "a refused launch leaves the live profile untouched");
     }
+
+    const xdg = join(home, "xdg");
+    const beta = join(xdg, "goofs-factory-beta", "profile");
+    mkdirSync(beta, { recursive: true });
+    writeFileSync(join(beta, "marker.txt"), "untouched");
+    const alias = join(home, "beta-alias");
+    symlinkSync(beta, alias, "junction");
+    const env = { HOME: home, XDG_DATA_HOME: xdg };
+    for (const dir of [beta, alias, join(alias, "scratch"), join(xdg, "goofs-factory"),
+      join(home, ".local", "share", "goofs-factory-beta", "profile")]) {
+      const result = runDebug(["rpc", "ping", "--profile", dir], { env });
+      assert(result.status !== 0 && result.stderr.includes("refusing to launch"), "refuse packaged or aliased profile: " + dir);
+    }
+    const workspaces = [join(home, "Goofs"), join(xdg, "goofs-factory-beta", "Goofs"), join(home, "custom")];
+    const shot = (work, ...args) => spawnSync(process.execPath, [join(repoRoot, "scripts/ui-shot.mjs"),
+      "--profile", copy, "--work-profile", work, "--out", join(home, "shots"), "--screens", ",", ...args],
+      { env: { ...process.env, ...env, USERPROFILE: home, GOOFS_WORKSPACE: workspaces[2],
+        GOOFS_UI_SHOT_NO_BUILD: "1", GOOFS_DESKTOP_BIN: process.execPath }, encoding: "utf8", timeout: 5000 });
+    for (const dir of [...workspaces, join(home, "unrelated")]) {
+      mkdirSync(dir, { recursive: true });
+      const marker = join(dir, "mine");
+      writeFileSync(marker, "untouched");
+      for (const args of [[], ["--refresh-profile"]]) {
+        const result = shot(dir, ...args);
+        assert(result.status !== 0 && result.stderr.includes("refusing"), "keep existing user files in " + dir);
+        assert(readFileSync(marker, "utf8") === "untouched", "refresh preserves user files");
+      }
+    }
+    const owned = join(home, "owned-shot");
+    assert(shot(owned).status === 0 && shot(owned, "--refresh-profile").status === 0, "can refresh an owned screenshot copy");
+    symlinkSync(workspaces[0], join(copy, "workspace"), "junction");
+    const linked = shot(join(home, "linked-copy"));
+    assert(linked.status !== 0 && linked.stderr.includes("workspace"), "a copied workspace cannot point into live data");
+    mkdirSync(join(owned, "workspace"));
+    symlinkSync(workspaces[0], join(owned, "workspace", "goofs"), "junction");
+    const reused = shot(owned);
+    assert(reused.status !== 0 && reused.stderr.includes("workspace"), "a reused profile cannot redirect the workspace");
+    assert(readFileSync(join(workspaces[0], "mine"), "utf8") === "untouched", "the live workspace stays intact");
+    for (const work of [join(xdg, "goofs-factory-beta"), copy, join(copy, "scratch")]) {
+      const result = spawnSync(process.execPath, [join(repoRoot, "scripts/ui-shot.mjs"),
+        "--profile", copy, "--work-profile", work, "--refresh-profile", "--out", join(home, "shots")],
+        { env: { ...process.env, ...env, GOOFS_UI_SHOT_NO_BUILD: "1" }, encoding: "utf8", timeout: 5000 });
+      assert(result.status !== 0 && result.stderr.includes("refusing to launch"), "guard before refreshing a screenshot profile");
+    }
+    assert(readFileSync(join(copy, "marker.txt"), "utf8") === "untouched", "refresh preserves the source profile");
+    assert(readdirSync(beta).join() === "marker.txt" && !existsSync(join(xdg, "goofs-factory")),
+      "debug leaves packaged profiles untouched");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

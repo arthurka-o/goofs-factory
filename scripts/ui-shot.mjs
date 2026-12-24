@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { copyProfile } from "./debug/desktop.mjs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { assertWorkProfile, copyProfile, defaultProfileDir } from "./debug/desktop.mjs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -89,9 +89,11 @@ export function captureShot(options) {
   const outDir = resolve(options.outDir);
   const name = options.name;
   const workProfile = resolve(options.profile);
+  assertWorkProfile(workProfile);
   const size = options.size ?? "1280x800";
   const binary = options.binary ?? shotBinary();
   const env = { ...cargoEnv(), ...(options.env ?? {}) };
+  env.GOOFS_WORKSPACE = join(workProfile, "workspace");
   mkdirSync(outDir, { recursive: true });
   const scriptPath = writeShotScript(outDir, name, options.events ?? shotScriptEvents(options.query));
   const rawPath = join(outDir, name + ".raw.png");
@@ -123,8 +125,9 @@ export function runCli(rawArgs = process.argv.slice(2)) {
   }
   const scratchRoot = existsSync("/tmp/opencode") ? "/tmp/opencode/ui-shots" : join(tmpdir(), "goofs-ui-shots");
   const outDir = resolve(option("out", join(scratchRoot, "latest")));
-  const sourceProfile = resolve(option("profile", join(homedir(), ".local", "share", "goofs-factory")));
+  const sourceProfile = resolve(option("profile", defaultProfileDir()));
   const workProfile = resolve(option("work-profile", join(scratchRoot, "profile")));
+  assertWorkProfile(workProfile, sourceProfile);
   const port = option("port", "41099");
   const size = option("size", "1280x800");
   const studioGoof = option("studio-goof", "Chat Chaos Meter");
@@ -139,9 +142,14 @@ export function runCli(rawArgs = process.argv.slice(2)) {
   mkdirSync(outDir, { recursive: true });
   if (rawArgs.includes("--refresh-profile") || !existsSync(join(workProfile, "service.json"))) {
     if (!existsSync(join(sourceProfile, "service.json"))) throw new Error("profile not found: " + sourceProfile);
+    const marker = join(workProfile, ".goofs-ui-shot");
+    if (existsSync(workProfile) && readdirSync(workProfile).length && !lstatSync(marker, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error("refusing to refresh an unowned directory; choose an empty --work-profile");
+    }
     rmSync(workProfile, { recursive: true, force: true });
     mkdirSync(workProfile, { recursive: true });
     copyProfile(sourceProfile, workProfile);
+    writeFileSync(marker, "", { flag: "wx" });
   }
   const outputs = [];
   for (const name of screens) {
