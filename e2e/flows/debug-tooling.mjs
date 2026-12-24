@@ -575,6 +575,14 @@ async function caseRedactionAndCleanup() {
     }
     const owned = join(home, "owned-shot");
     assert(shot(owned).status === 0 && shot(owned, "--refresh-profile").status === 0, "can refresh an owned screenshot copy");
+    symlinkSync(workspaces[0], join(copy, "workspace"), "junction");
+    const linked = shot(join(home, "linked-copy"));
+    assert(linked.status !== 0 && linked.stderr.includes("workspace"), "a copied workspace cannot point into live data");
+    mkdirSync(join(owned, "workspace"));
+    symlinkSync(workspaces[0], join(owned, "workspace", "goofs"), "junction");
+    const reused = shot(owned);
+    assert(reused.status !== 0 && reused.stderr.includes("workspace"), "a reused profile cannot redirect the workspace");
+    assert(readFileSync(join(workspaces[0], "mine"), "utf8") === "untouched", "the live workspace stays intact");
     for (const work of [join(xdg, "goofs-factory-beta"), copy, join(copy, "scratch")]) {
       const result = spawnSync(process.execPath, [join(repoRoot, "scripts/ui-shot.mjs"),
         "--profile", copy, "--work-profile", work, "--refresh-profile", "--out", join(home, "shots")],

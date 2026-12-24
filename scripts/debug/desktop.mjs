@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { repoRoot, startDesktop } from "../../e2e/lib/desktop.mjs";
@@ -26,6 +26,16 @@ function contains(parent, child) {
   return !isAbsolute(part) && part !== ".." && !part.startsWith(".." + sep);
 }
 
+function assertWorkspace(dir) {
+  const workspace = join(dir, "workspace");
+  function check(path, entry) {
+    if (entry?.isSymbolicLink()) throw new Error("refusing to launch with a link in the workspace: " + path);
+    if (!entry?.isDirectory()) return;
+    for (const child of readdirSync(path, { withFileTypes: true })) check(join(path, child.name), child);
+  }
+  check(workspace, lstatSync(workspace, { throwIfNoEntry: false }));
+}
+
 export function assertWorkProfile(dir, source) {
   const homeData = join(homedir(), ".local", "share");
   const protectedPaths = [defaultProfileDir(), join(homedir(), "Goofs")];
@@ -41,6 +51,7 @@ export function assertWorkProfile(dir, source) {
       throw new Error("refusing to launch a test desktop on the live profile; use --profile copy or a separate directory");
     }
   }
+  assertWorkspace(work);
 }
 
 export function defaultLogPath() {
@@ -50,6 +61,7 @@ export function defaultLogPath() {
 
 export function copyProfile(source, dir) {
   const root = realpathSync.native(source);
+  assertWorkspace(root);
   const diagnosticsDir = join(root, "diagnostics");
   cpSync(root, dir, {
     recursive: true,
@@ -145,6 +157,7 @@ export async function openDesktop(options = {}) {
   try {
     if (options.beforeStart) await options.beforeStart(prepared.dir);
     const env = typeof options.env === "function" ? options.env(prepared.dir) : options.env;
+    assertWorkspace(prepared.dir);
     const port = options.port ?? await freePort();
     const desktop = await startDesktop({
       profile: prepared.dir,

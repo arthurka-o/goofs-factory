@@ -89,6 +89,7 @@ export function captureShot(options) {
   const outDir = resolve(options.outDir);
   const name = options.name;
   const workProfile = resolve(options.profile);
+  assertWorkProfile(workProfile);
   const size = options.size ?? "1280x800";
   const binary = options.binary ?? shotBinary();
   const env = { ...cargoEnv(), ...(options.env ?? {}) };
