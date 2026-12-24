@@ -31,12 +31,23 @@ Implement only the scope of the current task.
 - Keep generated files out of hand edits: `packages/protocol/generated/` and
   `packages/protocol/rust/src/generated/` belong to the generator.
 
+## Closed beta compatibility
+
+- Treat shipped profiles, goofs and server data as user-owned. Preserve saved work, settings,
+  instance state and permission boundaries across updates. Use isolated fixtures for destructive tests.
+- Keep deployed clients working during server rollouts. Add compatible protocol changes first
+  and get Arthur's approval for a retirement plan before removing a published contract.
+- For persisted format changes, provide a versioned migration that is safe to retry after an
+  interruption. Cover desktop SQLite, server PostgreSQL and on-disk files as applicable.
+  Keep the original data recoverable on failure and surface an actionable error.
+- For changes to storage, goof contracts, installation or startup, extend `e2e/` with a populated
+  fixture from a shipped version. Verify fresh install, upgrade across skipped releases, restart
+  and preservation of existing data. Keep the old fixture as the migration input.
+- In the PR, identify affected versions, upgrade checks and recovery steps. Before destructive
+  migrations, verify a restorable backup and get Arthur's approval.
+
 ## Rules
 
-- During stealth development, Arthur is the only user. Treat existing goofs as disposable.
-  Design for the current contract and update bundled examples and fixtures directly. Prefer
-  breaking changes over compatibility layers, legacy paths or migrations for old goofs.
-- For changes to goof contracts, installation or startup, update the corresponding upgrade flows in `e2e/`.
 - Use only GPT Astra or an equally capable high-reasoning model for all design, UI and UX
   work, including planning, implementation, review and visual QA. For mixed tasks, delegate
   only clearly separate non-design work to lower-cost models such as DeepSeek.

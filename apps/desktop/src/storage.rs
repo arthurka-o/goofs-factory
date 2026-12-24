@@ -1,5 +1,4 @@
-//! Local SQLite storage. One bundled SQLite file, WAL journalling and a single writer behind one mutex. The schema
-//! is created fresh: the app is undeployed, so there is no migration history.
+//! Local SQLite storage. See [`Storage::open`] for profile initialization and upgrades.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -530,7 +529,7 @@ CREATE INDEX IF NOT EXISTS idx_goof_contracts_goof ON goof_contracts (goof_id);
 "#;
 
 impl Storage {
-    /// Opens the database file and creates the fresh schema.
+    /// Opens a new or existing profile database.
     pub fn open(path: &Path) -> StorageResult<Self> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
