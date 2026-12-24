@@ -1,8 +1,9 @@
-//! Postgres access: a small pool with connect retry and the fresh idempotent schema.
+//! Postgres access: a small pool with connect retry and transactional schema migrations.
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use anyhow::{Context, ensure};
 use thiserror::Error;
 use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore};
 use tokio_postgres::error::SqlState;
@@ -149,11 +150,56 @@ impl Db {
         })
     }
 
-    /// Creates the schema when it is absent. Existing tables are left alone.
-    pub async fn ensure_schema(&self) -> Result<(), DbError> {
-        let conn = self.conn().await?;
-        conn.client().batch_execute(SCHEMA).await?;
-        Ok(())
+    /// Serializes startup across servers and commits all pending versions together.
+    pub async fn ensure_schema(&self) -> anyhow::Result<()> {
+        let mut conn = self.conn().await?;
+        let tx = conn.transaction().await?;
+        tx.batch_execute(
+            "SELECT pg_advisory_xact_lock(1735356262, 1);
+             CREATE TABLE IF NOT EXISTS goofs_schema_migrations (
+               version INTEGER PRIMARY KEY CHECK (version > 0),
+               applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+             );",
+        )
+        .await
+        .context("cannot initialize PostgreSQL migrations; check schema permissions and retry")?;
+        let history = tx
+            .query(
+                "SELECT version FROM goofs_schema_migrations ORDER BY version",
+                &[],
+            )
+            .await
+            .context(
+                "cannot read goofs_schema_migrations; check the database and server version",
+            )?;
+        for (expected, row) in (1_i32..).zip(&history) {
+            let version: i32 = row.try_get(0)?;
+            ensure!(
+                version <= MIGRATIONS.len() as i32,
+                "PostgreSQL schema version {version} is newer than this server supports ({}); upgrade the server",
+                MIGRATIONS.len()
+            );
+            ensure!(
+                version == expected,
+                "missing PostgreSQL migration {expected}; verify migration history against a backup before retrying"
+            );
+        }
+        for (version, &sql) in (1_i32..).zip(MIGRATIONS).skip(history.len()) {
+            tx.batch_execute(sql).await.with_context(|| format!(
+                "PostgreSQL migration {version} failed; correct the schema or permissions and restart"
+            ))?;
+            tx.execute(
+                "INSERT INTO goofs_schema_migrations (version) VALUES ($1)",
+                &[&version],
+            )
+            .await
+            .with_context(|| format!(
+                "cannot record PostgreSQL migration {version}; check history and permissions before retrying"
+            ))?;
+        }
+        tx.commit()
+            .await
+            .context("cannot confirm PostgreSQL migrations; check connectivity and restart")
     }
 
     /// Whether the database answers a trivial query.
@@ -193,194 +239,10 @@ async fn create_database(url: &str) -> Result<(), DbError> {
     Ok(())
 }
 
-const SCHEMA: &str = r#"
-CREATE TABLE IF NOT EXISTS accounts (
-  id TEXT PRIMARY KEY,
-  email TEXT UNIQUE,
-  password_hash TEXT,
-  plan TEXT NOT NULL DEFAULT 'free' CHECK (plan IN ('free', 'pro')),
-  subscription_status TEXT NOT NULL DEFAULT 'incomplete'
-    CHECK (subscription_status IN ('active', 'trialing', 'past_due', 'canceled', 'incomplete')),
-  stripe_customer_id TEXT UNIQUE,
-  current_period_end_ms BIGINT,
-  cancel_at_period_end BOOLEAN NOT NULL DEFAULT FALSE,
-  created_at_ms BIGINT NOT NULL,
-  updated_at_ms BIGINT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS beta_invites (
-  code_hash TEXT PRIMARY KEY CHECK (code_hash ~ '^[0-9a-f]{64}$'),
-  account_id TEXT UNIQUE REFERENCES accounts(id),
-  twitch_login TEXT,
-  claimed_at_ms BIGINT,
-  revoked_at_ms BIGINT,
-  CHECK ((account_id IS NULL) = (claimed_at_ms IS NULL)),
-  CHECK ((account_id IS NULL) = (twitch_login IS NULL))
-);
-
-CREATE TABLE IF NOT EXISTS beta_reports (
-  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-  report_id UUID NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('feedback', 'crash', 'error')),
-  message TEXT,
-  screenshot_png BYTEA,
-  diagnostics JSONB,
-  created_at_ms BIGINT NOT NULL,
-  PRIMARY KEY (account_id, report_id)
-);
-CREATE INDEX IF NOT EXISTS beta_reports_created ON beta_reports (created_at_ms);
-
-CREATE TABLE IF NOT EXISTS beta_daily_limits (
-  singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
-  user_limit BIGINT NOT NULL DEFAULT 2000000 CHECK (user_limit BETWEEN 0 AND 9007199254740991),
-  shared_limit BIGINT NOT NULL DEFAULT 8000000 CHECK (shared_limit BETWEEN 0 AND 9007199254740991)
-);
-INSERT INTO beta_daily_limits DEFAULT VALUES ON CONFLICT DO NOTHING;
-
-CREATE TABLE IF NOT EXISTS beta_daily_overrides (
-  account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
-  token_limit BIGINT NOT NULL CHECK (token_limit BETWEEN 0 AND 9007199254740991)
-);
-
-CREATE TABLE IF NOT EXISTS auth_codes (
-  code_hash TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-  client_id TEXT NOT NULL,
-  redirect_uri TEXT NOT NULL,
-  code_challenge TEXT NOT NULL,
-  code_challenge_method TEXT NOT NULL CHECK (code_challenge_method = 'S256'),
-  state TEXT,
-  expires_at_ms BIGINT NOT NULL,
-  created_at_ms BIGINT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS auth_codes_expires_idx ON auth_codes (expires_at_ms);
-
-CREATE TABLE IF NOT EXISTS sessions (
-  id TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-  token_hash TEXT NOT NULL UNIQUE,
-  created_at_ms BIGINT NOT NULL,
-  expires_at_ms BIGINT NOT NULL,
-  revoked_at_ms BIGINT
-);
-CREATE INDEX IF NOT EXISTS sessions_account_idx ON sessions (account_id);
-CREATE INDEX IF NOT EXISTS sessions_expires_idx ON sessions (expires_at_ms);
-
-CREATE TABLE IF NOT EXISTS refresh_tokens (
-  id TEXT PRIMARY KEY,
-  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-  token_hash TEXT NOT NULL UNIQUE,
-  created_at_ms BIGINT NOT NULL,
-  expires_at_ms BIGINT NOT NULL,
-  consumed_at_ms BIGINT,
-  revoked_at_ms BIGINT
-);
-
-CREATE TABLE IF NOT EXISTS usage_ledger (
-  entry_id TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL REFERENCES accounts(id),
-  request_id TEXT NOT NULL,
-  idempotency_key TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('reserve', 'settle', 'refund')),
-  reservation_id TEXT,
-  operation TEXT NOT NULL,
-  model TEXT NOT NULL,
-  units BIGINT NOT NULL CHECK (units >= 0),
-  vendor_reported_units BIGINT,
-  amount_micro_cents BIGINT NOT NULL CHECK (amount_micro_cents >= 0),
-  reason TEXT,
-  created_at_ms BIGINT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS usage_ledger_llm_day_idx
-  ON usage_ledger (created_at_ms) WHERE kind = 'reserve' AND operation = 'llm.complete';
-CREATE UNIQUE INDEX IF NOT EXISTS usage_ledger_settle_once
-  ON usage_ledger (reservation_id) WHERE kind = 'settle';
-CREATE UNIQUE INDEX IF NOT EXISTS usage_ledger_refund_once
-  ON usage_ledger (reservation_id) WHERE kind = 'refund';
-CREATE INDEX IF NOT EXISTS usage_ledger_reservation_idx ON usage_ledger (reservation_id);
-CREATE INDEX IF NOT EXISTS usage_ledger_account_key_idx
-  ON usage_ledger (account_id, idempotency_key);
-
-CREATE TABLE IF NOT EXISTS usage_accounts (
-  account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
-  spend_limit_micro_cents BIGINT,
-  spend_used_micro_cents BIGINT NOT NULL DEFAULT 0,
-  reserved_micro_cents BIGINT NOT NULL DEFAULT 0,
-  period_started_ms BIGINT NOT NULL,
-  concurrency_limit BIGINT NOT NULL,
-  request_limit_per_minute BIGINT NOT NULL,
-  updated_at_ms BIGINT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS library_artifacts (
-  artifact_id TEXT PRIMARY KEY,
-  goof_id TEXT NOT NULL,
-  name TEXT NOT NULL,
-  description TEXT,
-  curated_version TEXT NOT NULL,
-  media_type TEXT NOT NULL,
-  size_bytes BIGINT NOT NULL,
-  digest TEXT NOT NULL,
-  signature TEXT NOT NULL,
-  release_id TEXT,
-  integrations JSONB NOT NULL DEFAULT '[]'::jsonb,
-  permissions_summary JSONB NOT NULL DEFAULT '[]'::jsonb,
-  extension_dependencies JSONB NOT NULL DEFAULT '[]'::jsonb,
-  storage_path TEXT NOT NULL,
-  created_at_ms BIGINT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS library_artifacts_goof_idx ON library_artifacts (goof_id, created_at_ms DESC);
-
-CREATE TABLE IF NOT EXISTS update_releases (
-  channel TEXT NOT NULL CHECK (channel IN ('stable', 'beta')),
-  sequence BIGINT NOT NULL CHECK (sequence > 0),
-  release_id TEXT NOT NULL,
-  published_at_ms BIGINT NOT NULL,
-  artifacts JSONB NOT NULL,
-  signature TEXT NOT NULL,
-  created_at_ms BIGINT NOT NULL,
-  PRIMARY KEY (channel, sequence),
-  UNIQUE (channel, release_id)
-);
-
-CREATE TABLE IF NOT EXISTS stripe_events (
-  event_id TEXT PRIMARY KEY,
-  type TEXT NOT NULL,
-  livemode BOOLEAN NOT NULL,
-  created TEXT NOT NULL,
-  received_at_ms BIGINT NOT NULL,
-  processed_at_ms BIGINT
-);
-
-CREATE OR REPLACE FUNCTION goofs_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  IF TG_OP = 'DELETE' AND TG_TABLE_NAME = 'usage_ledger'
-     AND OLD.created_at_ms < (extract(epoch FROM now()) * 1000)::bigint - 34560000000 THEN
-    RETURN OLD;
-  END IF;
-  RAISE EXCEPTION 'table % is append-only', TG_TABLE_NAME;
-END;
-$$;
-
-CREATE OR REPLACE FUNCTION goofs_no_update() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  RAISE EXCEPTION 'table % rows are immutable', TG_TABLE_NAME;
-END;
-$$;
-
-DROP TRIGGER IF EXISTS usage_ledger_append_only ON usage_ledger;
-CREATE TRIGGER usage_ledger_append_only
-  BEFORE UPDATE OR DELETE ON usage_ledger
-  FOR EACH ROW EXECUTE FUNCTION goofs_append_only();
-
-DROP TRIGGER IF EXISTS update_releases_append_only ON update_releases;
-CREATE TRIGGER update_releases_append_only
-  BEFORE UPDATE OR DELETE ON update_releases
-  FOR EACH ROW EXECUTE FUNCTION goofs_append_only();
-
-DROP TRIGGER IF EXISTS library_artifacts_no_update ON library_artifacts;
-CREATE TRIGGER library_artifacts_no_update
-  BEFORE UPDATE ON library_artifacts
-  FOR EACH ROW EXECUTE FUNCTION goofs_no_update();
-"#;
+// Append only: the first four steps also adopt unversioned installations.
+const MIGRATIONS: &[&str] = &[
+    include_str!("db/001_core.sql"),
+    include_str!("db/002_invites.sql"),
+    include_str!("db/003_limits.sql"),
+    include_str!("db/004_reports.sql"),
+];

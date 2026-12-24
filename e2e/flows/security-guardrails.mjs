@@ -190,12 +190,12 @@ export default async function run() {
   const flowFiles = readdirSync(flowDir).filter((name) => name.endsWith(".mjs")).sort();
   const expectedFlows = [
     "agent-codemode.mjs", "audio-lifecycle.mjs", "beta-access.mjs", "beta-desktop.mjs",
-    "beta-quota.mjs", "beta-reports.mjs", "collections.mjs", "creation-background.mjs", "creation-brainstorm.mjs",
+    "beta-goofs.mjs", "beta-quota.mjs", "beta-reports.mjs", "collections.mjs", "creation-background.mjs", "creation-brainstorm.mjs",
     "creation-flow.mjs", "creation-foundation.mjs", "curated-refresh.mjs", "debug-tooling.mjs",
     "desktop-launcher.mjs", "desktop-server.mjs", "desktop-smoke.mjs", "goofs-sharing.mjs",
     "host-timers.mjs", "live-integrations.mjs", "obs-placement.mjs", "obs-twitch-usage.mjs",
-    "overlay-scene.mjs", "panel-composition.mjs", "perf-soak.mjs", "qa-revision.mjs", "rehearsal.mjs",
-    "rune-ui.mjs", "security-behavior.mjs", "security-guardrails.mjs", "server.mjs", "studio-setup.mjs",
+    "overlay-scene.mjs", "panel-composition.mjs", "perf-soak.mjs", "postgres-migrations.mjs", "qa-revision.mjs", "rehearsal.mjs",
+    "rune-ui.mjs", "security-behavior.mjs", "security-guardrails.mjs", "server.mjs", "sqlite-migrations.mjs", "studio-setup.mjs",
     "tomato-studio.mjs", "trigger-contract.mjs",
   ];
   assert(JSON.stringify(flowFiles) === JSON.stringify(expectedFlows), "the e2e suite holds the expected flows");
