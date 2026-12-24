@@ -449,12 +449,13 @@ export default async function run() {
     assert(sgView.text.includes("SUB GOAL") && sgView.text.includes("1"), "sub goal view renders updated state");
     assert(sgView.particles === 240 && sgView.preset === "confetti", "Confetti visual effect renders its seeded particle count");
     await desktop.rpc("instances.controls.set", { instanceId: "sg", controlId: "goal", value: 100 });
-    await desktop.rpc("twitch.emit", { kind: "cheer", user: "bo" });
+    const cheer = await desktop.rpc("twitch.emit", { kind: "cheer", user: "bo" });
+    assertEqual(cheer.payload.amount, 500, "the synthetic cheer adds five points to the subscription");
     const sgText = await waitFor(async () => {
       const text = await sgFrame.evaluate(() => document.getElementById("root")?.innerText ?? "");
-      return text.includes("Points 2") ? text : null;
+      return text.includes("Points 6") ? text : null;
     }, { timeout: 6000, label: "sub goal view update" });
-    assert(sgText.includes("Points 2"), "sub goal view re-renders after a second event");
+    assert(sgText.includes("Points 6"), "sub goal view re-renders after a second event");
     const sgParticles = await sgFrame.evaluate(() => document.querySelectorAll(".gf-confetti .gf-particle").length);
     assert(sgParticles === 240, "Confetti stays deterministic across state updates");
     const sgConfig = await sgPage.evaluate(() => JSON.parse(document.getElementById("goofs-overlay-config")?.textContent ?? "{}"));
