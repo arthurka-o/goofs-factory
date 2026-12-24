@@ -1,5 +1,6 @@
 //! Studio prepares private practice on entry. Live starts only by explicit request.
 
+use crate::creation::jobs::JobStage;
 use crate::rune_ui::i18n::{message, tr};
 use crate::rune_ui::widgets::text;
 use rune::{El, col, el, row};
@@ -520,7 +521,7 @@ fn rename_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
 
 fn request_messages(mut out: El, pal: &Pal, job: &CreationRow) -> El {
     out = out.child(message_bubble(pal, &job.description));
-    if job.stage != "awaiting_contract"
+    if job.stage != JobStage::AwaitingContract
         && let Some(review) = job.result.get("review").and_then(Value::as_array)
     {
         for message in review {
@@ -545,7 +546,7 @@ fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
         .collect();
     thread.sort_by_key(|job| (job.created_at, &job.id));
     let job = thread.pop();
-    let active = job.map(|job| job.is_open()).unwrap_or(false);
+    let active = job.is_some_and(|job| job.stage.holds_target_lock());
     let mut out = titled_card(
         pal,
         tr("Ask for a change"),
@@ -555,21 +556,24 @@ fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
     );
     for prior in thread {
         out = request_messages(out, pal, prior);
-        let reply = match prior.stage.as_str() {
-            "done" => tr("Change approved and built."),
-            "answered" => prior.result_text("reply").unwrap_or(tr("Answered.")),
-            "blocked" => prior
+        let reply = match prior.stage {
+            JobStage::Done => tr("Change approved and built."),
+            JobStage::Answered => prior.result_text("reply").unwrap_or(tr("Answered.")),
+            JobStage::Blocked => prior
                 .result_text("reason")
                 .unwrap_or(tr("That change was blocked.")),
-            "cancelled" => tr("Change cancelled."),
+            JobStage::Cancelled => tr("Change cancelled."),
             _ => tr("That change didn’t finish."),
         };
         out = out.child(prose(pal, reply));
     }
     if let Some(job) = job {
         out = request_messages(out, pal, job);
-        match job.stage.as_str() {
-            "interpreting" | "accepting" | "building" | "verifying" => {
+        match job.stage {
+            JobStage::Interpreting
+            | JobStage::Accepting
+            | JobStage::Building
+            | JobStage::Verifying => {
                 out = out.child(
                     row()
                         .w_full()
@@ -578,19 +582,19 @@ fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
                         .items_center()
                         .child(waiting_dots(pal, "studio-revising"))
                         .child(
-                            text(revision_stage_text(&job.stage))
+                            text(revision_stage_text(job.stage))
                                 .font(UI_SMALL)
                                 .color(pal.text_muted),
                         ),
                 );
             }
-            "awaiting_contract" => {
+            JobStage::AwaitingContract => {
                 out = out.child(super::customize::contract_card(state, pal, job));
             }
-            "blocked" => {
+            JobStage::Blocked => {
                 out = out.child(super::customize::outcome_card(state, pal, job));
             }
-            "done" => {
+            JobStage::Done => {
                 out = out.child(status_dot(
                     pal,
                     tr("The new version is ready"),
@@ -601,32 +605,23 @@ fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
                     if job.viewer_overlay == Some(false) { tr("The updated goof shows nothing on stream. Restart the goof and refresh any open overlay.") } else { tr("Restart the goof to use the update, then refresh any open overlay.") },
                 ));
             }
-            "answered" => {
-                out = out.child(status_dot(
-                    pal,
-                    tr("Answered — nothing changed"),
-                    Tone::Muted,
-                ));
-                if let Some(reply) = job.result_text("reply")
-                    && !reply.trim().is_empty()
-                {
-                    out = out.child(prose(pal, reply));
-                }
+            JobStage::Answered => {
+                out = out.child(super::customize::answer(pal, job));
             }
-            "failed" => {
+            JobStage::Failed => {
                 let detail = job
                     .error
                     .clone()
                     .unwrap_or_else(|| tr("The change did not finish.").to_string());
                 out = out.child(status_dot(pal, &detail, Tone::Danger));
             }
-            "cancelled" => {
+            JobStage::Cancelled => {
                 out = out.child(status_dot(pal, tr("The change was cancelled"), Tone::Muted));
             }
-            "interrupted" => {
+            JobStage::Interrupted => {
                 out = out.child(interrupted_row(state, pal, job));
             }
-            _ => {}
+            JobStage::Brainstorming => {}
         }
     } else {
         out = out.child(status_dot(pal, tr("No change asked yet"), Tone::Muted));
@@ -689,12 +684,12 @@ fn message_bubble(pal: &Pal, body: &str) -> El {
     )
 }
 
-fn revision_stage_text(stage: &str) -> &'static str {
+fn revision_stage_text(stage: JobStage) -> &'static str {
     match stage {
-        "interpreting" => tr("Understanding your change…"),
-        "accepting" => tr("Writing the acceptance tests…"),
-        "building" => tr("Working on the change…"),
-        "verifying" => tr("Checking the change…"),
+        JobStage::Interpreting => tr("Understanding your change…"),
+        JobStage::Accepting => tr("Writing the acceptance tests…"),
+        JobStage::Building => tr("Working on the change…"),
+        JobStage::Verifying => tr("Checking the change…"),
         _ => tr("Working…"),
     }
 }

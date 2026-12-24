@@ -1,5 +1,6 @@
 //! The Workbench: history of goof work and agent sessions, with a way back into unfinished jobs.
 
+use crate::creation::jobs::JobStage;
 use crate::rune_ui::i18n::{message, tr};
 use crate::rune_ui::widgets::text;
 use rune::{El, col, el, row};
@@ -164,9 +165,9 @@ fn history_list(
             title.clone()
         };
         let id = job.id.clone();
-        let mode = mode_label(&job.mode);
+        let (mode, _) = super::customize::job_titles(job);
         let detail = match job.result_text("version") {
-            Some(version) if job.stage == "done" => format!("{mode} · {version}"),
+            Some(version) if job.stage == JobStage::Done => format!("{mode} · {version}"),
             _ => mode.to_string(),
         };
         let row = col()
@@ -197,7 +198,7 @@ fn history_list(
                     .gap(5.0)
                     .items_center()
                     .flex_wrap()
-                    .child(badge(pal, stage_label(&job.stage), stage_tone(&job.stage)))
+                    .child(super::customize::stage_badge(pal, job.stage))
                     .child(text(detail).font(UI_SMALL).color(pal.text_muted))
                     .child(el().grow(1.0))
                     .child(
@@ -427,42 +428,6 @@ fn session_detail(state: &Ui, pal: &Pal, session: &SessionRow) -> El {
         );
     }
     out
-}
-
-fn mode_label(mode: &str) -> &'static str {
-    if mode == "revise" {
-        tr("Change")
-    } else {
-        tr("Create")
-    }
-}
-
-fn stage_label(stage: &str) -> &'static str {
-    match stage {
-        "interpreting" => tr("Understanding"),
-        "brainstorming" => tr("Ideas"),
-        "awaiting_contract" => tr("Review"),
-        "accepting" => tr("Acceptance"),
-        "building" => tr("Building"),
-        "verifying" => tr("Checking"),
-        "done" => tr("Ready"),
-        "answered" => tr("Answered"),
-        "blocked" => tr("Needs choice"),
-        "failed" => tr("Failed"),
-        "cancelled" => tr("Cancelled"),
-        "interrupted" => tr("Interrupted"),
-        _ => tr("Working"),
-    }
-}
-
-fn stage_tone(stage: &str) -> Tone {
-    match stage {
-        "done" | "answered" => Tone::Success,
-        "failed" => Tone::Danger,
-        "blocked" | "interrupted" | "cancelled" => Tone::Warning,
-        "brainstorming" | "awaiting_contract" => Tone::Info,
-        _ => Tone::Muted,
-    }
 }
 
 fn session_tone(status: &str) -> Tone {

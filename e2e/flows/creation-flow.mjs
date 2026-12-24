@@ -1232,6 +1232,26 @@ async function caseTargetRevision() {
     const validation = await desktop.rpc("goofs.validate", { goofId });
     assert(validation.ok === true, "the revised goof validates");
 
+    const currentTree = async () => (await desktop.rpc("goofs.list")).goofs.find(g => g.id === goofId).treeSha256;
+    const beforeAnswer = await currentTree();
+    assert(beforeAnswer, "the delivered revision has an installed tree");
+    await desktop.rpc("ui.start");
+    await desktop.rpc("ui.resize", { width: 1280, height: 800 });
+    const click = target => desktop.rpc("ui.click", { target });
+    const history = (label, check) => waitFor(async () => {
+      const s = await desktop.rpc("ui.snapshot", { waitMs: 100 });
+      return check(s.texts) ? s : null;
+    }, { label, timeout: 10000 });
+    await click("Workbench");
+    await history("delivered revision in History", texts =>
+      texts.includes("Your goof is ready") && texts.some(t => t.startsWith("Installed.")));
+    await click("Open goof");
+    const studio = await history("open delivered goof", texts =>
+      texts.includes("Configure") || texts.includes("Ask for a change"));
+    if (!studio.texts.includes("Ask for a change")) await click("Configure");
+    await click("Ask for a change");
+    await history("revision thread", texts => texts.includes("The new version is ready"));
+
     const question = await desktop.rpc("creation.revise", {
       goofId,
       message: "How does the score work?",
@@ -1239,6 +1259,19 @@ async function caseTargetRevision() {
     const answered = await waitStage(desktop, question.id, "answered");
     assert(answered.result.outcome === "answer" && answered.result.reply.includes("score"), "an answer-only revision returns the answer");
     assert(answered.result.version === undefined && answered.contract.revision === 2, "an answer-only revision creates no version");
+    assertEqual(await currentTree(), beforeAnswer, "a question leaves the installed tree unchanged");
+    await history("answer in thread", texts => texts.includes(answered.result.reply));
+    await click("History");
+    for (const [language, label, title] of [
+      ["en", "Answered — nothing changed", "Question"],
+      ["ru", "Ответ получен — ничего не изменилось", "Вопрос"],
+    ]) {
+      if (language === "ru") await desktop.rpc("settings.set", { key: "ui.language", value: language });
+      const view = await history("answer in History: " + language, texts =>
+        texts.includes(label) && texts.includes(answered.result.reply) && texts.includes(title));
+      assert(!view.texts.some(t => /^(Installed\.|Установлено\.|Your goof is ready|Ваш гуф готов)/.test(t)),
+        "answer-only history never announces an installation: " + language);
+    }
   } finally {
     if (desktop) await desktop.close();
   }
