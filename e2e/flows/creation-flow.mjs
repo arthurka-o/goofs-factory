@@ -909,9 +909,22 @@ async function caseStuck() {
 
 async function caseBudgetStop() {
   const agent = [];
-  for (let index = 0; index < 23; index += 1) {
+  for (let index = 0; index < 39; index += 1) {
     agent.push({ tool_calls: [{ tool: "list_files", path: "." }] });
   }
+  await withDesktop(
+    { interpret: [contractAnswer()], acceptance: [{ source: TWO_CHAT_TEST }] },
+    [...agent.slice(0, 24), { tool_calls: [
+      { tool: "write_file", path: "logic.ts", content: FIXED_LOGIC },
+      { tool: "finish", summary: "finished after 24 steps", caveats: [] },
+    ] }],
+    async (desktop) => {
+      const job = await desktop.rpc("creation.start", { description: "chats raise the score" });
+      await waitStage(desktop, job.id, "awaiting_contract");
+      await desktop.rpc("creation.approve", { jobId: job.id });
+      await waitStage(desktop, job.id, "done", 45000);
+    }
+  );
   agent.push({ message: "budget summary" });
   await withDesktop(
     { interpret: [contractAnswer()], acceptance: [{ source: TWO_CHAT_TEST }] },
@@ -921,6 +934,9 @@ async function caseBudgetStop() {
       await waitStage(desktop, started.id, "awaiting_contract");
       await desktop.rpc("creation.approve", { jobId: started.id });
       const failed = await waitStage(desktop, started.id, "failed", 45000);
+      const trace = await desktop.rpc("creation.trace", { jobId: started.id });
+      const calls = trace.agentSteps.filter(step => step.kind === "model_call");
+      assert(calls.length === 40 && calls[38].payload.toolsEnabled && !calls[39].payload.toolsEnabled, "only the final turn is summary-only");
       assert(failed.error && failed.error.tag === "budget_exhausted", "budget exhaustion fails with budget_exhausted");
     }
   );
@@ -1405,7 +1421,7 @@ async function caseOverlayReview() {
         const trace = await desktop.rpc("creation.trace", { jobId: started.id });
         const budget = trace.events.find(event => event.kind === "build_started").payload;
         assert((budget.viewSdkChars > 0) === viewerOverlay && budget.systemChars > budget.viewSdkChars, "only visual builds pay for the overlay SDK");
-        assert(budget.maxSteps === 24 && budget.maxOutputTokens === 96000, "SDK context preserves build limits");
+        assert(budget.maxSteps === 40 && budget.maxOutputTokens === 96000, "SDK context preserves build limits");
         const rounds = trace.events.filter(event => event.kind === "verification").map(event => event.payload);
         assert(rounds.length === attempts.length && rounds.at(-1).ok, "only the corrected overlay passes");
         const reasons = viewerOverlay ? ["opaque", "debug"] : ["No viewer graphics", "Conditional views"];
