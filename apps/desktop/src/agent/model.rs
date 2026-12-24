@@ -220,6 +220,14 @@ impl AgentModelBroker for ScriptedAgentModelBroker {
                 ),
             ));
         };
+        if let Some(expected) = entry.get("expectTools")
+            && *expected != serde_json::json!(request.tools)
+        {
+            return Err(AgentError::new(
+                "script_mismatch",
+                "unexpected workspace tools",
+            ));
+        }
         if let Some(delay) = entry.get("delayMs").and_then(serde_json::Value::as_u64) {
             std::thread::sleep(std::time::Duration::from_millis(delay));
         }

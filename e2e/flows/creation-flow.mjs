@@ -841,10 +841,10 @@ async function caseValidationFeedbackAndMetrics() {
     { interpret: [contractAnswer()], acceptance: [{ source: TWO_CHAT_TEST }] },
     [
       {
+        expectTools: ["read_file", "write_file", "list_files", "delete", "move", "validate_goof", "finish"],
         tool_calls: [
           { tool: "write_file", path: "logic.ts", content: MALFORMED_LOGIC },
           { tool: "validate_goof", goof_id: "chats-raise-the-score" },
-          { tool: "test_goof", goof_id: "chats-raise-the-score" },
           { tool: "finish", summary: "first malformed attempt", caveats: [] },
         ],
       },
@@ -890,7 +890,9 @@ async function caseValidationFeedbackAndMetrics() {
         validateStep && validateStep.payload.errors.some((error) => error.includes("initial_state_not_static") && error.includes("initialState.active")) && validateStep.payload.resultBytes < 5000,
         "the build trace records a compact validate_goof result with the error"
       );
-      assert(toolSteps.some((step) => step.payload.tool === "goof.test" && step.payload.errors.length > 0), "the build trace records goof.test errors");
+      const checks = toolSteps.filter(step => ["goof.validate", "goof.test"].includes(step.payload.tool));
+      assertEqual(checks.map(step => step.payload.tool), ["goof.validate", "goof.validate"], "one scoped check for each edit");
+      assert(checks.every(step => Number.isFinite(step.payload.durationMs)), "each check records elapsed time");
       assert(trace.agentBudget && trace.agentBudget.steps > 0 && trace.creationMeter && trace.creationMeter.calls >= 2, "the trace exposes agent and creation budgets");
       const session = await desktop.rpc("agent.session.get", { sessionId: done.result.sessionId });
       const validateMessages = session.messages.filter((message) => message.role === "tool" && message.content.includes('"tool":"goof.validate"'));
@@ -898,6 +900,11 @@ async function caseValidationFeedbackAndMetrics() {
         validateMessages.length >= 1 && validateMessages[0].content.includes("initial_state_not_static") && validateMessages[0].content.includes("initialState.active") && validateMessages[0].content.length < 5000,
         "the builder sees the compact initialState error in its tool result"
       );
+      const repaired = JSON.parse(validateMessages.at(-1).content).value;
+      assert(repaired.ok && repaired.checks.errors.length === 0 && repaired.testHost === "ok" &&
+        repaired.tests.some(test => test.id === "item-1" && test.status === "passed") &&
+        repaired.preview.status === "captured" && repaired.preview.ok && Array.isArray(repaired.preview.states),
+        "one report covers diagnostics, approved scenarios and preview status");
       assert(!validateMessages.some((message) => message.content.includes("data:image")), "validation tool results carry no embedded preview images");
     }
   );

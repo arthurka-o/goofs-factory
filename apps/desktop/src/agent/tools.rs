@@ -87,10 +87,10 @@ workspace_tool_enum! {
     Delete { path: String } => "delete", Build;
     /// Move or rename one path in the goof workspace.
     Move { from: String, to: String } => "move", Build;
-    /// Validate the staged goof candidate.
+    /// Check the staged goof, run its scenarios and return diagnostics, test results and preview status.
     ValidateGoof { goof_id: String } => "validate_goof", Build;
     /// Run the approved scenarios against the staged goof.
-    TestGoof { goof_id: String } => "test_goof", Build;
+    TestGoof { goof_id: String } => "test_goof", Never;
     /// Capture the preview states of the staged goof.
     PreviewGoof { goof_id: String } => "preview_goof", Never;
     /// Apply the staged goof candidate to the workspace.
@@ -667,23 +667,16 @@ impl WorkspaceTools {
                 self.move_path(from, to)?;
                 Ok(ToolOutcome::ok(json!({ "from": from, "to": to })))
             }
-            WorkspaceTool::ValidateGoof { goof_id } => {
+            WorkspaceTool::ValidateGoof { goof_id } | WorkspaceTool::TestGoof { goof_id } => {
                 let goofs = ctx.goofs.ok_or_else(|| {
                     AgentError::new("goofs_unavailable", "the goof layer is not loaded")
                 })?;
                 if let Some(scope) = ctx.scope {
-                    let report = goofs.validate_candidate(&scope.candidate_id)?;
-                    return Ok(ToolOutcome::ok(compact_validation_report(&report)));
+                    let report = goofs.validate_candidate_summary(&scope.candidate_id)?;
+                    return Ok(ToolOutcome::ok(report));
                 }
-                let report = serde_json::to_value(goofs.validate(goof_id)?)?;
-                Ok(ToolOutcome::ok(compact_validation_report(&report)))
-            }
-            WorkspaceTool::TestGoof { goof_id } => {
-                let goofs = ctx.goofs.ok_or_else(|| {
-                    AgentError::new("goofs_unavailable", "the goof layer is not loaded")
-                })?;
-                if let Some(scope) = ctx.scope {
-                    let report = goofs.validate_candidate(&scope.candidate_id)?;
+                if matches!(tool, WorkspaceTool::ValidateGoof { .. }) {
+                    let report = serde_json::to_value(goofs.validate(goof_id)?)?;
                     return Ok(ToolOutcome::ok(compact_validation_report(&report)));
                 }
                 let candidates = goofs.candidates(Some(goof_id))?;
