@@ -9,7 +9,7 @@ import { startServer } from "../lib/server.mjs";
 import { startPostgres } from "../lib/postgres.mjs";
 import { startDesktop } from "../lib/desktop.mjs";
 import { startFakeTwitch } from "../lib/fake-services.mjs";
-import { assert, assertEqual, assertFieldCentered, freePort, sha256Hex, waitFor } from "../lib/util.mjs";
+import { assert, assertEqual, assertFieldCentered, expectRpcError, freePort, sha256Hex, waitFor } from "../lib/util.mjs";
 
 export default async function run() {
   const profile = mkdtempSync(join(tmpdir(), "goofs-beta-"));
@@ -18,7 +18,7 @@ export default async function run() {
   let nextFailure = 307;
   const reports = [];
   const errors = [];
-  let failProvider = false;
+  let failProvider = false, speechCalls = 0, speechMetadata;
   let rejectErrors = true;
   const server = createServer(async (req, res) => {
     const reply = (status, data = {}) => {
@@ -68,7 +68,13 @@ export default async function run() {
       refreshes++;
       return reply(200, { ...session, sessionToken: "rotated", refreshToken: "rotated-refresh" });
     }
+    if (req.url === "/v1/gateway/tts/speak") {
+      speechCalls++;
+      return reply(403);
+    }
     if (req.url === "/v1/gateway/llm/complete") {
+      const prompt = body.input.messages.find(m => m.content?.includes("Available TTS:"));
+      if (prompt) speechMetadata = JSON.parse(prompt.content.split("Available TTS:\n")[1].split("\n\n")[0]);
       if (failProvider) return reply(429, { tag: "quota_exceeded", message: "private provider detail", retryable: false, charged: false });
       if (auth !== "Bearer rotated") return reply(401, { tag: "unauthorized", message: "rotate", retryable: false, charged: false });
       return reply(200, {
@@ -108,6 +114,20 @@ export default async function run() {
       await desktop.rpc("ui.click", { target: "role:button:" + label });
     };
     const ready = () => screen("activated desktop", s => s.account.connected && !s.texts.includes("Checking beta access…"));
+    const checkSpeech = async () => {
+      await desktop.rpc("ui.key", { key: "cmd+k" });
+      await desktop.rpc("ui.setInput", { key: "palette", value: "Settings: TTS" });
+      await screen("voice settings selected", s => s.paletteLabel === "Settings: TTS");
+      await desktop.rpc("ui.key", { key: "Enter" });
+      const voices = await screen("voice options", s => !s.palette && s.texts.includes("Install new TTS"));
+      assertEqual(voices.tts.mode, "managed", "the beta preserves the selected mode");
+      assert(voices.texts.includes("Choose a voice engine") && voices.texts.includes("Local") &&
+        voices.texts.includes("API key") && !voices.texts.includes("Managed") &&
+        !voices.texts.includes("Open AI service"), "beta speech offers local voices and API keys, not another sign-in");
+      assert(voices.texts.includes("3 of 5 connected"), "the sidebar counts model access but not managed speech");
+      const error = await expectRpcError(desktop.rpc("integrations.tts.speak", { text: "test voice" }), "not_configured");
+      assert(error.message.includes("Settings > TTS") && speechCalls === 0, "speech stops before the beta gateway");
+    };
     await start();
     assert((await desktop.rpc("ui.dragTitlebar")).drag, "dragging the sign-in titlebar requests a window move");
     await click("Русский");
@@ -152,10 +172,13 @@ export default async function run() {
     const dialog = s => s.elements.some(e => e.key === "changelog-dialog");
     assert(!dialog(await ready()), "fresh invite opens directly on the dashboard");
     assert(activated && checks === 1, "Twitch access checked before redemption");
+    await checkSpeech();
+    await desktop.rpc("settings.set", { key: "integration.tts.mode", value: "managed" });
     await desktop.close({ keepProfile: true });
     await start();
     assert(!dialog(await ready()), "the first restart keeps the fresh install baseline");
     assertEqual(checks, 2, "restart resumes with Twitch and no invite");
+    await checkSpeech();
     const llm = await desktop.rpc("llm.complete", { prompt: "hello beta" });
     assert(llm.text === "beta reply" && llm.mode === "managed" && refreshes === 1, "managed generation retries with a rotated session");
     await desktop.rpc("ui.key", { key: "cmd+k" });
@@ -297,6 +320,8 @@ export default async function run() {
       await screen("managed generation failed", s => s.creation.some(job => job.id === id && job.stage === "failed"));
     };
     await failCreation();
+    assert(speechMetadata?.mode === "managed" && speechMetadata.available === false &&
+      speechMetadata.setup === "chooseEngine", "Studio knows the selected speech gateway is unavailable");
     await waitFor(() => errors.length === 2, { label: "generation failure right after launch failure", timeout: 5000 });
     assertEqual(errors.map(r => r.diagnostics.events[0]), ["goof_start_failed", "creation_failed"], "distinct failures");
     assertEqual(errors.map(r => r.diagnostics.events[2]), ["setup", "budget_exceeded"], "safe host error types");
@@ -366,6 +391,12 @@ export default async function run() {
     const completion = await desktop.rpc("llm.complete", { prompt: "hello managed beta" });
     assert(completion.mode === "managed" && completion.text.includes("deepseek-v4.1-flash"),
       "the real beta server accepts the desktop session and serves the metered fake provider");
+    await checkSpeech();
+    await desktop.rpc("ui.click", { target: "Local" });
+    await screen("local speech needs a voice", s => s.tts.mode === "local" && s.texts.includes("Local · no model installed"));
+    await desktop.rpc("ui.click", { target: "API key" });
+    await screen("speech vendor setup", s => s.tts.mode === "byok" && s.texts.includes("ElevenLabs"));
+    await expectRpcError(desktop.rpc("tts.speak", { mode: "managed", text: "test voice" }), "not_configured");
     const db = postgres(pg.url("beta_connected"), { max: 1 });
     try {
       await db`UPDATE beta_daily_limits SET user_limit = 0`;

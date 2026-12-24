@@ -134,21 +134,18 @@ impl CreationService {
     fn tts_metadata(&self) -> Value {
         let storage = self.storage();
         let root = &self.core.paths().root;
-        let mode = storage
-            .setting(crate::integrations::local_tts::KEY_TTS_MODE)
-            .ok()
-            .flatten()
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| "managed".to_string());
-        let active = crate::integrations::local_tts::resolve_active_model(storage, root, None).ok();
+        let speech = crate::integrations::tts::Selection::read(storage, root);
+        let setup = speech.setup(self.core.secrets().as_ref(), None);
         let installed: Vec<Value> = crate::integrations::local_tts::installed_models(root)
             .into_iter()
             .map(|spec| json!({ "id": spec.id, "name": spec.name, "engine": spec.engine }))
             .collect();
         json!({
-            "mode": mode,
-            "vendor": storage.setting("integration.tts.vendor").ok().flatten().unwrap_or_else(|| crate::integrations::DEFAULT_TTS_VENDOR.to_string()),
-            "activeModel": active.map(|spec| json!({
+            "mode": speech.mode,
+            "available": setup == crate::integrations::tts::Setup::Ready,
+            "setup": setup,
+            "vendor": speech.vendor,
+            "activeModel": speech.active.map(|spec| json!({
                 "id": spec.id,
                 "name": spec.name,
                 "engine": spec.engine,

@@ -1,5 +1,6 @@
 //! The settings of the app and the state of the integrations.
 
+use crate::integrations::tts::{self, Setup};
 use crate::rune_ui::i18n::message;
 use crate::rune_ui::widgets::text;
 use rune::{El, col, el, row};
@@ -1420,40 +1421,27 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
     let integrations = &state.snapshot.integrations;
     let tts = &integrations.tts;
     let local = &integrations.tts_local;
-    let mode = if tts.mode.is_empty() {
-        "managed".to_string()
-    } else {
-        tts.mode.clone()
-    };
+    let mode = tts.mode.as_str();
+    let setup = integrations.tts_setup;
     let mut out = titled_card(
         pal,
         tr("Text to speech"),
         Some(tr("The voice engine goofs use when they speak")),
     );
-    let (status, tone) = if mode == "local" {
-        match local.active_name.as_ref() {
-            Some(name) => (message("Local · {name}", &[&name]), Tone::Success),
-            None => (tr("Local · no model installed").to_string(), Tone::Warning),
-        }
-    } else if mode == "byok" {
-        let status = message("API key · {}", &[&tts.vendor]);
-        (
-            status,
-            if tts.key_set {
-                Tone::Success
-            } else {
-                Tone::Warning
-            },
-        )
-    } else {
-        (
-            tr("Managed gateway").to_string(),
-            if integrations.server.connected {
-                Tone::Success
-            } else {
-                Tone::Muted
-            },
-        )
+    let status = match setup {
+        Setup::ChooseEngine => tr("Choose a voice engine").to_string(),
+        Setup::InstallVoice => tr("Local · no model installed").to_string(),
+        _ if mode == "local" => message(
+            "Local · {name}",
+            &[&local.active_name.as_deref().unwrap_or_default()],
+        ),
+        _ if mode == "byok" => message("API key · {}", &[&tts.vendor]),
+        _ => tr("Managed gateway").to_string(),
+    };
+    let tone = match setup {
+        Setup::Ready => Tone::Success,
+        Setup::SignIn => Tone::Muted,
+        _ => Tone::Warning,
     };
     out = out.child(
         row()
@@ -1477,6 +1465,22 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
             .child(el().grow(1.0))
             .child(status_dot(pal, &status, tone)),
     );
+    let mut modes = row().gap(4.0).flex_wrap().child(vendor_chip(
+        pal,
+        KEY_TTS_MODE,
+        mode,
+        "local",
+        tr("Local"),
+    ));
+    if tts::managed_supported() {
+        modes = modes.child(vendor_chip(
+            pal,
+            KEY_TTS_MODE,
+            mode,
+            "managed",
+            tr("Managed"),
+        ));
+    }
     out = out.child(
         row()
             .w_full()
@@ -1486,20 +1490,7 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
             .flex_wrap()
             .child(text(tr("Mode")).font(UI).color(pal.text))
             .child(el().grow(1.0))
-            .child(
-                row()
-                    .gap(4.0)
-                    .flex_wrap()
-                    .child(vendor_chip(pal, KEY_TTS_MODE, &mode, "local", tr("Local")))
-                    .child(vendor_chip(
-                        pal,
-                        KEY_TTS_MODE,
-                        &mode,
-                        "managed",
-                        tr("Managed"),
-                    ))
-                    .child(vendor_chip(pal, KEY_TTS_MODE, &mode, "byok", tr("API key"))),
-            ),
+            .child(modes.child(vendor_chip(pal, KEY_TTS_MODE, mode, "byok", tr("API key")))),
     );
     if mode == "local" {
         if let Some(active_id) = local.active_model.as_deref()
@@ -1615,7 +1606,16 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
                         }),
                 ),
         );
-    } else {
+    } else if setup == Setup::ChooseEngine {
+        out = out.child(
+            text(tr("Managed speech isn’t included in the beta. Install a local voice or use your own API key."))
+                .font(UI_SMALL)
+                .color(pal.text_muted)
+                .w_full()
+                .min_w(0.0)
+                .wrap(),
+        );
+    } else if setup == Setup::SignIn {
         out = out.child(
             text(tr(
                 "Sign in from the AI service page to use the managed gateway.",

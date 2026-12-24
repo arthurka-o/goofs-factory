@@ -147,6 +147,8 @@
   "Local · no model installed": "Локальный · модель не установлена",
   "Main Scene": "Основная сцена",
   "Managed": "Управляемый",
+  "Choose a voice engine": "Выберите движок озвучки",
+  "Managed speech isn’t included in the beta. Install a local voice or use your own API key.": "В бета-версии озвучка через шлюз недоступна. Установите локальный голос или укажите свой API-ключ.",
   "Managed gateway": "Управляемый шлюз",
   "Managed gateway ready": "Управляемый шлюз готов",
   "manual": "вручную",
