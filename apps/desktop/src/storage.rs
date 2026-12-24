@@ -589,9 +589,10 @@ impl Storage {
         })
     }
 
-    /// Removes the workspace pin of a goof.
-    pub fn delete_goof_workspace(&self, goof_id: &str) -> StorageResult<()> {
-        self.with_writer(|conn| {
+    /// Removes the pin and installation permissions of one workspace copy together.
+    pub fn delete_goof_workspace(&self, goof_id: &str, install_key: &str) -> StorageResult<()> {
+        self.with_transaction(|conn| {
+            conn.execute("DELETE FROM settings WHERE key = ?1", params![install_key])?;
             conn.execute(
                 "DELETE FROM goof_workspace WHERE goof_id = ?1",
                 params![goof_id],

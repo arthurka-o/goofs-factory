@@ -389,66 +389,80 @@ fn validate_setup(setup: &Setup) -> GoofResult<()> {
 
 pub(super) struct StudioBuild {
     path: std::path::PathBuf,
-    tree: String,
+    pub(super) manifest: goofs_protocol::GoofManifest,
+    pub(super) contract: Option<goofs_protocol::StateContract>,
     pub(super) defs: Value,
     pub(super) view: Option<BundledView>,
-    #[cfg(feature = "rune-ui")]
     pub(super) initial: Value,
-    #[cfg(feature = "rune-ui")]
     pub(super) logic: LogicBundle,
 }
 
 impl InstanceManager {
     // Share only the last checked build. Consent, grants, stored settings and media are read afresh.
-    pub(super) fn studio_build(&self, record: &GoofRecord) -> GoofResult<Arc<StudioBuild>> {
-        self.goofs.runtime_consent(&record.id)?;
+    pub(super) fn studio_build(
+        &self,
+        record: &GoofRecord,
+    ) -> GoofResult<(Arc<StudioBuild>, GrantSet)> {
+        let consent = self.goofs.runtime_consent_for(record)?;
+        let grants = grants_for(
+            record,
+            consent.as_deref().unwrap_or(&record.authoring.permissions),
+        )?;
         if record.authoring.extensions.is_empty()
             && let Some(build) = self
                 .studio
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .as_ref()
-            && build.tree == record.tree_sha256
+            && build.logic.build_id == record.tree_sha256
             && build.path == record.path
         {
-            return Ok(build.clone());
+            return Ok((build.clone(), grants));
         }
-        let build = self.goofs.with_studio_artifacts(record, |candidate| {
-            let report = &candidate.report;
-            #[cfg(feature = "rune-ui")]
-            let logic = {
-                let artifact = report
-                    .checks
-                    .logic_bundle
-                    .as_ref()
-                    .ok_or_else(|| GoofError::new("setup", "Missing checked logic."))?;
-                let source = std::fs::read_to_string(&artifact.out_file)?;
-                if fingerprint_bytes(source.as_bytes()) != artifact.digest {
-                    return Err(GoofError::new("setup", "The checked logic changed."));
-                }
-                LogicBundle::new(&record.id, &record.tree_sha256, source)
-            };
-            let view = report
-                .checks
-                .view_bundle
-                .as_ref()
-                .map(|artifact| Self::read_view(&candidate.source, artifact))
-                .transpose()?;
-            Ok(Arc::new(StudioBuild {
-                path: record.path.clone(),
-                tree: record.tree_sha256.clone(),
-                defs: report
-                    .controls_contract
-                    .clone()
-                    .unwrap_or_else(|| json!({"controls":[]})),
-                view,
-                #[cfg(feature = "rune-ui")]
-                initial: report.initial_state.clone().unwrap_or_else(|| json!({})),
-                #[cfg(feature = "rune-ui")]
-                logic,
-            }))
-        })?;
-        if self.goofs.record(&record.id)?.tree_sha256 != build.tree {
+        Ok((self.checked_build(record, true)?, grants))
+    }
+
+    pub(super) fn checked_build(
+        &self,
+        record: &GoofRecord,
+        studio_only: bool,
+    ) -> GoofResult<Arc<StudioBuild>> {
+        let build =
+            self.goofs
+                .with_checked_artifacts(record, studio_only, |candidate, manifest| {
+                    let report = &candidate.report;
+                    let logic = {
+                        let artifact = report
+                            .checks
+                            .logic_bundle
+                            .as_ref()
+                            .ok_or_else(|| GoofError::new("setup", "Missing checked logic."))?;
+                        let source = std::fs::read_to_string(&artifact.out_file)?;
+                        if fingerprint_bytes(source.as_bytes()) != artifact.digest {
+                            return Err(GoofError::new("setup", "The checked logic changed."));
+                        }
+                        LogicBundle::new(&record.id, &record.tree_sha256, source)
+                    };
+                    let view = report
+                        .checks
+                        .view_bundle
+                        .as_ref()
+                        .map(|artifact| Self::read_view(&candidate.source, artifact))
+                        .transpose()?;
+                    Ok(Arc::new(StudioBuild {
+                        path: record.path.clone(),
+                        manifest,
+                        contract: report.state_contract.clone(),
+                        defs: report
+                            .controls_contract
+                            .clone()
+                            .unwrap_or_else(|| json!({"controls":[]})),
+                        view,
+                        initial: report.initial_state.clone().unwrap_or_else(|| json!({})),
+                        logic,
+                    }))
+                })?;
+        if self.goofs.record(&record.id)?.tree_sha256 != build.logic.build_id {
             return Err(GoofError::new(
                 "setup",
                 "The goof changed. Reopen Configure.",
@@ -460,7 +474,7 @@ impl InstanceManager {
 
     pub fn load_setup(&self, id: &str) -> GoofResult<Setup> {
         let record = self.goofs.record(id)?;
-        let build = self.studio_build(&record)?;
+        let (build, _) = self.studio_build(&record)?;
         let assets = build.view.as_ref().map(|v| &v.assets);
         self.read_setup(&record, &build.defs, assets.unwrap_or(&BTreeMap::new()))
     }
@@ -619,7 +633,7 @@ impl InstanceManager {
             if record.tree_sha256 != setup.tree {
                 return Err(missing());
             }
-            let build = self.studio_build(&record)?;
+            let (build, _) = self.studio_build(&record)?;
             let view = build.view.as_ref().ok_or_else(missing)?;
             let asset = view
                 .assets
@@ -698,8 +712,13 @@ impl InstanceManager {
         record: &GoofRecord,
         boot: &mut BootInfo,
         controls: &mut Value,
+        resuming: bool,
     ) -> GoofResult<()> {
-        let setup = self.read_setup(record, &boot.control_defs, &boot.assets)?;
+        let mut setup = self.read_setup(record, &boot.control_defs, &boot.assets)?;
+        if resuming && !setup.configured {
+            setup.values = merge_values(&setup, &setup.values, controls)?;
+            validate_setup(&setup)?;
+        }
         for field in &setup.fields {
             if setup.selected(field).is_null() {
                 return Err(GoofError::new(

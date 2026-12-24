@@ -641,13 +641,7 @@ impl Ui {
     }
 
     fn prepare_practice(&mut self) {
-        if let Some(id) = self.focus.goof_id.clone()
-            && !self
-                .snapshot
-                .rehearsal
-                .as_ref()
-                .is_some_and(|r| r.goof_id == id)
-        {
+        if let Some(id) = self.focus.goof_id.clone() {
             self.practice_stopped = false;
             self.dispatch(
                 format!("practice-start:{id}"),

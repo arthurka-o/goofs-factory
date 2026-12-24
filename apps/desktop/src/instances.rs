@@ -124,7 +124,7 @@ impl LiveFeedback {
     fn record_input(
         &mut self,
         pending: live_feed::PendingEntry,
-        event: HostEvent,
+        event: &HostEvent,
     ) -> Option<uuid::Uuid> {
         let (actor, summary, outcome) = match pending {
             live_feed::PendingEntry::Chat { actor, body } => (actor, body, String::new()),
@@ -149,9 +149,9 @@ impl LiveFeedback {
                 outcome,
             } => (actor, summary, outcome),
         };
-        let replay = if live_feed::replayable(&event) {
+        let replay = if live_feed::replayable(event) {
             let id = uuid::Uuid::new_v4();
-            self.originals.insert(id, event);
+            self.originals.insert(id, event.clone());
             Some(id)
         } else {
             None
@@ -251,14 +251,9 @@ struct Active {
     config: RunnerConfig,
     grants: GrantSet,
     bundle: LogicBundle,
-    goof_id: String,
-    build_id: String,
     boot: BootInfo,
     rev: i64,
-    state: Value,
-    controls: Value,
     state_schema: Value,
-    control_defs: Value,
     status: String,
     in_flight: HashSet<String>,
     feedback: LiveFeedback,
@@ -558,16 +553,6 @@ impl StreamStopArm {
         state.armed = false;
         state.generation = state.generation.saturating_add(1);
     }
-}
-
-struct ActiveOutput {
-    state: Value,
-    controls: Value,
-    rev: i64,
-    goof_id: String,
-    theme: Value,
-    effects: Vec<Value>,
-    emitted: Vec<HostEvent>,
 }
 
 /// The lifecycle and control loop of the running instances.
@@ -896,8 +881,8 @@ impl InstanceManager {
         Some(json!({
             "type": "state",
             "rev": active.rev.max(0) as u64,
-            "state": active.state,
-            "controls": active.controls,
+            "state": active.boot.initial_state,
+            "controls": active.boot.controls,
             "theme": active.boot.theme,
         }))
     }
@@ -909,8 +894,8 @@ impl InstanceManager {
             let map = self.lock();
             match map.get(&record.id) {
                 Some(active) => (
-                    active.state.clone(),
-                    active.controls.clone(),
+                    active.boot.initial_state.clone(),
+                    active.boot.controls.clone(),
                     active.rev,
                     active.status.clone(),
                     Some(active.boot.clone()),
@@ -1055,7 +1040,7 @@ impl InstanceManager {
             GoofError::new("invalid_request", "goofId is required").with_path("goofId")
         })?;
         let record = self.goofs.record(&goof_id)?;
-        self.goofs.runtime_consent(&goof_id)?;
+        self.goofs.runtime_consent_for(&record)?;
         let instance_id = param_str(params, &["id", "instanceId", "instance_id"])
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         if instance_id.trim().is_empty() || instance_id.len() > 64 {
@@ -1069,63 +1054,47 @@ impl InstanceManager {
                 GoofError::new("conflict", "instance id already exists").with_path(instance_id)
             );
         }
-        let report = self.goofs.validate(&goof_id)?;
-        if !report.ok {
-            return Err(GoofError::new(
-                "validation_failed",
-                format!("the goof did not pass validation ({:?})", report.status),
-            )
-            .with_path(goof_id));
-        }
-        let initial_state = report
-            .report
-            .initial_state
-            .clone()
-            .unwrap_or_else(|| json!({}));
-        let defs = report
-            .report
-            .controls_contract
-            .clone()
-            .unwrap_or_else(|| json!({ "controls": [] }));
+        let build = self.checked_build(&record, false)?;
+        let initial_state = build.initial.clone();
+        let defs = build.defs.clone();
         let controls = controls_map(&defs);
-        if let Some(contract) = &report.report.state_contract {
+        if let Some(contract) = &build.contract {
             state::validate_value(&contract.schema, &initial_state)?;
         }
         validate_controls(&defs, &controls)?;
         let name = param_str(params, &["name"]).unwrap_or_else(|| record.authoring.name.clone());
         // Saved runs must keep their checked source when an app update replaces the bundled examples.
         let record = self.goofs.prepare_edit(&goof_id)?;
-        if record.tree_sha256 != report.tree_sha256 {
+        if record.tree_sha256 != build.logic.build_id {
             return Err(GoofError::new(
                 "tree_changed",
                 "The goof changed during validation. Try again.",
             ));
         }
-        let manifest = report.manifest.as_ref().ok_or_else(|| {
-            GoofError::new("validation_failed", "The checked manifest is missing.")
-        })?;
         crate::goofs::fsutil::write_atomic(
             &record.path.join(crate::goofs::manifest::GENERATED_FILE),
-            &serde_json::to_vec_pretty(manifest)?,
+            &serde_json::to_vec_pretty(&build.manifest)?,
         )?;
-        if let Some(contract) = &report.report.state_contract {
+        if let Some(contract) = &build.contract {
             let accepted = AcceptedContract {
                 contract: contract.clone(),
                 initial_state: initial_state.clone(),
-                tree_sha256: report.tree_sha256.clone(),
+                tree_sha256: record.tree_sha256.clone(),
                 accepted_at: now_ms(),
             };
             record_accepted_contract(self.core.storage(), &goof_id, &accepted)?;
         }
 
-        let (view_hash, boot_assets, audio_cues) =
-            if record.path.join(&record.authoring.files().view).is_file() {
-                let built = self.bundle_view(&instance_id, &record)?;
-                self.stage_bundled_view(&instance_id, &built)?;
-                (Some(built.hash), built.assets, built.audio_cues)
-            } else {
-                (None, BTreeMap::new(), Vec::new())
-            };
+        let (view_hash, boot_assets, audio_cues) = if let Some(built) = &build.view {
+            self.stage_bundled_view(&instance_id, built)?;
+            (
+                Some(built.hash.clone()),
+                built.assets.clone(),
+                built.audio_cues.clone(),
+            )
+        } else {
+            (None, BTreeMap::new(), Vec::new())
+        };
         let boot = BootInfo {
             instance_id: instance_id.clone(),
             goof_id: goof_id.clone(),
@@ -1266,11 +1235,22 @@ impl InstanceManager {
             .with_expected("resolve readiness with goofs.readiness, resetState or regeneration"));
         }
         let goof_record = self.goofs.record(&goof_id)?;
-        let accepted = self.goofs.runtime_consent(&goof_id)?;
-        let permissions = accepted.unwrap_or_else(|| goof_record.authoring.permissions.clone());
         let build_id = goof_record.tree_sha256.clone();
-        let logic = self.bundle_logic(instance_id, &goof_record, &build_id)?;
-        let grants = grants_for(&goof_record, &permissions)?;
+        let (build, grants) = self.studio_build(&goof_record)?;
+        let logic = build.logic.clone();
+        let defs_changed = build.defs != boot.control_defs;
+        if defs_changed {
+            let mut merged = controls_map(&build.defs);
+            if let Some(values) = boot.controls.as_object() {
+                for (id, value) in values {
+                    if validate_control_update(&build.defs, id, value).is_ok() {
+                        merged[id] = value.clone();
+                    }
+                }
+            }
+            boot.controls = merged;
+            boot.control_defs = build.defs.clone();
+        }
         let mut config = RunnerConfig::new(instance_id, &goof_id, &build_id);
         config.test_mode = self.test_mode;
         config.pinned_arguments = pinned_arguments(&boot.control_defs);
@@ -1325,29 +1305,40 @@ impl InstanceManager {
         if let Some(expected) = approved_view
             && boot.view_hash.as_ref() != Some(&expected)
         {
-            let built = self.bundle_view(instance_id, &goof_record)?;
+            let built = build
+                .view
+                .as_ref()
+                .ok_or_else(|| GoofError::new("invalid_asset", "the approved view is missing"))?;
             if built.hash != expected {
                 return Err(GoofError::new(
                     "invalid_asset",
                     "the rebuilt view differs from the approved preview",
                 ));
             }
-            self.stage_bundled_view(instance_id, &built)?;
-            boot.view_hash = Some(built.hash);
-            boot.assets = built.assets;
-            boot.audio_cues = built.audio_cues;
+            self.stage_bundled_view(instance_id, built)?;
+            boot.view_hash = Some(built.hash.clone());
+            boot.assets = built.assets.clone();
+            boot.audio_cues = built.audio_cues.clone();
         } else {
             self.ensure_view_asset(instance_id, &mut boot)?;
         }
-        if fresh || first_start {
-            self.configure(&goof_record, &mut boot, &mut controls)?;
-        } else if (!boot.media.is_empty() || !boot.local_voices.is_empty())
+        if !fresh
+            && !first_start
+            && (!boot.media.is_empty() || !boot.local_voices.is_empty())
             && boot.setup_tree.as_ref() != Some(&build_id)
         {
             return Err(GoofError::new(
                 "setup",
                 "The goof changed. Check your assignments in Configure and start fresh.",
             ));
+        }
+        if fresh || first_start || defs_changed {
+            self.configure(
+                &goof_record,
+                &mut boot,
+                &mut controls,
+                !fresh && !first_start,
+            )?;
         }
         // Keep removal from racing the interval between checking a copy and pinning it in boot.
         let pins = self.media_pins.read().unwrap_or_else(|e| e.into_inner());
@@ -1370,14 +1361,9 @@ impl InstanceManager {
             config,
             grants,
             bundle: logic,
-            goof_id: goof_id.clone(),
-            build_id: build_id.clone(),
             boot: boot.clone(),
             rev,
-            state: state.clone(),
-            controls: controls.clone(),
             state_schema,
-            control_defs: boot.control_defs.clone(),
             status: "running".to_string(),
             in_flight: HashSet::new(),
             feedback: LiveFeedback::default(),
@@ -1390,7 +1376,7 @@ impl InstanceManager {
             map.insert(instance_id.to_string(), active);
         }
         self.bus.clear_scenes(instance_id);
-        self.persist_state(instance_id, &goof_id, &state, &controls)?;
+        self.persist_state(instance_id, &goof_id, &state)?;
         let mut updated = record;
         updated.status = "running".to_string();
         updated.state_json = serde_json::to_string(&state)?;
@@ -1440,12 +1426,11 @@ impl InstanceManager {
             let _ = active.runner.stop();
             if let Ok(()) = self.persist_state(
                 instance_id,
-                &active.goof_id,
-                &active.state,
-                &active.controls,
+                &active.bundle.goof_id,
+                &active.boot.initial_state,
             ) {
-                record.state_json = serde_json::to_string(&active.state)?;
-                record.state_fingerprint = fingerprint(&active.state);
+                record.state_json = serde_json::to_string(&active.boot.initial_state)?;
+                record.state_fingerprint = fingerprint(&active.boot.initial_state);
             }
         }
         record.status = "stopped".to_string();
@@ -1515,26 +1500,28 @@ impl InstanceManager {
             .unwrap_or_else(|| params.clone());
         let at = param_i64(params, &["atMs", "at_ms", "nowMs", "now_ms"]).unwrap_or_else(now_ms);
         let event = host_event_from_value(&event_value, at)?;
-        self.apply_event(&instance_id, event, at)
+        self.apply_events(&instance_id, &[event], at)
     }
 
     #[cfg(feature = "rune-ui")]
     pub(crate) fn studio_controls(&self, id: &str) -> (Value, Value) {
         self.lock()
             .get(id)
-            .map(|a| (a.control_defs.clone(), a.controls.clone()))
+            .map(|a| (a.boot.control_defs.clone(), a.boot.controls.clone()))
             .unwrap_or_default()
     }
 
     #[cfg(feature = "rune-ui")]
     pub(crate) fn accepts_control(&self, id: &str, goof: Option<&str>, key: &str) -> bool {
         self.lock().get(id).is_some_and(|a| {
-            Some(a.goof_id.as_str()) == goof
+            Some(a.bundle.goof_id.as_str()) == goof
                 && a.status == "running"
-                && a.control_defs["controls"].as_array().is_some_and(|defs| {
-                    defs.iter()
-                        .any(|d| d["id"] == key && setup::assignment(d).is_none())
-                })
+                && a.boot.control_defs["controls"]
+                    .as_array()
+                    .is_some_and(|defs| {
+                        defs.iter()
+                            .any(|d| d["id"] == key && setup::assignment(d).is_none())
+                    })
         })
     }
 
@@ -1551,7 +1538,7 @@ impl InstanceManager {
         if !self
             .lock()
             .get(instance_id)
-            .is_some_and(|active| active.goof_id == panel_id && active.status == "running")
+            .is_some_and(|active| active.bundle.goof_id == panel_id && active.status == "running")
         {
             return Err(GoofError::new(
                 "instance_not_running",
@@ -1576,7 +1563,9 @@ impl InstanceManager {
             let map = self.lock();
             let mut ids: Vec<&String> = map
                 .iter()
-                .filter(|(_, active)| active.goof_id == panel_id && active.status == "running")
+                .filter(|(_, active)| {
+                    active.bundle.goof_id == panel_id && active.status == "running"
+                })
                 .map(|(id, _)| id)
                 .collect();
             ids.sort();
@@ -1619,10 +1608,13 @@ impl InstanceManager {
             param_str(params, &["instanceId", "instance_id", "id"]).ok_or_else(|| {
                 GoofError::new("invalid_request", "instanceId is required").with_path("instanceId")
             })?;
-        let mut updates: Vec<(String, Value)> = Vec::new();
+        let mut updates = Vec::new();
         if let Some(map) = params.get("controls").and_then(Value::as_object) {
             for (key, value) in map {
-                updates.push((key.clone(), value.clone()));
+                updates.push(HostEvent::Control {
+                    id: key.clone(),
+                    value: value.clone(),
+                });
             }
         } else {
             let id =
@@ -1635,7 +1627,7 @@ impl InstanceManager {
                 .cloned()
                 .or_else(|| params.get("enabled").cloned())
                 .unwrap_or(Value::Bool(true));
-            updates.push((id, value));
+            updates.push(HostEvent::Control { id, value });
         }
         if updates.is_empty() {
             return Err(GoofError::new(
@@ -1644,49 +1636,7 @@ impl InstanceManager {
             ));
         }
         let now = param_i64(params, &["atMs", "at_ms", "nowMs", "now_ms"]).unwrap_or_else(now_ms);
-        // Validate the instance exists before mutating the active runner.
-        let record = self.record(&instance_id)?;
-        let mut boot = self.load_boot(&instance_id)?.unwrap_or(BootInfo {
-            instance_id: instance_id.clone(),
-            goof_id: record.goof_id.clone(),
-            name: record.name.clone(),
-            view_hash: None,
-            initial_state: json!({}),
-            controls: json!({}),
-            control_defs: json!({ "controls": [] }),
-            scene_spec: None,
-            theme: default_theme(),
-            audio_cues: Vec::new(),
-            media: BTreeMap::new(),
-            setup_tree: None,
-            local_voices: BTreeMap::new(),
-            assets: BTreeMap::new(),
-        });
-        for (id, value) in &updates {
-            validate_runtime_update(&boot.control_defs, id, value)?;
-        }
-        if let Some(controls) = boot.controls.as_object_mut() {
-            for (id, value) in &updates {
-                controls.insert(id.clone(), value.clone());
-            }
-        }
-        self.store_boot(&boot)?;
-        {
-            let mut map = self.lock();
-            if let Some(active) = map.get_mut(&instance_id) {
-                if let Some(controls) = active.controls.as_object_mut() {
-                    for (id, value) in &updates {
-                        controls.insert(id.clone(), value.clone());
-                    }
-                }
-                active.boot.controls = boot.controls.clone();
-            }
-        }
-        let mut last = json!({});
-        for (id, value) in updates {
-            last = self.apply_event(&instance_id, HostEvent::Control { id, value }, now)?;
-        }
-        Ok(last)
+        self.apply_events(&instance_id, &updates, now)
     }
 
     /// Reads the next timer deadline and the wake version under the instance lock.
@@ -1708,7 +1658,7 @@ impl InstanceManager {
 
     /// Ticks one instance at a timer deadline and publishes the result.
     fn run_timer(&self, instance_id: &str, slot: &Arc<TimerWake>, at_ms: i64) -> TimerOutcome {
-        let Ok(record) = self.record(instance_id) else {
+        let Ok(_) = self.record(instance_id) else {
             return TimerOutcome::Stale;
         };
         let mut map = self.lock();
@@ -1730,23 +1680,13 @@ impl InstanceManager {
             tracing::warn!(instance = %instance_id, error = %error, "timer wake failed");
             return TimerOutcome::Failed;
         }
-        let effects = match self.drain_effects(instance_id, active, at_ms) {
-            Ok(effects) => effects,
-            Err(error) => {
-                tracing::warn!(instance = %instance_id, error = %error, "timer effects failed");
-                return TimerOutcome::Failed;
-            }
-        };
-        let output = match finalize_active(active, effects, None) {
-            Ok(output) => output,
-            Err(error) => {
-                tracing::warn!(instance = %instance_id, error = %error, "timer state failed");
-                return TimerOutcome::Failed;
-            }
-        };
+        if let Err(error) = self.drain_effects(instance_id, active, at_ms) {
+            tracing::warn!(instance = %instance_id, error = %error, "timer effects failed");
+            return TimerOutcome::Failed;
+        }
+        active.runner.drain_emitted();
         let progressed = active.clock_ms != before_clock || active.runner.next_timer_ms() != before;
-        // Publish under the instance lock so a stop or restart cannot be overwritten by this wake.
-        if let Err(error) = self.publish_output(instance_id, &record.name, output) {
+        if let Err(error) = self.publish_runner(instance_id, active, None) {
             tracing::warn!(instance = %instance_id, error = %error, "timer state could not be published");
             return TimerOutcome::Failed;
         }
@@ -1796,98 +1736,117 @@ impl InstanceManager {
         let map = self.lock();
         let active = map.get(instance)?;
         let original = active.feedback.originals.get(&id)?;
-        Some((active.goof_id.clone(), original.clone()))
+        Some((active.bundle.goof_id.clone(), original.clone()))
     }
 
-    fn apply_event(&self, instance_id: &str, event: HostEvent, at_ms: i64) -> GoofResult<Value> {
-        let record = self.record(instance_id)?;
-        let mut map = self.lock();
-        let result = (|| -> GoofResult<ActiveOutput> {
-            let Some(active) = map.get_mut(instance_id) else {
-                return Err(
-                    GoofError::new("instance_not_running", "the instance is not running")
-                        .with_path(instance_id),
-                );
-            };
-            if let HostEvent::Control { id, .. } = &event {
-                ensure_unpinned(&active.control_defs, id)?;
-            }
-            active.runner.tick(at_ms).map_err(runner_error)?;
-            active.clock_ms = active.clock_ms.max(at_ms);
-            let input = match &event {
-                HostEvent::Chat { .. } => Some("Chat message"),
-                HostEvent::Command { .. } => Some("Viewer command"),
-                HostEvent::Control { .. } => Some("Panel control"),
-                HostEvent::Twitch { .. } => Some("Twitch event"),
-                HostEvent::Obs { .. } => Some("OBS event"),
-                _ => None,
-            };
-            let pending_feed = live_feed::pending_entry(&event, &active.control_defs);
-            active
-                .runner
-                .push_event(event.clone())
-                .map_err(runner_error)?;
-            if input.is_some() {
-                active.feedback.input = input;
-            }
-            let row = pending_feed.and_then(|pending| active.feedback.record_input(pending, event));
-            active.runner.tick(at_ms).map_err(runner_error)?;
-            let effects = self.drain_effects(instance_id, active, at_ms)?;
-            finalize_active(active, effects, row)
-        })();
-        let wake = map.get(instance_id).map(|active| active.timer_wake.clone());
-        // Publish under the instance lock so a timer wake cannot be overwritten by this event.
-        let outcome = match result {
-            Ok(output) => self.publish_output(instance_id, &record.name, output),
-            Err(error) => Err(error),
-        };
-        drop(map);
-        if let Some(wake) = wake {
-            wake.notify();
-        }
-        outcome
-    }
-
-    fn finalize(active: &mut Active, effects: Vec<Value>) -> GoofResult<ActiveOutput> {
-        finalize_active(active, effects, None)
-    }
-
-    fn publish_output(
+    fn apply_events(
         &self,
         instance_id: &str,
-        record_name: &str,
-        output: ActiveOutput,
+        events: &[HostEvent],
+        at_ms: i64,
     ) -> GoofResult<Value> {
-        self.persist_state(
-            instance_id,
-            &output.goof_id,
-            &output.state,
-            &output.controls,
-        )?;
-        let mut boot = self
-            .load_boot(instance_id)?
-            .unwrap_or_else(|| active_boot_placeholder(instance_id, &output.goof_id, record_name));
-        boot.initial_state = output.state.clone();
-        boot.controls = output.controls.clone();
-        let _ = self.store_boot(&boot);
+        self.with_running(instance_id, |active| {
+            // Validate the batch before delivering any input, on the same running instance.
+            for event in events {
+                if let HostEvent::Control { id, value } = event {
+                    validate_runtime_update(&active.boot.control_defs, id, value)?;
+                }
+            }
+            let mut last = Value::Null;
+            for event in events {
+                active.runner.tick(at_ms).map_err(runner_error)?;
+                active.clock_ms = active.clock_ms.max(at_ms);
+                let input = match event {
+                    HostEvent::Chat { .. } => Some("Chat message"),
+                    HostEvent::Command { .. } => Some("Viewer command"),
+                    HostEvent::Control { .. } => Some("Panel control"),
+                    HostEvent::Twitch { .. } => Some("Twitch event"),
+                    HostEvent::Obs { .. } => Some("OBS event"),
+                    _ => None,
+                };
+                let pending_feed = live_feed::pending_entry(event, &active.boot.control_defs);
+                active
+                    .runner
+                    .push_event(event.clone())
+                    .map_err(runner_error)?;
+                if input.is_some() {
+                    active.feedback.input = input;
+                }
+                let row =
+                    pending_feed.and_then(|pending| active.feedback.record_input(pending, event));
+                active.runner.tick(at_ms).map_err(runner_error)?;
+                let effects = self.drain_effects(instance_id, active, at_ms)?;
+                let emitted = active.runner.drain_emitted();
+                let input = row.map(|id| (id, !effects.is_empty(), emitted.as_slice()));
+                self.publish_runner(instance_id, active, input)?;
+                last = json!({
+                    "instanceId": instance_id,
+                    "goofId": active.bundle.goof_id,
+                    "state": active.boot.initial_state,
+                    "controls": active.boot.controls,
+                    "rev": active.rev,
+                    "effects": effects,
+                    "emitted": emitted,
+                    "status": "running",
+                });
+            }
+            Ok(last)
+        })
+    }
+
+    fn with_running(
+        &self,
+        id: &str,
+        apply: impl FnOnce(&mut Active) -> GoofResult<Value>,
+    ) -> GoofResult<Value> {
+        self.record(id)?;
+        let mut map = self.lock();
+        let active = map.get_mut(id).ok_or_else(|| {
+            GoofError::new("instance_not_running", "the instance is not running").with_path(id)
+        })?;
+        let wake = active.timer_wake.clone();
+        let result = apply(active);
+        drop(map);
+        wake.notify();
+        result
+    }
+
+    // Commit one validated projection while holding the instance lock, before a timer or stop can overtake it.
+    fn publish_runner(
+        &self,
+        instance_id: &str,
+        active: &mut Active,
+        input: Option<(uuid::Uuid, bool, &[HostEvent])>,
+    ) -> GoofResult<()> {
+        let boot = &mut active.boot;
+        let state = active.runner.state();
+        let controls = active.runner.controls();
+        if let Err(error) =
+            validate_runtime(&active.state_schema, &boot.control_defs, &state, &controls)
+        {
+            active
+                .runner
+                .preset_host_state(boot.initial_state.clone(), boot.controls.clone());
+            return Err(error);
+        }
+        if let Some((id, has_effects, emitted)) = input {
+            let changed = has_effects || state != boot.initial_state || controls != boot.controls;
+            active.feedback.finish_input(id, changed, emitted);
+        }
+        boot.initial_state = state;
+        boot.controls = controls;
+        active.rev = active.rev.saturating_add(1);
+        self.persist_state(instance_id, &active.bundle.goof_id, &boot.initial_state)?;
+        self.store_boot(boot)?;
         self.broadcast_state(
             instance_id,
-            output.rev,
-            &output.state,
-            &output.controls,
-            &output.theme,
+            active.rev,
+            &boot.initial_state,
+            &boot.controls,
+            &boot.theme,
         );
-        self.broadcast_controls(instance_id, output.rev, &output.controls);
-        Ok(json!({
-            "instanceId": instance_id,
-            "goofId": output.goof_id,
-            "state": output.state,
-            "controls": output.controls,
-            "rev": output.rev,
-            "effects": output.effects,
-            "emitted": output.emitted,
-            "status": "running",
-        }))
+        self.broadcast_controls(instance_id, active.rev, &boot.controls);
+        Ok(())
     }
 
     fn should_resolve_async(&self, effect: &HostEffect) -> bool {
@@ -1913,7 +1872,7 @@ impl InstanceManager {
         outcome: EffectOutcome,
         overlay: Option<Value>,
     ) {
-        let Ok(record) = self.record(instance_id) else {
+        let Ok(_) = self.record(instance_id) else {
             return;
         };
         let now = now_ms();
@@ -1938,20 +1897,10 @@ impl InstanceManager {
         let _ = active.runner.settle_effect(effect_id, outcome);
         let _ = active.runner.tick(now);
         active.clock_ms = active.clock_ms.max(now);
-        let effects = self
-            .drain_effects(instance_id, active, now)
-            .unwrap_or_default();
+        let _ = self.drain_effects(instance_id, active, now);
+        active.runner.drain_emitted();
         let wake = active.timer_wake.clone();
-        let output = match Self::finalize(active, effects) {
-            Ok(output) => output,
-            Err(_) => {
-                drop(map);
-                wake.notify();
-                return;
-            }
-        };
-        // Publish under the instance lock so a timer wake cannot be overwritten by this effect.
-        let _ = self.publish_output(instance_id, &record.name, output);
+        let _ = self.publish_runner(instance_id, active, None);
         drop(map);
         wake.notify();
     }
@@ -2366,13 +2315,7 @@ impl InstanceManager {
         }
     }
 
-    fn persist_state(
-        &self,
-        instance_id: &str,
-        goof_id: &str,
-        state: &Value,
-        controls: &Value,
-    ) -> GoofResult<()> {
+    fn persist_state(&self, instance_id: &str, goof_id: &str, state: &Value) -> GoofResult<()> {
         let fp = fingerprint(state);
         self.core
             .storage()
@@ -2382,13 +2325,6 @@ impl InstanceManager {
         record.state_fingerprint = fp;
         record.updated_at = now_ms();
         self.core.storage().upsert_instance(&record)?;
-        if let Ok(Some(mut boot)) = self.load_boot(instance_id)
-            && (boot.controls != *controls || boot.initial_state != *state)
-        {
-            boot.controls = controls.clone();
-            boot.initial_state = state.clone();
-            let _ = self.store_boot(&boot);
-        }
         Ok(())
     }
 
@@ -2482,7 +2418,7 @@ impl InstanceManager {
                     payload: payload.clone(),
                 }
             };
-            if self.apply_event(&id, event, now_ms()).is_ok() {
+            if self.apply_events(&id, &[event], now_ms()).is_ok() {
                 updated.push(id);
             }
         }
@@ -2506,7 +2442,7 @@ impl InstanceManager {
                 kind: kind.to_string(),
                 payload: payload.clone(),
             };
-            if self.apply_event(&id, event, now_ms()).is_ok() {
+            if self.apply_events(&id, &[event], now_ms()).is_ok() {
                 updated.push(id);
             }
         }
@@ -2583,11 +2519,11 @@ impl InstanceManager {
         let record = CheckpointRecord {
             id: format!("cp-{}", uuid::Uuid::new_v4()),
             instance_id: instance_id.clone(),
-            goof_id: active.goof_id.clone(),
-            build_id: active.build_id.clone(),
+            goof_id: active.bundle.goof_id.clone(),
+            build_id: active.bundle.build_id.clone(),
             parent_id: None,
             snapshot: bytes.clone(),
-            fingerprint: fingerprint(&active.state),
+            fingerprint: fingerprint(&active.boot.initial_state),
             created_at: now_ms(),
         };
         self.core.storage().insert_checkpoint(&record)?;
@@ -2596,8 +2532,8 @@ impl InstanceManager {
             "checkpointId": record.id,
             "bytesBase64": crate::runner::checkpoint::encode_vm(&bytes),
             "fingerprint": record.fingerprint,
-            "state": active.state,
-            "controls": active.controls,
+            "state": active.boot.initial_state,
+            "controls": active.boot.controls,
         }))
     }
 
@@ -2626,50 +2562,35 @@ impl InstanceManager {
                 "bytesBase64 or checkpointId is required",
             ));
         };
-        let restored_clock = crate::runner::checkpoint::decode(&bytes)
-            .ok()
-            .map(|envelope| envelope.clock_ms);
-        let (state, controls, rev, goof_id, theme, wake) = {
-            let mut map = self.lock();
-            let active = map.get_mut(&instance_id).ok_or_else(|| {
-                GoofError::new("instance_not_running", "the instance is not running")
-                    .with_path(instance_id.clone())
-            })?;
-            active.runner.restore(&bytes).map_err(runner_error)?;
-            if let Some(clock) = restored_clock {
-                active.clock_ms = clock;
-            }
-            let state = active.runner.state();
-            let controls = active.controls.clone();
+        let envelope = crate::runner::checkpoint::decode(&bytes).map_err(runner_error)?;
+        self.with_running(&instance_id, |active| {
             validate_runtime(
                 &active.state_schema,
-                &active.control_defs,
-                &state,
-                &controls,
+                &active.boot.control_defs,
+                &envelope.state,
+                &envelope.controls,
             )?;
-            active.state = state.clone();
-            active.boot.initial_state = state.clone();
-            active.boot.controls = controls.clone();
-            active.rev = active.rev.saturating_add(1);
-            (
-                state,
-                controls,
-                active.rev,
-                active.goof_id.clone(),
-                active.boot.theme.clone(),
-                active.timer_wake.clone(),
-            )
-        };
-        wake.notify();
-        self.persist_state(&instance_id, &goof_id, &state, &controls)?;
-        self.broadcast_state(&instance_id, rev, &state, &controls, &theme);
-        self.broadcast_controls(&instance_id, rev, &controls);
-        Ok(json!({
-            "instanceId": instance_id,
-            "state": state,
-            "controls": controls,
-            "rev": rev,
-        }))
+            if active
+                .config
+                .pinned_arguments
+                .iter()
+                .any(|id| envelope.controls[id] != active.boot.controls[id])
+            {
+                return Err(GoofError::new(
+                    "control_pinned",
+                    "The checkpoint has different setup values.",
+                ));
+            }
+            active.runner.restore(&bytes).map_err(runner_error)?;
+            active.clock_ms = envelope.clock_ms;
+            self.publish_runner(&instance_id, active, None)?;
+            Ok(json!({
+                "instanceId": instance_id,
+                "state": active.boot.initial_state,
+                "controls": active.boot.controls,
+                "rev": active.rev,
+            }))
+        })
     }
 
     /// Runs one step of an active runner.
@@ -2679,52 +2600,22 @@ impl InstanceManager {
                 GoofError::new("invalid_request", "instanceId is required").with_path("instanceId")
             })?;
         let at = param_i64(params, &["atMs", "at_ms", "nowMs", "now_ms"]).unwrap_or_else(now_ms);
-        let (result, effects, state, controls, rev, goof_id, theme, wake) = {
-            let mut map = self.lock();
-            let active = map.get_mut(&instance_id).ok_or_else(|| {
-                GoofError::new("instance_not_running", "the instance is not running")
-                    .with_path(instance_id.clone())
-            })?;
+        self.with_running(&instance_id, |active| {
             let result: StepResult = active.runner.step().map_err(runner_error)?;
             let effects = self.drain_effects(&instance_id, active, at)?;
-            let state = active.runner.state();
-            let controls = active.controls.clone();
-            validate_runtime(
-                &active.state_schema,
-                &active.control_defs,
-                &state,
-                &controls,
-            )?;
-            active.state = state.clone();
-            active.boot.initial_state = state.clone();
-            active.boot.controls = controls.clone();
-            active.rev = active.rev.saturating_add(1);
-            (
-                result,
-                effects,
-                state,
-                controls,
-                active.rev,
-                active.goof_id.clone(),
-                active.boot.theme.clone(),
-                active.timer_wake.clone(),
-            )
-        };
-        wake.notify();
-        self.persist_state(&instance_id, &goof_id, &state, &controls)?;
-        self.broadcast_state(&instance_id, rev, &state, &controls, &theme);
-        self.broadcast_controls(&instance_id, rev, &controls);
-        Ok(json!({
-            "instanceId": instance_id,
-            "state": state,
-            "controls": controls,
-            "rev": rev,
-            "done": result.done,
-            "delivered": result.delivered,
-            "quiescent": result.quiescent,
-            "taskErrors": result.task_errors,
-            "effects": effects,
-        }))
+            self.publish_runner(&instance_id, active, None)?;
+            Ok(json!({
+                "instanceId": instance_id,
+                "state": active.boot.initial_state,
+                "controls": active.boot.controls,
+                "rev": active.rev,
+                "done": result.done,
+                "delivered": result.delivered,
+                "quiescent": result.quiescent,
+                "taskErrors": result.task_errors,
+                "effects": effects,
+            }))
+        })
     }
 
     /// Forks a branch of an active instance at its current checkpoint.
@@ -2755,15 +2646,6 @@ impl InstanceManager {
             "state": state,
             "controls": controls,
         }))
-    }
-
-    fn bundle_logic(
-        &self,
-        instance_id: &str,
-        record: &GoofRecord,
-        build_id: &str,
-    ) -> GoofResult<LogicBundle> {
-        self.bundle_logic_for_record(instance_id, record, build_id)
     }
 
     fn bundle_logic_for_record(
@@ -3069,6 +2951,7 @@ fn asset_aliases(relative: &str) -> Vec<String> {
 
 const MAX_GOOF_ASSET_BYTES: u64 = 8 * 1024 * 1024;
 
+#[cfg(feature = "rune-ui")]
 fn active_boot_placeholder(instance_id: &str, goof_id: &str, name: &str) -> BootInfo {
     BootInfo {
         instance_id: instance_id.to_string(),
@@ -3129,59 +3012,6 @@ pub(crate) fn controls_map(contract: &Value) -> Value {
         }
     }
     Value::Object(map.into_iter().collect())
-}
-
-fn finalize_active(
-    active: &mut Active,
-    effects: Vec<Value>,
-    input: Option<uuid::Uuid>,
-) -> GoofResult<ActiveOutput> {
-    let emitted = active.runner.drain_emitted();
-    let mut state = active.runner.state();
-    let projected = active.runner.controls();
-    let mut controls = active.controls.clone();
-    if let (Some(target), Some(source)) = (controls.as_object_mut(), projected.as_object()) {
-        for (key, value) in source {
-            target.entry(key.clone()).or_insert_with(|| value.clone());
-        }
-    } else if projected.is_object() {
-        controls = projected;
-    }
-    if !state.is_object() {
-        state = active.state.clone();
-    }
-    if let Err(error) = validate_runtime(
-        &active.state_schema,
-        &active.control_defs,
-        &state,
-        &controls,
-    ) {
-        active
-            .runner
-            .preset_host_state(active.state.clone(), active.controls.clone());
-        return Err(error);
-    }
-    if let Some(id) = input {
-        active.feedback.finish_input(
-            id,
-            !effects.is_empty() || state != active.state || controls != active.controls,
-            &emitted,
-        );
-    }
-    active.state = state.clone();
-    active.controls = controls.clone();
-    active.boot.initial_state = state.clone();
-    active.boot.controls = controls.clone();
-    active.rev = active.rev.saturating_add(1);
-    Ok(ActiveOutput {
-        state,
-        controls,
-        rev: active.rev,
-        goof_id: active.goof_id.clone(),
-        theme: active.boot.theme.clone(),
-        effects,
-        emitted,
-    })
 }
 
 fn validate_runtime(

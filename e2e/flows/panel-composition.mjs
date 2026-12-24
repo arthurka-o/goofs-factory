@@ -68,7 +68,7 @@ export default async function run() {
     await click("Pad 2");
     await screen("second pad action", s => s.texts.includes("pad_2"));
     const marked = await state();
-    assert(marked.bingo_chat && !marked.bingo_free, "independent toggle targets");
+    assert(marked.bingo_chat && !marked.bingo_free, "Live logic reads the updated toggle on the next action");
     await click("Grace");
     await screen("conditional Clear", s => button(s, "Clear") && s.texts.includes("b2"));
     await click("Clear");
@@ -111,6 +111,9 @@ export default async function run() {
     await click("Clear");
     await screen("rehearsal Clear", s => !button(s, "Clear") && !s.texts.includes("a1"));
     assertEqual((await state()).winner, "b2", "rehearsal Clear leaves live selection alone");
+    await click("Chat pick");
+    await click("Pad 2");
+    await screen("Rehearsal follows the same toggle", s => s.rehearsal?.controls.mark_b === true && s.texts.includes("pad_2"));
     await click("More options");
     await click("End rehearsal");
     await click("Live");

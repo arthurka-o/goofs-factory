@@ -27,7 +27,7 @@ export default defineGoof<State>({
       if (event.id === "clear") { state.winner = ""; state.picked = false; }
       if (event.id === "reverse") state.players = [...state.players].reverse();
       if (event.id === "mark_a") state.bingo_free = event.value === true;
-      if (event.id === "mark_b") state.bingo_chat = event.value === true;
+      if (event.id === "mark_b" || event.id === "pad_2") state.bingo_chat = ctx.controls.mark_b === true;
       if (event.id === "pad_1" || event.id === "pad_2") state.clip = event.id;
       await ctx.setState(state);
     }

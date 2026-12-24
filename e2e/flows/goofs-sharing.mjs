@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { startDesktop } from "../lib/desktop.mjs";
 import { buildZip, readZip, zipMap } from "../lib/zip.mjs";
-import { assert, assertEqual, expectRpcError, sha256Hex, tempDir } from "../lib/util.mjs";
+import { assert, assertEqual, expectRpcError, sha256Hex, tempDir, waitFor } from "../lib/util.mjs";
 
 function consentAll(permissions) {
   return permissions.map((permission) => ({
@@ -113,6 +113,26 @@ export default async function run() {
     await desktop.rpc("panel.drainActions", { panelId: "consent-goof" });
     const consentInstance = await desktop.rpc("instances.create", { goofId: "consent-goof", id: "consent-inst" });
     assert(consentInstance.goofId === "consent-goof", "a consented import can create an instance");
+    const target = { instanceId: "consent-inst" };
+    await desktop.rpc("instances.start", target);
+    await desktop.rpc("instances.stop", target);
+    const ledger = new DatabaseSync(join(profile, "goofs.db"));
+    const key = "goof.install.consent-goof";
+    const original = ledger.prepare("SELECT value FROM settings WHERE key=?").get(key).value;
+    const change = ledger.prepare("UPDATE settings SET value=? WHERE key=?");
+    try {
+      const other = JSON.parse(original);
+      other.treeSha256 = "0".repeat(64);
+      other.capabilities.push({ action: "twitch.events.read", resource: "twitch/events", effect: "allow" });
+      change.run(JSON.stringify(other), key);
+      const blocked = await desktop.rpc("instances.start", target).then(() => null, error => error);
+      assert(blocked?.message.includes("tree_changed"), "a cached build cannot borrow the next revision's consent");
+    } finally {
+      change.run(original, key);
+      ledger.close();
+    }
+    await desktop.rpc("instances.start", target);
+    await desktop.rpc("instances.stop", target);
 
     const unsafeDir = tempDir("goofs-e2e-unsafe-");
     try {
@@ -224,7 +244,47 @@ export default async function run() {
       rmSync(extensionSource, { recursive: true, force: true });
     }
 
-    const resetInstance = await desktop.rpc("instances.create", { goofId: "chat-chaos-meter", id: "reset-inst" });
+    const importedId = "chat-chaos-meter";
+    await desktop.rpc("goofs.rename", { goofId: importedId, name: "Replacement copy" });
+    // Exercise local edits on the editable fork; an import's consent belongs to its exact tree.
+    const imported = join(profile, "workspace", "goofs", "chat-chaos-meter", "logic.ts");
+    writeFileSync(imported, readFileSync(imported, "utf8") + "\n");
+    await expectRpcError(desktop.rpc("instances.create", { goofId: "chat-chaos-meter", id: "changed-import" }), "tree_changed");
+    const path = join(profile, "workspace", "goofs", importedId);
+    const installKey = "goof.install." + importedId;
+    const sqlite = new DatabaseSync(join(profile, "goofs.db"));
+    const setting = sqlite.prepare("SELECT value FROM settings WHERE key=?");
+    try {
+      const replacement = setting.get(installKey).value;
+      await desktop.rpc("ui.start");
+      await desktop.rpc("ui.resize", { width: 1280, height: 800 });
+      const click = async name => {
+        const button = await waitFor(async () => {
+          const s = await desktop.rpc("ui.snapshot", { waitMs: 120 });
+          return s.elements.find(e => e.role === "button" && e.name === name && !e.disabled);
+        }, { label: name, timeout: 10000 });
+        await desktop.rpc("ui.click", { target: "path:" + button.path });
+      };
+      await click("Library");
+      await desktop.rpc("ui.setInput", { key: "library.search", value: "Replacement copy" });
+      await click("Manage");
+      await click("Delete");
+      await click("Confirm delete");
+      await waitFor(() => !existsSync(path), { label: "removed replacement" });
+      const check = () => desktop.rpc("goofs.validate", { goofId: importedId });
+      assert((await check()).ok, "deleting a replacement restores the bundled goof");
+      assert(!setting.get(installKey), "deletion retires only the replacement consent");
+      sqlite.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, 1)").run(installKey, replacement);
+      assert((await check()).ok, "old orphaned consent does not block the bundled goof");
+      await desktop.rpc("instances.create", { goofId: importedId, id: "original" });
+      await desktop.rpc("instances.start", { instanceId: "original" });
+      await desktop.rpc("instances.stop", { instanceId: "original" });
+      assert(!setting.get(installKey), "the new curated copy does not inherit the deleted package's grants");
+    } finally {
+      sqlite.close();
+    }
+
+    const resetInstance = await desktop.rpc("instances.create", { goofId: explicitFork.id, id: "reset-inst" });
     await desktop.rpc("instances.start", { instanceId: "reset-inst" });
     await desktop.rpc("instances.event", { instanceId: "reset-inst", event: { type: "chat", user: "alice", text: "!hype" } });
     const runningBeforeReset = await desktop.rpc("instances.state", { instanceId: "reset-inst" });
@@ -234,7 +294,7 @@ export default async function run() {
     const pinnedState = await desktop.rpc("instances.state", { instanceId: "reset-inst" });
     assert(pinnedState.status === "running" && pinnedState.state.meter === 10, "a running instance restarts after a compatible pin");
 
-    const goofDir = join(profile, "workspace", "goofs", "chat-chaos-meter");
+    const goofDir = join(profile, "workspace", "goofs", explicitFork.id);
     const statePath = join(goofDir, "state.ts");
     const logicPath = join(goofDir, "logic.ts");
     let stateSource = readFileSync(statePath, "utf8");
@@ -246,11 +306,11 @@ export default async function run() {
     let logicSource = readFileSync(logicPath, "utf8");
     logicSource = logicSource.replace('    last: "",\n  },', '    last: "",\n    extra: 0,\n  },');
     writeFileSync(logicPath, logicSource);
-    const changedValidation = await desktop.rpc("goofs.validate", { goofId: "chat-chaos-meter" });
+    const changedValidation = await desktop.rpc("goofs.validate", { goofId: explicitFork.id });
     assert(changedValidation.ok === true && changedValidation.status === "ready", "the edited goof with a new required field validates");
     assert(changedValidation.report.stateContract.schema.required.includes("extra"), "the new state contract requires the new field");
-    const secondInstance = await desktop.rpc("instances.create", { goofId: "chat-chaos-meter", id: "reset-inst-new" });
-    assert(secondInstance.goofId === "chat-chaos-meter", "a new instance records the new accepted contract");
+    const secondInstance = await desktop.rpc("instances.create", { goofId: explicitFork.id, id: "reset-inst-new" });
+    assert(secondInstance.goofId === explicitFork.id, "a new instance records the new accepted contract");
     const needsConfirm = await desktop.rpc("goofs.resetState", { instanceId: "reset-inst", confirm: false });
     assert(needsConfirm.reset === false && needsConfirm.requiresConfirmation === true && needsConfirm.backupId === null, "an incompatible contract asks for reset confirmation");
     assert(needsConfirm.state.meter === 10, "the state stays untouched before reset confirmation");
