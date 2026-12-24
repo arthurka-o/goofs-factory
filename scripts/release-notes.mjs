@@ -27,16 +27,10 @@ if (import.meta.main) {
   const changes = entries.filter(entry => entry.version === process.argv[3]);
   const escape = s => s.replace(/[\\*_`[\]~#|]/g, "\\$&");
   if (!process.argv[3]) process.exit(0);
-  for (const lang of ["en", "ru"]) {
-    const english = lang === "en";
-    console.log(english ? "## What’s new\n" : "## Что нового\n");
-    for (const entry of changes) {
-      const { title, body } = entry[lang];
-      console.log(`- **${escape(title)}** — ${escape(body)}`);
-    }
-    if (!changes.length) console.log(english ? "Maintenance update." : "Техническое обновление.");
-    console.log(english
-      ? "\n**Install:** Run `Goofs-Factory-Beta.exe` on Windows or make `Goofs-Factory-Beta.AppImage` executable on Linux x64. Connect Twitch and redeem your invite. Existing installations update in the app. Crash and error reports default to On in Settings → General.\n"
-      : "\n**Установка:** В Windows запустите `Goofs-Factory-Beta.exe`, в Linux x64 дайте файлу `Goofs-Factory-Beta.AppImage` право на запуск. Подключите Twitch и введите код приглашения. Если приложение уже установлено, обновите его прямо в приложении. Отчёты о сбоях и ошибках включены по умолчанию в разделе «Настройки → Общие».\n");
+  console.log("## What’s new\n");
+  for (const { en: { title, body } } of changes) {
+    console.log(`- **${escape(title)}** — ${escape(body)}`);
   }
+  if (!changes.length) console.log("Maintenance update.");
+  console.log("\n**Install:** Run `Goofs-Factory-Beta.exe` on Windows or make `Goofs-Factory-Beta.AppImage` executable on Linux x64. Connect Twitch and redeem your invite. Existing installations update in the app. Crash and error reports default to On in Settings → General.\n");
 }
