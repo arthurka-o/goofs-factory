@@ -388,14 +388,17 @@ impl TestHost {
 /// Runs approved scenarios against a bundled logic script.
 pub struct ScenarioRunner {
     config: RunnerConfig,
+    defaults: Value,
     grants: GrantSet,
 }
 
 impl ScenarioRunner {
     /// A runner without grants; callers pass the manifest permissions explicitly.
-    pub fn new(config: RunnerConfig) -> Self {
+    pub fn new(mut config: RunnerConfig, defs: &Value) -> Self {
+        config.pinned_arguments = crate::instances::pinned_arguments(defs);
         Self {
             config,
+            defaults: crate::instances::controls_map(defs),
             grants: GrantSet::empty(),
         }
     }
@@ -447,6 +450,7 @@ impl ScenarioRunner {
                 states: Vec::new(),
             };
         }
+        runner.preset_controls(self.defaults.clone());
         if let Err(error) = runner.start() {
             failures.push(format!("start failed: {}", error.tag()));
             let _ = runner.stop();
@@ -472,6 +476,12 @@ impl ScenarioRunner {
             if let Some(event) = &step.event {
                 match host_event_from_sdk(event, clock) {
                     Ok(host_event) => {
+                        if let HostEvent::Control { id, .. } = &host_event
+                            && config.pinned_arguments.contains(id)
+                        {
+                            failures.push(format!("step {index}: {id} is fixed for this run"));
+                            break;
+                        }
                         if let HostEvent::Twitch { kind, payload } = &host_event {
                             host.remember_twitch(kind, payload);
                         }
@@ -699,16 +709,17 @@ pub fn host_event_from_sdk(value: &Value, at_ms: i64) -> Result<HostEvent, Scena
                 "generation": value.get("generation").cloned().unwrap_or(json!(0)),
             }),
         }),
-        "custom"
-            if value["name"]
-                .as_str()
-                .is_some_and(|name| name.starts_with("twitch.")) =>
-        {
-            let kind = value["name"]
-                .as_str()
-                .unwrap_or_default()
-                .trim_start_matches("twitch.")
-                .to_owned();
+        "custom" => {
+            let name = value["name"].as_str().ok_or_else(|| {
+                ScenarioError::new("goofs_scenario_event", "a custom event needs a name")
+            })?;
+            let Some(kind) = name.strip_prefix("twitch.") else {
+                return Ok(HostEvent::Custom {
+                    name: name.to_owned(),
+                    payload: value["payload"].clone(),
+                });
+            };
+            let kind = kind.to_owned();
             let mut payload = value["payload"].clone();
             if let Some(fields) = payload.as_object_mut() {
                 fields.entry("atMs").or_insert(json!(at_ms));
@@ -724,16 +735,6 @@ pub fn host_event_from_sdk(value: &Value, at_ms: i64) -> Result<HostEvent, Scena
             }
             Ok(HostEvent::Twitch { kind, payload })
         }
-        "custom" => Ok(HostEvent::Custom {
-            name: value
-                .get("name")
-                .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    ScenarioError::new("goofs_scenario_event", "a custom event needs a name")
-                })?
-                .to_string(),
-            payload: value.get("payload").cloned().unwrap_or(Value::Null),
-        }),
         other => Err(ScenarioError::new(
             "goofs_scenario_event",
             format!("unsupported event type {other}"),

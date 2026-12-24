@@ -9,11 +9,7 @@ use serde_json::{Value, json};
 use crate::agent::AgentService;
 use crate::core::{AppCore, AppState, PairingRegistry};
 use crate::goofs::error::{GoofError, GoofResult};
-use crate::goofs::hooks::{
-    GoofTestHost, Hooks, PreviewCapture, PreviewCaptureRequest, PreviewForkRequest, PreviewState,
-    ScenarioResult, ScenarioRunReport, ScenarioRunRequest,
-};
-use crate::goofs::manifest::AuthoringManifest;
+use crate::goofs::hooks::{Hooks, RunnerTestHost};
 use crate::goofs::service::GoofService;
 use crate::instances::{InstanceManager, IntegrationCall, LiveIntegrations, StreamStopArm};
 #[cfg(feature = "test-tooling")]
@@ -43,145 +39,10 @@ use crate::integrations::usage::{
 };
 use crate::integrations::{DEFAULT_BYOK_ACCOUNT, DEFAULT_LLM_VENDOR, DEFAULT_TTS_VENDOR};
 use crate::overlay::{AssetCatalog, OverlayBus};
-use crate::runner::{LogicBundle, RunnerConfig, ScenarioRunner};
 use crate::storage::{ObsRevertRecord, now_ms};
 
 #[cfg(feature = "rune-ui")]
 pub mod placement;
-
-/// The Rust test host: scenarios run through the runner, preview capture is explicit.
-#[derive(Debug, Default)]
-pub struct RunnerTestHost;
-
-impl GoofTestHost for RunnerTestHost {
-    fn run_scenarios(&self, request: &ScenarioRunRequest) -> GoofResult<ScenarioRunReport> {
-        let bundle_path = request.logic_bundle.as_ref().ok_or_else(|| {
-            GoofError::new("missing_bundle", "the scenario run has no logic bundle")
-        })?;
-        let source = std::fs::read_to_string(bundle_path)
-            .map_err(|error| GoofError::new("io_error", error.to_string()))?;
-        let bundle = LogicBundle::new(
-            request.goof_id.clone(),
-            request.candidate_id.clone(),
-            source,
-        );
-        let authoring = AuthoringManifest::read(&request.dir)?;
-        let test_file = authoring.files().test;
-        let mut results = Vec::new();
-        let mut checkpoints = Vec::new();
-        if let Some(test_file) = test_file {
-            let test_path = request.dir.join(&test_file);
-            if test_path.is_file() {
-                let test_source = std::fs::read_to_string(&test_path)
-                    .map_err(|error| GoofError::new("io_error", error.to_string()))?;
-                let config = RunnerConfig::for_test(
-                    request.candidate_id.clone(),
-                    request.goof_id.clone(),
-                    request.candidate_id.clone(),
-                    request.seed,
-                );
-                let grants = crate::instances::grants_for_digest(
-                    &request.candidate_id,
-                    &authoring.permissions,
-                )?;
-                let runner = ScenarioRunner::new(config).with_grants(grants);
-                let reports = runner
-                    .run_source(&bundle, &test_source)
-                    .map_err(|error| GoofError::new(error.tag, error.message))?;
-                for report in reports {
-                    let message = if report.failures.is_empty() {
-                        None
-                    } else {
-                        Some(report.failures.join("; "))
-                    };
-                    checkpoints.push(report.scenario_id.clone());
-                    results.push(ScenarioResult {
-                        id: report.scenario_id,
-                        status: if report.ok { "passed" } else { "failed" }.to_string(),
-                        message,
-                    });
-                }
-            }
-        }
-        if results.is_empty() {
-            for scenario in &request.scenarios {
-                results.push(ScenarioResult {
-                    id: scenario.id.clone(),
-                    status: "skipped".to_string(),
-                    message: Some("no scenario source was found".to_string()),
-                });
-            }
-        }
-        Ok(ScenarioRunReport {
-            results,
-            checkpoints,
-        })
-    }
-
-    fn fork_preview_states(&self, request: &PreviewForkRequest) -> GoofResult<Vec<PreviewState>> {
-        let Some(bundle_path) = request.logic_bundle.as_ref() else {
-            return Ok(Vec::new());
-        };
-        let source = std::fs::read_to_string(bundle_path)
-            .map_err(|error| GoofError::new("io_error", error.to_string()))?;
-        let bundle = LogicBundle::new(
-            request.goof_id.clone(),
-            request.candidate_id.clone(),
-            source,
-        );
-        let authoring = AuthoringManifest::read(&request.dir)?;
-        let Some(test_file) = authoring.files().test else {
-            return Ok(Vec::new());
-        };
-        let test_path = request.dir.join(&test_file);
-        if !test_path.is_file() {
-            return Ok(Vec::new());
-        }
-        let test_source = std::fs::read_to_string(&test_path)
-            .map_err(|error| GoofError::new("io_error", error.to_string()))?;
-        let config = RunnerConfig::for_test(
-            request.candidate_id.clone(),
-            request.goof_id.clone(),
-            request.candidate_id.clone(),
-            request.seed,
-        );
-        let grants =
-            crate::instances::grants_for_digest(&request.candidate_id, &authoring.permissions)?;
-        let runner = ScenarioRunner::new(config).with_grants(grants);
-        let reports = runner
-            .run_source(&bundle, &test_source)
-            .map_err(|error| GoofError::new(error.tag, error.message))?;
-        let mut out: Vec<PreviewState> = Vec::new();
-        let mut seen: Vec<String> = Vec::new();
-        let initial = serde_json::to_string(&request.initial_state).unwrap_or_default();
-        seen.push(initial);
-        for report in reports {
-            for (label, state) in report.states {
-                if state.is_null() {
-                    continue;
-                }
-                let key = serde_json::to_string(&state).unwrap_or_default();
-                if seen.iter().any(|existing| existing == &key) {
-                    continue;
-                }
-                seen.push(key);
-                out.push(PreviewState {
-                    label,
-                    source: "fork".to_string(),
-                    state,
-                });
-                if out.len() >= 8 {
-                    return Ok(out);
-                }
-            }
-        }
-        Ok(out)
-    }
-
-    fn capture_preview(&self, request: &PreviewCaptureRequest) -> GoofResult<PreviewCapture> {
-        crate::goofs::preview::capture(request)
-    }
-}
 
 #[derive(Clone)]
 enum ObsBackend {

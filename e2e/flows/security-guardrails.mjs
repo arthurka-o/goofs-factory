@@ -86,7 +86,8 @@ export default async function run() {
   assert(overlaySource.includes("host_is_allowed") && overlaySource.includes("origin_is_allowed") && overlaySource.includes("fetch_site_is_allowed"), "loopback server checks Host, Origin and Sec-Fetch-Site");
   const simSource = read("apps/desktop/src/runner/sim.rs");
   assert(!simSource.includes('grants.allow(binding.action, "*")') && simSource.includes("GrantSet::empty()"), "the scenario runner starts without wildcard grants");
-  assert(read("apps/desktop/src/instances.rs").includes("grants_for_digest") && read("apps/desktop/src/desktop.rs").includes("grants_for_digest"), "scenario runs receive grants from manifest permissions");
+  assert(read("apps/desktop/src/instances.rs").includes("grants_for_digest") && read("apps/desktop/src/goofs/candidate.rs").includes("permissions: &authoring.permissions") &&
+    read("apps/desktop/src/goofs/hooks.rs").includes("grants_for_digest(request.candidate_id, request.permissions)"), "scenario runs receive grants from manifest permissions");
   const metadataSource = read("packages/protocol/src/metadata.ts");
   assert(metadataSource.includes("HOST_BINDINGS") && metadataSource.includes("PANEL_NODE_SPECS") && metadataSource.includes("COMPONENT_CATALOG"), "protocol metadata is the single owner of host, panel and component metadata");
   assert(read("packages/goof-sdk/src/metadata.generated.ts") === read("packages/harness/src/metadata.generated.ts"), "the generated TS metadata is shared by the SDK and harness");

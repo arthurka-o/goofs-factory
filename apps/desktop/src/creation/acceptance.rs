@@ -583,12 +583,20 @@ pub fn validate_live_inputs(
                         )));
                     }
                     if let Some((defs, _)) = candidate {
-                        crate::instances::validate_control_update(defs, id, value).map_err(
+                        crate::instances::validate_runtime_update(defs, id, value).map_err(
                             |error| invalid(&format!("control {id}: {}", error.message)),
                         )?;
                     }
                 }
-                HostEvent::Custom { name, .. } if twitch.contains(name) => {}
+                HostEvent::Twitch { kind, .. } if twitch.contains(&format!("twitch.{kind}")) => {
+                    if let Some((_, grants)) = candidate
+                        && !crate::instances::can_receive_twitch_activity(grants)
+                    {
+                        return Err(invalid(
+                            "Twitch activity requires twitch.events.read on twitch/events",
+                        ));
+                    }
+                }
                 HostEvent::Custom { name, .. }
                     if name
                         .strip_prefix("obs.")

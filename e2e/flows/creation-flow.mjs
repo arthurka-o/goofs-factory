@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { runCreation } from "../../scripts/debug/creation.mjs";
@@ -586,6 +586,7 @@ async function waitStage(desktop, jobId, stages, timeout = 30000) {
 async function withDesktop(creation, agent, fn) {
   const profile = tempDir("goofs-e2e-creation-flow-");
   const env = writeScripts(profile, creation, agent);
+  env.GOOFS_TEST_INSTALL_BARRIER = join(profile, "editing");
   const desktop = await startDesktop({ profile, env });
   try {
     return await fn(desktop, profile);
@@ -762,6 +763,75 @@ async function caseBuildRepairAndDeniedTestWrite() {
       assert(readFileSync(join(goofDir, "logic.ts"), "utf8").includes("for (;;)"), "the repaired logic was installed");
       const validation = await desktop.rpc("goofs.validate", { goofId: "chats-raise-the-score" });
       assert(validation.ok === true, "the delivered goof validates");
+    }
+  );
+}
+
+async function caseDraftConflict() {
+  const profile = tempDir("goofs-e2e-draft-conflict-");
+  const db = new DatabaseSync(join(profile, "goofs.db"));
+  try {
+    db.exec(readFileSync(new URL("../fixtures/sqlite-migrations/v0.3.6.sql", import.meta.url), "utf8"));
+  } finally { db.close(); }
+  const dir = join(profile, "workspace", "goofs", "chats-raise-the-score");
+  const desktop = await startDesktop({ profile, env: scoreBuildScripts(profile, 1500) });
+  try {
+    const { id } = await desktop.rpc("creation.start", { description: "chats raise the score" });
+    await waitStage(desktop, id, "awaiting_contract");
+    await desktop.rpc("creation.approve", { jobId: id });
+    await waitStage(desktop, id, "building");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "logic.ts"), "export const work = 'mine';");
+    const conflict = await waitStage(desktop, id, ["done", "failed"]);
+    assertEqual(conflict.error?.tag, "tree_changed", "new work at a pending draft's destination wins");
+  } finally { await desktop.close({ keepProfile: true }); }
+  const restarted = await startDesktop({ profile });
+  try {
+    assertEqual(readFileSync(join(dir, "logic.ts"), "utf8"), "export const work = 'mine';", "work survives restart");
+    assert(!existsSync(join(dir, "goof.json")), "the draft was not partially installed");
+    assertEqual((await restarted.rpc("instances.get", { instanceId: "meter" })).goofId, "my-meter", "shipped instance survives");
+  } finally { await restarted.close(); }
+}
+
+async function caseTwitchAcceptance() {
+  const source = `export const scenarios = [
+    { id: "item-1", steps: [{ event: { type: "custom", name: "twitch.redemption", payload: { redemptionId: "r1" } },
+      expect: [{ path: "score", equals: 1 }] }] }
+  ];`;
+  const manifest = (test, permissions = []) => ({
+    tool: "write_file", path: "goof.json",
+    content: JSON.stringify({ goofApi: 1, id: "reward-counter", name: "Reward Counter", version: "0.1.0",
+      entry: "logic.ts", state: "state.ts", controls: "controls.ts", view: "view.tsx", panel: "panel.tsx",
+      scenarios: [test], integrations: ["twitch"], permissions }),
+  });
+  const grant = { action: "twitch.events.read", resource: "twitch/events", effect: "allow" };
+  const finish = { tool: "finish", summary: "Count rewards", caveats: [] };
+  await withDesktop(
+    { interpret: [contractAnswer([{ text: "Each Twitch redemption raises the score.", outward: false }], "Reward Counter")],
+      acceptance: [{ source }] },
+    [
+      { tool_calls: [
+        { tool: "write_file", path: "logic.ts", content: FIXED_LOGIC },
+        { tool: "write_file", path: "other.test.ts", content: source.replace("equals: 1", "equals: 0") },
+        manifest("other.test.ts", [grant]), finish,
+      ] },
+      { tool_calls: [
+        { tool: "write_file", path: "logic.ts", content: FIXED_LOGIC.replace('event.type === "chat"', 'event.type === "custom" && event.name === "twitch.redemption"') },
+        manifest("logic.test.ts"), finish,
+      ] },
+      { tool_calls: [manifest("logic.test.ts", [grant]), finish] },
+    ],
+    async desktop => {
+      const { id } = await desktop.rpc("creation.start", { description: "reward counter", platforms: ["twitch"] });
+      await waitStage(desktop, id, "awaiting_contract");
+      await desktop.rpc("creation.approve", { jobId: id });
+      const job = await waitStage(desktop, id, ["done", "failed"], 60000);
+      const { events } = await desktop.rpc("creation.events", { jobId: id });
+      const rounds = events.filter(e => e.kind === "verification").map(e => e.payload);
+      assert(job.stage === "done" && rounds.length === 3 && rounds[2].ok,
+        "only the granted, verified redemption delivers: " + JSON.stringify([job.error, rounds]));
+      assert(rounds[0].failures.some(f => f.includes("logic.test.ts")), "matching IDs cannot redirect the approved suite");
+      assert(rounds[1].failures.some(f => f.includes("twitch.events.read")), "live activity needs a grant");
     }
   );
 }
@@ -1341,6 +1411,8 @@ async function caseVisualRevision() {
         { outcome: "delta", viewerOverlay: true },
         { expectPrompt: ["previous answer was rejected", "use visualChange for styling"], outcome: "delta", visualChange: { direction, redesign: true } },
         { outcome: "delta", visualChange: { direction: "Change just the stripe to lime.", redesign: false } },
+        { outcome: "delta", visualChange: { direction: "Make the stripe pink.", redesign: false } },
+        { outcome: "delta", visualChange: { direction: "Make the stripe red.", redesign: false } },
       ],
       acceptance: [{ source: TWO_CHAT_TEST }],
     },
@@ -1350,6 +1422,8 @@ async function caseVisualRevision() {
       { tool_calls: [view(original.replace("#ffffff", "#00ffff")), finish] },
       { tool_calls: [view(redesigned), finish] },
       { tool_calls: [view(redesigned.replace("#ff9040", "#bfff40")), finish] },
+      { tool_calls: [view(redesigned.replace("#ff9040", "#ff80cc")), finish] },
+      { delayMs: 1500, tool_calls: [view(redesigned.replace("#ff9040", "#ff0000")), finish] },
     ],
     async (desktop, profile) => {
       async function approve(job) {
@@ -1381,6 +1455,34 @@ async function caseVisualRevision() {
       const detail = await approve(await desktop.rpc("creation.revise", { goofId, message: "Only change the stripe to lime." }));
       assert(detail.done.contract.acceptanceDigest === done.contract.acceptanceDigest &&
         readFileSync(join(dir, "view.tsx"), "utf8").includes("#bfff40"), "a targeted color change passes without a redesign");
+      const pending = await desktop.rpc("creation.revise", { goofId, message: "Make the stripe pink." });
+      await waitStage(desktop, pending.id, "awaiting_contract");
+      const logicPath = join(dir, "logic.ts");
+      const localEdit = before + "\n// saved while staging\n";
+      const barrier = join(profile, "editing");
+      const goofs = join(profile, "workspace", "goofs");
+      writeFileSync(barrier, "");
+      try {
+        await desktop.rpc("creation.approve", { jobId: pending.id });
+        await waitFor(() => readdirSync(goofs).some(name => name.startsWith("." + goofId + ".") && name.endsWith(".new")),
+          { timeout: 60000, label: "revision staging" });
+        writeFileSync(logicPath, localEdit);
+      } finally {
+        unlinkSync(barrier);
+      }
+      const staged = await waitStage(desktop, pending.id, ["failed", "done"], 60000);
+      assertEqual(staged.error?.tag, "tree_changed", "delivery checks the retired tree after staging");
+      assertEqual(readFileSync(logicPath, "utf8"), localEdit, "the edited tree was restored");
+      writeFileSync(logicPath, before);
+      const revision = await desktop.rpc("creation.revise", { goofId, message: "Make the stripe red." });
+      await waitStage(desktop, revision.id, "awaiting_contract");
+      await desktop.rpc("creation.approve", { jobId: revision.id });
+      await waitStage(desktop, revision.id, "building");
+      await desktop.rpc("goofs.rename", { goofId, name: "Renamed during build" });
+      const conflict = await waitStage(desktop, revision.id, ["failed", "done"], 60000);
+      assertEqual(conflict.error?.tag, "tree_changed", "a background revision cannot replace newer edits");
+      assertEqual(JSON.parse(readFileSync(join(dir, "goof.json"), "utf8")).name, "Renamed during build", "rename survives");
+      assert(readFileSync(join(dir, "view.tsx"), "utf8").includes("#bfff40"), "no part of the stale revision was installed");
     }
   );
 }
@@ -1981,6 +2083,8 @@ export default async function run() {
   await caseInterpretAndEdits();
   await caseAcceptanceRetryFailure();
   await caseBuildRepairAndDeniedTestWrite();
+  await caseDraftConflict();
+  await caseTwitchAcceptance();
   await caseValidationFeedbackAndMetrics();
   await caseIncompleteBuild();
   await caseStuck();

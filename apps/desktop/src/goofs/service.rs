@@ -1422,6 +1422,7 @@ impl GoofService {
 
     /// Copies a workspace goof into a staged revision candidate.
     pub fn create_revision_candidate(&self, goof_id: &str) -> GoofResult<Candidate> {
+        let _guard = self.inner.locks.try_acquire(&format!("goof:{goof_id}"))?;
         let dir = self.inner.workspace.goof_dir(goof_id)?;
         if !dir.is_dir() {
             return Err(GoofError::new("not_found", "workspace goof is missing").with_path(goof_id));
@@ -1448,6 +1449,10 @@ impl GoofService {
             return Err(GoofError::new("not_found", "workspace goof is missing").with_path(goof_id));
         }
         let record = GoofRecord::load(&dir, GoofOrigin::Workspace)?;
+        self.controls_for_record(&record)
+    }
+
+    pub(crate) fn controls_for_record(&self, record: &GoofRecord) -> GoofResult<Value> {
         let candidate = self
             .inner
             .candidates
@@ -1753,9 +1758,7 @@ impl GoofService {
                 studio_only: false,
                 base_contract: accepted_contract(self.inner.records_storage(), &candidate.goof_id)?
                     .map(|accepted| accepted.contract),
-                approved_test_digest: Some(diff.proposed_digest.clone()),
-                approved_test_file: Some(diff.file.clone()),
-                view_file: None,
+                approved_test: Some((diff.file.clone(), diff.proposed_digest.clone())),
                 seed: 1,
                 cancel: None,
             };
@@ -1785,6 +1788,21 @@ impl GoofService {
         }
         let target = self.inner.workspace.goof_dir(&candidate.goof_id)?;
         let existing = target.is_dir();
+        let target_matches = match candidate.kind {
+            CandidateKind::Draft => !target.try_exists()?,
+            CandidateKind::Regeneration if existing => {
+                let (current, _) = fsutil::tree_sha256_of(&target, tree_skip())?;
+                candidate.base_tree_sha256.as_ref() == Some(&current)
+            }
+            CandidateKind::Regeneration => false,
+            _ => true,
+        };
+        if !target_matches {
+            return Err(GoofError::new(
+                "tree_changed",
+                "The goof changed while this build was running. Review the current version and try again.",
+            ).with_path(candidate.goof_id));
+        }
         let backup = if existing {
             Some(self.archive_goof(&candidate.goof_id)?)
         } else {
@@ -1807,29 +1825,68 @@ impl GoofService {
         )?;
         let goofs = self.inner.workspace.layout().goofs.clone();
         let staging = goofs.join(format!(".{}.{}.new", candidate.goof_id, candidate.id));
-        let retired = goofs.join(format!(".{}.{}.old", candidate.goof_id, candidate.id));
+        // A failed restore can leave the user's only copy here across retries.
+        let retired = goofs.join(format!(
+            ".{}.{}.old",
+            candidate.goof_id,
+            uuid::Uuid::new_v4()
+        ));
         fsutil::remove_tree(&staging)?;
-        fsutil::remove_tree(&retired)?;
         fsutil::copy_tree(
             &candidate.source,
             &staging,
             Skip::new(&[".git", "node_modules"], &[]),
         )?;
+        // Let the test editor finish a real write in the gap between backup and retirement.
+        #[cfg(feature = "test-tooling")]
+        if let Some(barrier) = std::env::var_os("GOOFS_TEST_INSTALL_BARRIER") {
+            let start = std::time::Instant::now();
+            while Path::new(&barrier).exists() {
+                if start.elapsed().as_secs() >= 10 {
+                    return Err(GoofError::new("timeout", "waiting for the test editor"));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
         if existing {
             std::fs::rename(&target, &retired).map_err(|error| {
                 GoofError::new("io_error", format!("retiring the old goof: {error}"))
             })?;
         }
-        if let Err(error) = std::fs::rename(&staging, &target) {
-            if existing {
-                let _ = std::fs::rename(&retired, &target);
+        let install = (|| -> GoofResult<()> {
+            if candidate.kind == CandidateKind::Regeneration {
+                let (current, _) = fsutil::tree_sha256_of(&retired, tree_skip())?;
+                if candidate.base_tree_sha256.as_ref() != Some(&current) {
+                    return Err(GoofError::new(
+                        "tree_changed",
+                        "The goof changed during installation. Review the current version and try again.",
+                    ).with_path(candidate.goof_id.clone()));
+                }
             }
-            return Err(GoofError::new(
-                "io_error",
-                format!("installing the candidate: {error}"),
-            ));
+            std::fs::rename(&staging, &target).map_err(|error| {
+                GoofError::new("io_error", format!("installing the candidate: {error}"))
+            })
+        })();
+        if let Err(error) = install {
+            if existing
+                && (target.try_exists().unwrap_or(true)
+                    || std::fs::rename(&retired, &target).is_err())
+            {
+                return Err(GoofError::new(
+                    "restore_failed",
+                    format!(
+                        "Installation stopped. Recover your previous goof from {}.",
+                        retired.display()
+                    ),
+                )
+                .with_path(retired.display().to_string()));
+            }
+            let _ = fsutil::remove_tree(&staging);
+            return Err(error);
         }
-        fsutil::remove_tree(&retired)?;
+        if existing {
+            fsutil::remove_tree(&retired)?;
+        }
         // The candidate carries no lineage; the copy keeps the one of the goof it replaces.
         if let Some(lineage) = &lineage {
             write_lineage(&target, lineage)?;

@@ -1033,6 +1033,11 @@ impl PsychoRunner {
         self.config.as_ref()
     }
 
+    // Scenarios use the bundle's own initialState, with the same control defaults as Live.
+    pub(super) fn preset_controls(&self, controls: Value) {
+        self.shared.lock().controls = controls;
+    }
+
     /// Seeds the host-owned state and controls before the program starts.
     pub fn preset_host_state(&self, state: Value, controls: Value) {
         let mut inner = self.shared.lock();

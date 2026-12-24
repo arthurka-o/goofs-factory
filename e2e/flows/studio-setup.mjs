@@ -47,6 +47,7 @@ export default function Panel() {
     const sounds = JSON.parse(readFileSync(join(repoRoot, "goofs", "tomato-throw", "sounds.json"), "utf8"));
     writeFileSync(join(second, "sounds.json"), JSON.stringify([{ ...sounds[0], id: "win" }]));
     const single = defs.map(def => def.id === "cue" ? { ...def, id: "win_sound", options: ["win"], default: "win" } : def);
+    single.push({ id: "rounds", kind: "collection", label: "Rounds", group: "ready.setting", min: 2, max: 4, default: ["win", "lose"] });
     writeFileSync(join(second, "controls.ts"), `export const controls = ${JSON.stringify(single)};`);
     writeFileSync(join(second, "logic.ts"), `import { defineGoof } from "@goofs/goof-sdk";
 export default defineGoof({
@@ -56,7 +57,12 @@ export default defineGoof({
       const event = await ctx.nextEvent();
       if (!event) break;
       if (event.type === "control" && event.id === "play") {
-        const cue = String(ctx.controls.win_sound ?? "win");
+        const cue = String(ctx.controls.win_sound);
+        if (String(ctx.controls.rounds) !== "win,lose") break;
+        try {
+          await (ctx as typeof ctx & { updateControl(id: string, value: string[]): Promise<void> }).updateControl("rounds", ["a", "b"]);
+          break;
+        } catch { /* Collections are fixed for the run. */ }
         await ctx.audio.play({ cue, volume: 0.7 });
         await ctx.setState({ phase: cue });
       }
@@ -70,7 +76,8 @@ export default defineGoof({
       ...JSON.parse(readFileSync(metadata, "utf8")), id: "other-board", name: "Other Board",
       integrations: ["audio"], permissions: [{ action: "audio.play", resource: "audio/win", effect: "allow" }],
     }));
-    assert((await d.rpc("goofs.validate", { goofId: "other-board" })).ok, "second board validates");
+    const secondCheck = await d.rpc("goofs.validate", { goofId: "other-board" });
+    assert(secondCheck.ok, "the default and pinned collection match Live: " + JSON.stringify([secondCheck.report?.diagnostics, secondCheck.report?.tests]).slice(0, 750));
     assert((await d.rpc("runner.scenario", { goofId: "other-board" })).ok, "the default cue works without setup");
     await d.rpc("ui.start");
     await d.rpc("ui.resize", { width: 900, height: 700 });
