@@ -380,6 +380,9 @@ async fn fake_llm(State(state): State<Arc<AppState>>, req: Request) -> Response 
         .map(|message| message.content.as_str())
         .collect::<Vec<_>>()
         .join("\n");
+    if prompt_text == "fixture_delayed_completion" {
+        tokio::time::sleep(state.config.fake_delay).await;
+    }
     let prompt_tokens: i64 = request
         .messages
         .iter()

@@ -1,6 +1,8 @@
 """Exercise the host receiver with a disposable Postgres, real API and local transport."""
 
+from contextlib import closing
 import hashlib
+import http.client
 import importlib.util
 import io
 import json
@@ -43,10 +45,94 @@ def compose(*args, **kwargs):
     stop()
     version = Path(".env").read_text().strip().split("=")[1]
     activations.append(version)
-    api = subprocess.Popen([f"releases/{version}/goofs-server", "--bind", "127.0.0.1:0",
-                            "--test-mode", "--print-ready"], env={"DATABASE_URL": url},
-                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    api = start_api(version)
     origin = json.loads(api.stdout.readline())["url"]
+
+
+def start_api(version):
+    env = {"DATABASE_URL": url, "LLM_PROVIDER": "opencode-go", "BETA_INFERENCE_ENABLED": "true",
+           "RESERVATION_TTL_SECONDS": "30", "GATEWAY_FAKE_DELAY_MS": "6000"}
+    return subprocess.Popen([f"releases/{version}/goofs-server", "--bind", "127.0.0.1:0",
+                             "--test-mode", "--print-ready"], env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+
+def wait_for_entries(condition, expected):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if int(receiver.db(f"SELECT count(*) FROM usage_ledger WHERE {condition}")) == expected:
+            return
+        time.sleep(.1)
+    raise AssertionError(f"Expected {expected} entries matching {condition}")
+
+
+def check_reservations():
+    token = secrets.token_hex(32)
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    now = int(time.time() * 1000)
+    # Simulate elapsed time at insertion so the ledger stays append-only.
+    receiver.db(f"""
+        CREATE FUNCTION fixture_age() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF NEW.request_id IN ('abandoned','late') THEN
+            NEW.created_at_ms := NEW.created_at_ms - 7200000;
+          ELSIF NEW.request_id = 'active' AND NEW.kind = 'reserve' THEN
+            NEW.created_at_ms := NEW.created_at_ms - 180000;
+          END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER fixture_age BEFORE INSERT ON usage_ledger
+          FOR EACH ROW EXECUTE FUNCTION fixture_age();
+        INSERT INTO accounts (id,plan,subscription_status,created_at_ms,updated_at_ms)
+          VALUES ('twitch:82','pro','active',{now},{now});
+        INSERT INTO beta_invites (code_hash,account_id,twitch_login,claimed_at_ms)
+          VALUES ('{digest}','twitch:82','tester',{now});
+        INSERT INTO sessions (id,account_id,token_hash,created_at_ms,expires_at_ms)
+          VALUES ('fixture','twitch:82','{digest}',{now},{now + 3600000});
+        INSERT INTO usage_ledger (entry_id,account_id,request_id,idempotency_key,kind,
+          reservation_id,operation,model,units,amount_micro_cents,reason,created_at_ms)
+        VALUES ('abandoned','twitch:82','abandoned','request-abandoned','reserve','abandoned',
+          'llm.complete','fixture',10,1234,'beta_go',{now})
+    """)
+    assert not receiver.idle()
+    receiver.activate(sha)
+    wait_for_entries("reservation_id='abandoned'", 2)
+    assert receiver.db("""
+        SELECT kind,units,amount_micro_cents,reason FROM usage_ledger
+        WHERE reservation_id='abandoned' AND kind<>'reserve'
+    """) == b"settle|10|1234|expired"
+    assert receiver.idle()
+
+    def request(name):
+        conn = http.client.HTTPConnection(origin.removeprefix("http://"), timeout=20)
+        payload = {"requestId": name, "idempotencyKey": "request-" + name, "operation": "llm.complete",
+                   "model": "default", "maxTokens": 128, "input": {"_tag": "llm.complete",
+                   "messages": [{"role": "user", "content": "fixture_delayed_completion"}]}}
+        conn.request("POST", "/v1/gateway", json.dumps(payload),
+                     {"authorization": "Bearer " + token, "content-type": "application/json"})
+        return conn
+
+    with closing(request("abandoned")) as duplicate:
+        assert duplicate.getresponse().status == 409
+    with closing(request("active")) as active, closing(request("late")) as late:
+        wait_for_entries("kind='reserve'", 3)
+        replica = start_api(sha)
+        try:
+            assert replica.stdout.readline()
+            wait_for_entries("request_id='late' AND reason='expired'", 1)
+            assert receiver.db("SELECT kind FROM usage_ledger WHERE request_id='active'") == b"reserve"
+            assert not receiver.idle(), "the active call is older than the recent-activity window"
+            for conn in (active, late):
+                response = conn.getresponse()
+                assert response.status == 200, response.status
+            assert receiver.db("""
+                SELECT request_id,reason FROM usage_ledger WHERE kind='settle' ORDER BY request_id
+            """) == b"abandoned|expired\nactive|completed\nlate|expired"
+            assert receiver.db("SELECT request_id FROM usage_ledger WHERE kind='refund'") == b"active"
+            assert not receiver.idle(), "recent activity blocks rollout after settlement"
+        finally:
+            replica.terminate()
+            replica.wait(timeout=10)
 
 
 def github(path):
@@ -133,13 +219,7 @@ with tempfile.TemporaryDirectory() as work:
         assert activations == ["01234567", sha, "01234567", sha]
         assert receiver.db("SELECT value FROM sentinel") == b"42"
         assert receiver.idle()
-        receiver.db("""
-            INSERT INTO usage_ledger (entry_id,account_id,request_id,idempotency_key,kind,
-              reservation_id,operation,model,units,amount_micro_cents,created_at_ms)
-            SELECT 'busy',id,'request','key','reserve','busy','llm.complete','fixture',1,1,
-              (extract(epoch from now())*1000)::bigint FROM accounts LIMIT 1
-        """)
-        assert not receiver.idle()
+        check_reservations()
         receiver.db("CREATE DATABASE recovery")
         with next(Path("backups").glob("goofs-before-api-*.dump")).open("rb") as dump:
             compose("exec", "-T", "db", "pg_restore", "-e", "-U", "postgres", "-d", "recovery", stdin=dump)

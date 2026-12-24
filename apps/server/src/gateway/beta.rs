@@ -1,6 +1,6 @@
 use super::{
     ApiError, AppState, Config, GatewayInput, GatewayRequest, GatewayUsage, LedgerMeta,
-    Reservation, ReserveOutcome, insert_entry, llm_body, new_id, now_ms,
+    Reservation, ReserveOutcome, insert_entry, llm_body, new_id,
 };
 
 // Go Flash: $100/month, $0.15/$0.60 per million tokens. Always budget the 2x peak rate.
@@ -138,13 +138,15 @@ pub(super) async fn spend(
     })
 }
 
-async fn lock(tx: &tokio_postgres::Transaction<'_>) -> Result<(), ApiError> {
+async fn lock(tx: &tokio_postgres::Transaction<'_>) -> Result<i64, ApiError> {
     // All replicas serialize the ledger snapshot and insert, releasing before network I/O.
     tx.batch_execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
         .await?;
-    tx.query_one("SELECT pg_advisory_xact_lock(726534901)", &[])
-        .await?;
-    Ok(())
+    // Reservation age and the deployment gate use the same clock on every replica.
+    Ok(tx.query_one(
+        "SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint FROM pg_advisory_xact_lock(726534901)",
+        &[],
+    ).await?.get(0))
 }
 
 pub(super) async fn reserve(
@@ -152,6 +154,7 @@ pub(super) async fn reserve(
     id: &str,
     request: &GatewayRequest,
     native: bool,
+    deadline: tokio::time::Instant,
 ) -> Result<ReserveOutcome, ApiError> {
     let GatewayInput::LlmComplete { messages, tools } = &request.input else {
         return Err(ApiError::unavailable("beta inference requires Go Flash"));
@@ -165,14 +168,13 @@ pub(super) async fn reserve(
     let amount = input * INPUT_PRICE + output * OUTPUT_PRICE;
     let mut conn = state.db.conn().await?;
     let tx = conn.transaction().await?;
-    lock(&tx).await?;
+    let now = lock(&tx).await?;
     if let Some(row) = tx.query_opt(
         "SELECT reservation_id FROM usage_ledger WHERE account_id = $1 AND idempotency_key = $2 AND kind = 'reserve' LIMIT 1",
         &[&id, &request.idempotency_key],
     ).await? {
         return Ok(ReserveOutcome::Duplicate { reservation_id: row.get(0) });
     }
-    let now = now_ms();
     let daily = daily_tokens(&tx, id, now).await?;
     let units = input + output;
     if units > daily.limit - daily.used || units > daily.shared_limit - daily.shared_used {
@@ -182,6 +184,15 @@ pub(super) async fn reserve(
     if amount > monthly_limit(id) - used.user || amount > SHARED_LIMIT - used.shared {
         return Ok(ReserveOutcome::OverQuota);
     }
+    let check_deadline = || {
+        if tokio::time::Instant::now() >= deadline {
+            return Err(
+                ApiError::unavailable("The gateway timed out before reserving usage.").retryable(),
+            );
+        }
+        Ok(())
+    };
+    check_deadline()?;
     let reservation = Reservation {
         id: new_id(),
         units,
@@ -198,6 +209,7 @@ pub(super) async fn reserve(
         now,
     )
     .await?;
+    check_deadline()?;
     tx.commit().await?;
     Ok(ReserveOutcome::Reserved(reservation))
 }
@@ -211,11 +223,21 @@ pub(super) async fn settle(
 ) -> Result<i64, ApiError> {
     let mut conn = state.db.conn().await?;
     let tx = conn.transaction().await?;
-    lock(&tx).await?;
-    let reserved: i64 = tx.query_one(
-        "SELECT amount_micro_cents FROM usage_ledger WHERE reservation_id = $1 AND kind = 'reserve' AND reason = 'beta_go'",
-        &[&reservation.id],
-    ).await?.get(0);
+    let now = lock(&tx).await?;
+    let row = tx
+        .query_one(
+            "SELECT r.amount_micro_cents, s.units
+             FROM usage_ledger r
+             LEFT JOIN usage_ledger s ON s.reservation_id = r.reservation_id AND s.kind = 'settle'
+             WHERE r.reservation_id = $1 AND r.kind = 'reserve' AND r.reason = 'beta_go'",
+            &[&reservation.id],
+        )
+        .await?;
+    // A competing sweep or a late vendor response must keep the first settlement and its refund.
+    if let Some(units) = row.get::<_, Option<i64>>(1) {
+        return Ok(units);
+    }
+    let reserved: i64 = row.get(0);
     let (units, reported, amount) = match usage {
         Some(GatewayUsage {
             input_tokens: Some(input),
@@ -227,9 +249,9 @@ pub(super) async fn settle(
             Some(input + output),
             input * INPUT_PRICE + output * OUTPUT_PRICE,
         ),
+        None if reason == "not_dispatched" => (0, None, 0),
         _ => (reservation.units, None, reserved),
     };
-    let now = now_ms();
     insert_entry(
         &tx,
         "settle",

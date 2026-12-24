@@ -7,6 +7,7 @@ use std::time::Duration;
 use thiserror::Error;
 use url::Url;
 
+pub(crate) const MAX_UPSTREAM_TIMEOUT_MS: i64 = 600_000;
 pub const GO_MODEL: &str = "deepseek-v4.1-flash";
 const GO_BASE: &str = "https://opencode.ai/inference/go/openai/v1";
 const DEFAULT_BIND: &str = "127.0.0.1:8787";
@@ -354,7 +355,7 @@ impl Config {
             upstream_timeout: Duration::from_millis(integer(
                 "GATEWAY_UPSTREAM_TIMEOUT_MS",
                 100,
-                600_000,
+                MAX_UPSTREAM_TIMEOUT_MS,
                 60_000,
             )? as u64),
             spend_limit_micro_cents: spend_limit_cents * 1_000_000,
