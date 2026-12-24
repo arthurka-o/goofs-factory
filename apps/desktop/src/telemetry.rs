@@ -15,6 +15,48 @@ use crate::integrations::server::{ServerClient, beta_url};
 static ACTIVE: Mutex<Option<Session>> = Mutex::new(None);
 static RUN: LazyLock<Uuid> = LazyLock::new(Uuid::new_v4);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Event {
+    Panic,
+    App,
+    Start,
+    Creation,
+}
+
+const EVENTS: [Event; 4] = [Event::Panic, Event::App, Event::Start, Event::Creation];
+
+impl Event {
+    fn code(self) -> &'static str {
+        match self {
+            Self::Panic => "rust_panic",
+            Self::App => "app_error",
+            Self::Start => "goof_start_failed",
+            Self::Creation => "creation_failed",
+        }
+    }
+}
+
+// Only host-defined categories may leave the device, including when reloading a marker.
+fn reason(tag: &str) -> Option<&str> {
+    match tag {
+        "setup"
+        | "validation_failed"
+        | "instance_not_ready"
+        | "preview_unavailable"
+        | "not_configured"
+        | "transport_error"
+        | "unauthorized"
+        | "vendor_error"
+        | "budget_exceeded"
+        | "run_limit_reached"
+        | "invalid_request"
+        | "verification_failed"
+        | "io_error"
+        | "denied" => Some(tag),
+        _ => None,
+    }
+}
+
 const SCREENS: &[(&str, &str)] = &[
     ("Dashboard", "dashboard"),
     ("Workbench", "workbench"),
@@ -34,7 +76,7 @@ struct Session {
     enabled: bool,
     screen: &'static str,
     reported: Vec<String>,
-    last_error: Option<Instant>,
+    last_error: Vec<(Event, Instant)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -45,6 +87,8 @@ struct Marker {
     site: String,
     screen: String,
     version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
 }
 
 fn site_id(file: &str, line: u32) -> String {
@@ -67,6 +111,7 @@ impl Session {
             run: *RUN,
             site,
             screen: self.screen.into(),
+            reason: None,
             version: if valid_version(version) {
                 version
             } else {
@@ -76,12 +121,32 @@ impl Session {
         }
     }
 
-    fn read_marker(&self) -> Option<Marker> {
-        if fs::metadata(&self.pending).ok()?.len() > 256 {
+    fn path(&self, event: Event) -> PathBuf {
+        if event == Event::Panic {
+            return self.pending.clone();
+        }
+        self.pending.with_extension(event.code())
+    }
+
+    fn clear(&self) -> bool {
+        let mut cleared = true;
+        for event in EVENTS {
+            cleared &= remove(&self.path(event));
+        }
+        cleared
+    }
+
+    fn read_marker(&self, event: Event) -> Option<Marker> {
+        let path = self.path(event);
+        if fs::metadata(&path).ok()?.len() > 512 {
             return None;
         }
-        let marker: Marker = serde_json::from_slice(&fs::read(&self.pending).ok()?).ok()?;
+        let marker: Marker = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
         (valid_version(&marker.version)
+            && marker
+                .reason
+                .as_deref()
+                .is_none_or(|tag| reason(tag).is_some())
             && marker.site.len() == 12
             && marker
                 .site
@@ -148,12 +213,17 @@ pub(crate) fn connect(state: &AppState) {
         enabled,
         screen: "unknown",
         reported: Vec::new(),
-        last_error: None,
+        last_error: Vec::new(),
     };
     LazyLock::force(&RUN);
     if let Ok(mut active) = ACTIVE.lock() {
-        if enabled && let Some(marker) = session.read_marker().filter(|m| m.run != *RUN) {
-            upload(&session, marker, true);
+        for event in EVENTS {
+            if enabled
+                && let Some(marker) = session.read_marker(event)
+                && (event != Event::Panic || marker.run != *RUN)
+            {
+                upload(&session, marker, event);
+            }
         }
         *active = Some(session);
     }
@@ -192,11 +262,11 @@ pub(crate) fn set_enabled(account: &str, enabled: bool) -> bool {
     }
     s.generation = Uuid::new_v4();
     if enabled {
-        s.enabled = remove(&s.pending) && fs::write(&s.consent, b"yes").is_ok();
+        s.enabled = s.clear() && fs::write(&s.consent, b"yes").is_ok();
         s.enabled
     } else {
         s.enabled = false;
-        fs::write(&s.consent, b"no").is_ok() & remove(&s.pending)
+        fs::write(&s.consent, b"no").is_ok() & s.clear()
     }
 }
 
@@ -211,7 +281,7 @@ pub(crate) fn screen(label: &str) {
     }
 }
 
-pub(crate) fn error(file: &'static str, line: u32) {
+pub(crate) fn error(file: &'static str, line: u32, event: Event, tag: &str) {
     let Ok(mut active) = ACTIVE.lock() else {
         return;
     };
@@ -220,7 +290,8 @@ pub(crate) fn error(file: &'static str, line: u32) {
     };
     if s.reported.len() >= 5
         || s.last_error
-            .is_some_and(|t| t.elapsed() < Duration::from_secs(60))
+            .iter()
+            .any(|(kind, t)| *kind == event && t.elapsed() < Duration::from_secs(60))
     {
         return;
     }
@@ -229,11 +300,17 @@ pub(crate) fn error(file: &'static str, line: u32) {
         return;
     }
     s.reported.push(site.clone());
-    s.last_error = Some(Instant::now());
-    upload(s, s.marker(Uuid::new_v4(), site), false);
+    s.last_error.push((event, Instant::now()));
+    let mut marker = s.marker(Uuid::new_v4(), site);
+    marker.reason = reason(tag).map(str::to_owned);
+    // Keep only the latest sample per category, scoped to this beta server and account.
+    if let Ok(bytes) = serde_json::to_vec(&marker) {
+        let _ = fs::write(s.path(event), bytes);
+    }
+    upload(s, marker, event);
 }
 
-fn upload(session: &Session, marker: Marker, crash: bool) {
+fn upload(session: &Session, marker: Marker, event: Event) {
     let platform = std::env::consts::OS;
     if !matches!(platform, "windows" | "macos" | "linux") {
         return;
@@ -241,19 +318,23 @@ fn upload(session: &Session, marker: Marker, crash: bool) {
     let generation = session.generation;
     let account = session.account.clone();
     let server = session.server.clone();
+    let mut events = vec![event.code().to_owned(), format!("site_{}", marker.site)];
+    events.extend(marker.reason);
     let report = BetaReportRequest {
         report_id: marker.id.to_string(),
-        kind: if crash { "crash" } else { "error" }.into(),
+        kind: if event == Event::Panic {
+            "crash"
+        } else {
+            "error"
+        }
+        .into(),
         message: None,
         screenshot_png: None,
         diagnostics: Some(BetaDiagnostics {
             version: marker.version,
             platform: platform.into(),
             screen: marker.screen,
-            events: vec![
-                if crash { "rust_panic" } else { "app_error" }.into(),
-                format!("site_{}", marker.site),
-            ],
+            events,
         }),
     };
     let _ = std::thread::Builder::new()
@@ -267,12 +348,11 @@ fn upload(session: &Session, marker: Marker, crash: bool) {
                 return;
             }
             if server.submit_report(&report, &account)
-                && crash
                 && let Ok(active) = ACTIVE.lock()
                 && let Some(s) = active.as_ref().filter(|s| current(s))
-                && s.read_marker().is_some_and(|m| m.id == marker.id)
+                && s.read_marker(event).is_some_and(|m| m.id == marker.id)
             {
-                remove(&s.pending);
+                remove(&s.path(event));
             }
         });
 }

@@ -27,6 +27,7 @@ use crate::integrations::twitch::{
     TWITCH_OAUTH_URL_ENV, TwitchError, TwitchOAuth, TwitchToken, TwitchTokenStore, all_scopes,
 };
 use crate::storage::{TwitchTokenMeta, now_ms};
+use crate::telemetry::Event as Diagnostic;
 
 use super::i18n::{self, message};
 use super::model::{
@@ -300,7 +301,7 @@ struct Notice {
     detail: String,
     file: &'static str,
     line: u32,
-    report: bool,
+    diagnostic: Option<(Diagnostic, String)>,
     context: Option<String>,
 }
 
@@ -312,7 +313,7 @@ impl Notice {
             detail: detail.into(),
             file: "",
             line: 0,
-            report: false,
+            diagnostic: None,
             context: None,
         }
     }
@@ -324,7 +325,7 @@ impl Notice {
             detail: detail.into(),
             file: "",
             line: 0,
-            report: false,
+            diagnostic: None,
             context: None,
         }
     }
@@ -338,9 +339,16 @@ impl Notice {
             detail: detail.into(),
             file: location.file(),
             line: location.line(),
-            report: true,
+            diagnostic: Some((Diagnostic::App, String::new())),
             context: None,
         }
+    }
+
+    #[track_caller]
+    fn start_error(title: &str, error: crate::goofs::error::GoofError) -> Self {
+        let mut notice = Self::error(title, error.message.to_string());
+        notice.diagnostic = Some((Diagnostic::Start, error.tag));
+        notice
     }
 
     fn warning(title: impl Into<String>, detail: impl Into<String>) -> Self {
@@ -350,7 +358,7 @@ impl Notice {
             detail: detail.into(),
             file: "",
             line: 0,
-            report: false,
+            diagnostic: None,
             context: None,
         }
     }
@@ -358,8 +366,8 @@ impl Notice {
 
 fn emit_notices(events: &Sender<Event>, notices: Vec<Notice>) {
     for notice in notices {
-        if notice.level == Level::Error && notice.report {
-            crate::telemetry::error(notice.file, notice.line);
+        if let Some((event, tag)) = notice.diagnostic {
+            crate::telemetry::error(notice.file, notice.line, event, &tag);
             crate::opencode_session::report(
                 notice.file,
                 notice.line,
@@ -513,7 +521,12 @@ impl Worker {
             }
         }
         for job in failed {
-            crate::telemetry::error(file!(), line!());
+            crate::telemetry::error(
+                file!(),
+                line!(),
+                Diagnostic::Creation,
+                job.error_tag.as_deref().unwrap_or_default(),
+            );
             let detail = job
                 .error
                 .clone()
@@ -803,10 +816,7 @@ impl Worker {
                         self.setup = Some(setup);
                         Vec::new()
                     }
-                    Err(e) => vec![Notice::error(
-                        "Could not check settings",
-                        e.message.to_string(),
-                    )],
+                    Err(e) => vec![Notice::start_error("Could not check settings", e)],
                 }
             }
             Command::ImportMedia(goof, tree, id, path) => {
@@ -1432,9 +1442,9 @@ impl Worker {
                     "goofId": goof_id,
                     "id": id,
                 })) {
-                    return vec![Notice::error(
+                    return vec![Notice::start_error(
                         "The goof could not be instantiated",
-                        error.message.to_string(),
+                        error,
                     )];
                 }
                 id
@@ -1469,10 +1479,7 @@ impl Worker {
                     "Choose Start fresh for an updated bundled example. For other edits, review the goof in Workbench.",
                 )]
             }
-            Err(error) => vec![Notice::error(
-                "The goof did not start",
-                error.message.to_string(),
-            )],
+            Err(error) => vec![Notice::start_error("The goof did not start", error)],
         }
     }
 
@@ -1529,10 +1536,7 @@ impl Worker {
                     self.rehearsal = Some(session);
                     Vec::new()
                 }
-                Err(e) => vec![Notice::error(
-                    "Could not start rehearsal",
-                    e.message.to_string(),
-                )],
+                Err(e) => vec![Notice::start_error("Could not start rehearsal", e)],
             };
         }
         let Some(session) = self.rehearsal.as_mut().filter(|s| s.view.id == id) else {
