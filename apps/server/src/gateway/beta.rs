@@ -154,6 +154,7 @@ pub(super) async fn reserve(
     id: &str,
     request: &GatewayRequest,
     native: bool,
+    deadline: tokio::time::Instant,
 ) -> Result<ReserveOutcome, ApiError> {
     let GatewayInput::LlmComplete { messages, tools } = &request.input else {
         return Err(ApiError::unavailable("beta inference requires Go Flash"));
@@ -183,6 +184,15 @@ pub(super) async fn reserve(
     if amount > monthly_limit(id) - used.user || amount > SHARED_LIMIT - used.shared {
         return Ok(ReserveOutcome::OverQuota);
     }
+    let check_deadline = || {
+        if tokio::time::Instant::now() >= deadline {
+            return Err(
+                ApiError::unavailable("The gateway timed out before reserving usage.").retryable(),
+            );
+        }
+        Ok(())
+    };
+    check_deadline()?;
     let reservation = Reservation {
         id: new_id(),
         units,
@@ -199,6 +209,7 @@ pub(super) async fn reserve(
         now,
     )
     .await?;
+    check_deadline()?;
     tx.commit().await?;
     Ok(ReserveOutcome::Reserved(reservation))
 }
@@ -238,6 +249,7 @@ pub(super) async fn settle(
             Some(input + output),
             input * INPUT_PRICE + output * OUTPUT_PRICE,
         ),
+        None if reason == "not_dispatched" => (0, None, 0),
         _ => (reservation.units, None, reserved),
     };
     insert_entry(

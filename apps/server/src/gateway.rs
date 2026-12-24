@@ -583,6 +583,7 @@ enum ReserveOutcome {
 }
 
 enum Outcome {
+    NotDispatched,
     Finished(Result<UpstreamOutput, UpstreamError>),
     ClientGone,
     Cancelled,
@@ -1404,11 +1405,15 @@ async fn execute(
     concurrency: ConcurrencyGuard,
 ) -> Result<GatewayResult, GatewayFailure> {
     // Include dispatch delays: a task suspended after reservation must not start an expired call.
-    let deadline = tokio::time::Instant::now()
-        + std::time::Duration::from_millis(MAX_UPSTREAM_TIMEOUT_MS as u64);
+    let budget = if state.config.test_mode {
+        state.config.upstream_timeout
+    } else {
+        std::time::Duration::from_millis(MAX_UPSTREAM_TIMEOUT_MS as u64)
+    };
+    let deadline = tokio::time::Instant::now() + budget;
     let beta = beta::account(account_id);
     let outcome = if beta {
-        beta::reserve(state, account_id, &request, ctx.native).await
+        beta::reserve(state, account_id, &request, ctx.native, deadline).await
     } else {
         let (units, amount) = estimate_units(&request, &state.config);
         reserve(state, account_id, &request, units, amount).await
@@ -1475,17 +1480,27 @@ async fn execute(
     let native = ctx.native;
     tokio::spawn(async move {
         let mut cancel_rx = cancel_rx;
+        let mut dispatched = false;
         let outcome = tokio::select! {
             biased;
-            _ = tokio::time::sleep_until(deadline), if beta => Outcome::Finished(Err(UpstreamError {
-                status: StatusCode::BAD_GATEWAY,
-                retryable: false,
-                category: "transport",
-                reason: "timeout",
-                upstream_status: None,
-                bytes: None,
-            })),
-            result = call_upstream(&task_state, &request, native, &session_tag) => Outcome::Finished(result),
+            _ = tokio::time::sleep_until(deadline), if beta => {
+                if dispatched {
+                    Outcome::Finished(Err(UpstreamError {
+                        status: StatusCode::BAD_GATEWAY,
+                        retryable: false,
+                        category: "transport",
+                        reason: "timeout",
+                        upstream_status: None,
+                        bytes: None,
+                    }))
+                } else {
+                    Outcome::NotDispatched
+                }
+            },
+            result = async {
+                dispatched = true;
+                call_upstream(&task_state, &request, native, &session_tag).await
+            } => Outcome::Finished(result),
             _ = result_tx.closed() => Outcome::ClientGone,
             signal = cancel_rx.changed() => if signal.is_ok() { Outcome::Cancelled } else { Outcome::ClientGone },
         };
@@ -1611,6 +1626,25 @@ async fn finish_call(
                 failure
             }
         },
+        Outcome::NotDispatched => {
+            let units = beta::settle(state, reservation, &meta, None, "not_dispatched").await?;
+            let failure = GatewayFailure::gateway(
+                StatusCode::SERVICE_UNAVAILABLE,
+                GatewayErrorTag::UpstreamFailed,
+                "The gateway timed out before dispatch.",
+                false,
+                units != 0,
+            )
+            .with_log_ref(reservation.id.clone());
+            return Err(fail(
+                state,
+                ctx,
+                Some(request),
+                failure,
+                "transport",
+                "not_dispatched",
+            ));
+        }
         Outcome::Finished(Err(error)) => {
             let reason = error.reason;
             let upstream_status = error.upstream_status;

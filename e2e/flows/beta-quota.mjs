@@ -72,6 +72,27 @@ export default async function run() {
     assert.equal((await call(paused, 1)).status, 503);
     assert.equal((await call(paused, 0)).status, 200);
     const enabled = { BETA_INFERENCE_ENABLED: "true" };
+    const short = await start({ ...enabled, GATEWAY_UPSTREAM_TIMEOUT_MS: "150" });
+    await sql(`CREATE FUNCTION delay_reserve() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.kind = 'reserve' THEN PERFORM pg_sleep(0.35); END IF;
+        RETURN NEW;
+      END $$`);
+    for (const timing of ["INITIALLY IMMEDIATE", "INITIALLY DEFERRED"]) {
+      await sql(`CREATE CONSTRAINT TRIGGER delay_admission AFTER INSERT ON usage_ledger
+        DEFERRABLE ${timing} FOR EACH ROW EXECUTE FUNCTION delay_reserve()`);
+      const expired = await call(short, 5);
+      await sql("DROP TRIGGER delay_admission ON usage_ledger");
+      assert.equal(expired.body.charged, false, "expired before dispatch remains uncharged");
+      assert.equal(expired.status, 503, "an expired reservation cannot start inference");
+      const entries = await db`SELECT kind, units FROM usage_ledger WHERE account_id = 'twitch:5' ORDER BY kind`;
+      if (timing === "INITIALLY IMMEDIATE") {
+        assert.equal(entries.length, 0, "expired admission rolls back before commit");
+      } else {
+        assert.deepEqual(entries.map(row => row.kind), ["refund", "reserve", "settle"]);
+        assert.equal(Number(entries[2].units), 0, "a late commit without dispatch consumes no quota");
+      }
+    }
     const killed = await start({ ...enabled, KILL_SWITCH: "true" });
     assert.equal((await call(killed, 1)).status, 503);
     const a = await start(enabled);
