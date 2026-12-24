@@ -128,10 +128,19 @@ export default async function run() {
     await splats(1);
     await page.close();
     await click("Live");
+    const tellsChat = s => s.texts.some(t => t.includes("Type !tomato in chat") && t.includes("Tomato Barrage"));
+    await screen("saved command before starting", tellsChat);
+    await click("Configure");
+    await click("Edit triggers");
+    await click("Disable");
+    await screen("draft hides the command", s => button(s, "Enable") && !tellsChat(s));
+    await click("Cancel");
+    await screen("Cancel restores saved Live instructions", s => button(s, "Start") && tellsChat(s));
     await click("Start");
     const running = await screen("live starts", s => button(s, "Throw tomato") && button(s, "Events only"));
     assertNoOverflow(running, "Tomato Throw live");
     const id = running.instances.find(i => i.goofId === "tomato-throw").id;
+    assert((await d.rpc("instances.get", { instanceId: id })).controls.chat_enabled, "Live uses the advertised command");
     const audience = await fetch(d.ready.url + "/obs/" + id + "?key=" + key + "&mock=camera");
     assert(audience.ok && !(await audience.text()).includes("body::after"), "the simulated scene stays out of Live");
     const liveConfig = await fetch(d.ready.url + "/obs/" + id + "?key=" + key).then(r => r.text());
@@ -223,6 +232,7 @@ export default async function run() {
     await click("Splat Pack");
     await screen("linked reward", s => button(s,"Increase Tomatoes for Splat Pack"));
     await click("Save changes");
+    await screen("saving new defaults keeps the running command", s => button(s, "Events only") && tellsChat(s));
     const counts = async () => (await d.rpc("instances.get", { instanceId:id })).controls;
     assert((await counts()).points_count === 3, "running instance keeps original binding");
     await click("Stop live goof");
