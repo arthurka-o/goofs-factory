@@ -583,7 +583,7 @@ pub fn validate_live_inputs(
                         )));
                     }
                     if let Some((defs, _)) = candidate {
-                        crate::instances::validate_control_update(defs, id, value).map_err(
+                        crate::instances::validate_runtime_update(defs, id, value).map_err(
                             |error| invalid(&format!("control {id}: {}", error.message)),
                         )?;
                     }

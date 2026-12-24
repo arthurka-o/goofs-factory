@@ -81,6 +81,24 @@ async function upgrade(profile, sql) {
   return after;
 }
 
+async function checkControlsAfterUpgrade(profile) {
+  const instanceId = "after-upgrade";
+  const first = await startDesktop({ profile, keepProfile: true });
+  try {
+    await first.rpc("instances.create", { goofId: "chat-chaos-meter", id: instanceId });
+    await first.rpc("instances.start", { instanceId });
+    await first.rpc("instances.controls.set", { instanceId, controlId: "threshold", value: 83 });
+    await first.rpc("instances.stop", { instanceId });
+  } finally { await first.close(); }
+  const next = await startDesktop({ profile, keepProfile: true });
+  try {
+    const run = await next.rpc("instances.start", { instanceId });
+    assert.equal(run.controls.threshold, 83);
+    assert.equal(run.state.threshold, 83);
+    assert.equal((await next.rpc("instances.get", { instanceId: "meter" })).state.meter, 37);
+  } finally { await next.close(); }
+}
+
 async function refuses(profile, sql, reason) {
   database(profile, db => db.exec(shipped + sql));
   const before = snapshot(profile);
@@ -96,6 +114,7 @@ export default async function run() {
     assert.deepEqual(Object.keys(fresh.rows), Object.keys(adopted.rows));
     await upgrade(join(root, "legacy"), shipped + legacyColumns);
     await upgrade(join(root, "skipped"), shipped + baseline);
+    await checkControlsAfterUpgrade(join(root, "skipped"));
     await refuses(join(root, "newer"), "PRAGMA user_version=999;", /unsupported SQLite profile version 999/);
     await refuses(join(root, "partial"), legacyColumns + "DROP TABLE durable_state;", /missing durable_state/);
     await refuses(join(root, "malformed"), "ALTER TABLE consents DROP COLUMN digest; PRAGMA user_version=4;", /definition of consents/);

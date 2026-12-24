@@ -1408,7 +1408,12 @@ impl GoofRunner for PsychoRunner {
             }
         }
 
-        inner.queue.push(now, String::new(), event)?;
+        if let HostEvent::Control { id, value } = &event {
+            inner.queue.push(now, String::new(), event.clone())?;
+            inner.controls[id] = value.clone();
+        } else {
+            inner.queue.push(now, String::new(), event)?;
+        }
         drop(inner);
         self.shared.notify();
         Ok(())

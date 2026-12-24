@@ -550,16 +550,14 @@ pub fn chat_example(record: &GoofRecord) -> Option<(String, String)> {
 }
 
 impl InstanceManager {
-    pub fn rehearse(&self, goof_id: &str) -> GoofResult<Rehearsal> {
+    pub fn rehearse(&self, goof_id: &str, previous: Option<Rehearsal>) -> GoofResult<Rehearsal> {
         let record = self.goofs.record(goof_id)?;
-        let build = self.studio_build(&record)?;
+        if let Some(session) = previous.filter(|s| s.matches_build(goof_id, &record.tree_sha256)) {
+            return Ok(session);
+        }
+        let (build, grants) = self.studio_build(&record)?;
         let id = format!("rehearsal-{}", uuid::Uuid::new_v4().simple());
         let logic = build.logic.clone();
-        let permissions = self
-            .goofs
-            .runtime_consent(goof_id)?
-            .unwrap_or_else(|| record.authoring.permissions.clone());
-        let grants = grants_for(&record, &permissions)?;
         let defs = build.defs.clone();
         let initial = build.initial.clone();
         let cases = scenarios(&record)
@@ -654,6 +652,10 @@ impl Drop for Rehearsal {
 }
 
 impl Rehearsal {
+    pub(crate) fn matches_build(&self, id: &str, tree: &str) -> bool {
+        self.logic.goof_id == id && self.logic.build_id == tree
+    }
+
     pub fn url(&self) -> &str {
         &self.url
     }
@@ -1061,9 +1063,6 @@ impl Rehearsal {
         if let Some(event) = event {
             if let HostEvent::Control { id, value } = &event {
                 validate_runtime_update(&self.view.defs, id, value)?;
-                self.view.controls[id] = value.clone();
-                self.runner
-                    .preset_host_state(self.runner.state(), self.view.controls.clone());
             }
             if let HostEvent::Chat {
                 user,

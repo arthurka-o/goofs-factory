@@ -240,6 +240,8 @@ export default async function run() {
     assert(saved.chat_command === "!splat" && saved.chat_cooldown === 30 && saved.chat_global_cooldown === 10 && saved.chat_audience === "Subscribers or VIPs", "chat rules saved");
     assert(saved.points_reward_id === "mock-splat" && saved.points_reward_title === "Splat Pack", "reward identity saved");
     assert(saved.cheer_bits === 250 && saved.cheer_enabled, "cheer rules saved");
+    // The start/stop notifications overlap Send example at 1280×800.
+    await d.rpc("ui.key", { key: "Escape" });
     await screen("updated instructions", s => s.texts.some(t => t.includes("Subscribers or VIPs · Type !splat") && t.includes("Cheer 250+ bits")));
     await click("Send example");
     await screen("viewer role explained", s => s.rehearsal?.changes.includes("Viewer role not selected"));

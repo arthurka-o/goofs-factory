@@ -5,7 +5,7 @@ import http from "node:http";
 import { startDesktop, ensureReleaseDesktopBuilt, repoRoot, waitForHealth } from "../lib/desktop.mjs";
 import { launchBrowser } from "../lib/browser.mjs";
 import { WsClient } from "../lib/ws.mjs";
-import { assert, assertEqual, freePort, tempDir, waitFor } from "../lib/util.mjs";
+import { assert, assertEqual, expectRpcError, freePort, tempDir, waitFor } from "../lib/util.mjs";
 import { join } from "node:path";
 
 function rawRequest(port, path, headers = {}) {
@@ -183,6 +183,11 @@ export default async function run() {
     ws.send({ type: "hello", instanceId: "ccm" });
     const initial = await ws.next((message) => message.type === "state", 4000, "initial state snapshot");
     assert(initial.state && initial.state.meter === 0 && initial.rev >= 1, "overlay socket sends the initial state");
+    await expectRpcError(desktop.rpc("instances.controls.set", {
+      instanceId: "ccm", controls: { threshold: 70, unknown: true },
+    }), "control_unknown");
+    const untouched = await desktop.rpc("instances.get", { instanceId: "ccm" });
+    assert(untouched.controls.threshold === 60 && untouched.rev === initial.rev, "invalid batch dispatches no events");
     const controlsResult = await desktop.rpc("instances.controls.set", { instanceId: "ccm", controlId: "threshold", value: 75 });
     assert(controlsResult.state.threshold === 75 && controlsResult.controls.threshold === 75, "controls.set updates state and controls");
     const eventResult = await desktop.rpc("instances.event", { instanceId: "ccm", event: { type: "chat", user: "alice", text: "!chaos 50" } });
@@ -200,10 +205,12 @@ export default async function run() {
 
     const snapshot = await desktop.rpc("runner.snapshot", { instanceId: "ccm" });
     assert(snapshot.checkpointId && snapshot.bytesBase64 && snapshot.state.meter === 50, "snapshot captures state and checkpoint");
+    const changed = await desktop.rpc("instances.event", { instanceId: "ccm", event: { type: "control", id: "threshold", value: 80 } });
+    assertEqual(changed.controls.threshold, 80, "direct input updates the same control projection");
     const raised = await desktop.rpc("instances.event", { instanceId: "ccm", event: { type: "chat", user: "alice", text: "!hype" } });
     assert(raised.state.meter === 60, "a second chat event advances the meter");
     const restored = await desktop.rpc("runner.restore", { instanceId: "ccm", checkpointId: snapshot.checkpointId });
-    assert(restored.state.meter === 50, "restore returns to the snapshot state");
+    assert(restored.state.meter === 50 && restored.controls.threshold === 75, "restore returns to the snapshot state and controls");
     const stepped = await desktop.rpc("runner.step", { instanceId: "ccm" });
     assert(stepped.instanceId === "ccm" && typeof stepped.done === "boolean" && stepped.state.meter === 50, "runner.step reports its result");
     const forked = await desktop.rpc("runner.fork", { instanceId: "ccm", label: "branch" });
@@ -212,6 +219,9 @@ export default async function run() {
     await desktop.rpc("instances.event", { instanceId: "ccm", event: { type: "chat", user: "alice", text: "!hype" } });
     const stopped = await desktop.rpc("instances.stop", { instanceId: "ccm" });
     assert(stopped.status === "stopped" && stopped.state.meter === 60, "stop persists the durable state");
+    await expectRpcError(desktop.rpc("instances.controls.set", {
+      instanceId: "ccm", controlId: "threshold", value: 90,
+    }), "instance_not_running");
     const restarted = await desktop.rpc("instances.start", { instanceId: "ccm" });
     assert(restarted.status === "running" && restarted.state.meter === 60 && restarted.controls.threshold === 75, "restart restores durable state and controls");
 

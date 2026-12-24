@@ -578,6 +578,14 @@ impl Worker {
             self.goofs = model::load_library(&self.ctx);
             self.recommended = model::load_recommended(&self.ctx);
             self.goofs_at = now;
+            if self.rehearsal.as_ref().is_some_and(|session| {
+                !self
+                    .goofs
+                    .iter()
+                    .any(|goof| session.matches_build(&goof.id, &goof.tree_sha256))
+            }) {
+                self.rehearsal = None;
+            }
             for goof in &mut self.goofs {
                 match self.state.services().goofs.runtime_consent(&goof.id) {
                     Ok(Some(grants)) => goof.grants = grants,
@@ -1524,14 +1532,8 @@ impl Worker {
 
     fn rehearse(&mut self, id: &str, action: Action) -> Vec<Notice> {
         if matches!(action, Action::Begin) {
-            if self
-                .rehearsal
-                .as_ref()
-                .is_some_and(|r| r.view.goof_id == id)
-            {
-                return Vec::new();
-            }
-            return match self.state.services().instances.rehearse(id) {
+            let instances = &self.state.services().instances;
+            return match instances.rehearse(id, self.rehearsal.take()) {
                 Ok(session) => {
                     self.rehearsal = Some(session);
                     Vec::new()

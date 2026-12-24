@@ -1663,6 +1663,11 @@ async function caseCreationUi() {
       {
         tool_calls: [
           { tool: "write_file", path: "logic.ts", content: REVISION_UI_LOGIC },
+          { tool: "write_file", path: "controls.ts", content: `export const controls = [
+            { id: "bonus", kind: "toggle", label: "Bonus", default: true },
+            { id: "enabled", kind: "toggle", label: "Enabled", default: true },
+            { id: "reset", kind: "button", label: "Reset" },
+          ];` },
           { tool: "finish", summary: "changed the counter", caveats: ["internal build note"] },
         ],
       },
@@ -1803,6 +1808,16 @@ async function caseCreationUi() {
       assert(renamedManifest.name === "Score Keeper", "renaming the goof updates goof.json");
       const invalidRename = await desktop.rpc("goofs.rename", { goofId: "chats-raise-the-score", name: "   " }).then(() => null, (error) => error);
       assert(invalidRename && invalidRename.code === "invalid_request", "a goof rename rejects an empty name");
+      await desktop.rpc("ui.click", { target: "key:cancel-setup" });
+      await desktop.rpc("ui.click", { target: "role:button:Rehearse" });
+      const firstPractice = await waitUi(s => s.rehearsal?.goofId === "chats-raise-the-score", "original rehearsal");
+      const instanceId = "control-revision";
+      await desktop.rpc("instances.create", { goofId: "chats-raise-the-score", id: instanceId });
+      await desktop.rpc("instances.start", { instanceId });
+      await desktop.rpc("instances.controls.set", { instanceId, controlId: "enabled", value: false });
+      await desktop.rpc("instances.stop", { instanceId });
+      await desktop.rpc("ui.click", { target: "role:button:Configure" });
+      await waitUi(s => s.texts.includes("Ask for a change"), "reopen Configure");
       await desktop.rpc("ui.click", { target: "role:button:Ask for a change" });
       await waitUi(snap => snap.screen === "Workbench" && snap.texts.includes("Back to Studio"), "open revision workspace", 5000);
       await desktop.rpc("ui.setInput", { key: "studio.change", value: "make each chat add two" });
@@ -1847,6 +1862,19 @@ async function caseCreationUi() {
         assert(elementTargetBounds(bubble).x1 <= width + LAYOUT_TOLERANCE, "the bubble fits the viewport");
       }
       assert(answered.texts.includes("Answered — nothing changed") && answered.texts.includes("Each chat adds two to the score."), "the studio shows the answer without a version");
+      await desktop.rpc("ui.click", { target: "Back to Studio" });
+      await waitUi(s => s.screen === "Goof Studio", "return to revised Studio");
+      await desktop.rpc("ui.click", { target: "key:cancel-setup" });
+      await desktop.rpc("ui.click", { target: "role:button:Rehearse" });
+      await waitUi(s => s.rehearsal?.controls?.bonus === true && s.rehearsal.id !== firstPractice.rehearsal.id,
+        "rehearsal uses the new build");
+      await desktop.rpc("ui.click", { target: "Send example" });
+      await waitUi(s => s.rehearsal?.messages === 1 && s.texts.includes("2"), "revised chat scores two in practice");
+      const started = await desktop.rpc("instances.start", { instanceId });
+      assert(started.controls.bonus === true && !("intensity" in started.controls), "Live starts with revised controls");
+      assertEqual(started.controls.enabled, false, "compatible saved controls survive the revision");
+      await desktop.rpc("instances.controls.set", { instanceId, controlId: "bonus", value: false });
+      await expectRpcError(desktop.rpc("instances.controls.set", { instanceId, controlId: "intensity", value: 3 }), "control_unknown");
     }
   );
 }

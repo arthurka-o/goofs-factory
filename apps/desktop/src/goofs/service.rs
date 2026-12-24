@@ -521,23 +521,27 @@ impl GoofService {
         Ok(Some(state.capabilities))
     }
 
-    pub(crate) fn with_studio_artifacts<T>(
+    pub(crate) fn with_checked_artifacts<T>(
         &self,
         record: &GoofRecord,
-        read: impl FnOnce(&Candidate) -> GoofResult<T>,
+        studio_only: bool,
+        read: impl FnOnce(&Candidate, GoofManifest) -> GoofResult<T>,
     ) -> GoofResult<T> {
-        let candidate = self.check_scratch(record, true, 0)?;
+        let candidate = self.check_scratch(record, studio_only, 0)?;
         let result = (|| {
             if candidate.status != CandidateStatus::Ready
                 || candidate.report.tree_sha256 != record.tree_sha256
             {
                 return Err(GoofError::new(
-                    "setup",
-                    "Check the installed goof before rehearsing.",
+                    if studio_only {
+                        "setup"
+                    } else {
+                        "validation_failed"
+                    },
+                    "Check the installed goof before running it.",
                 ));
             }
-            self.generated_manifest(&candidate)?;
-            read(&candidate)
+            read(&candidate, self.generated_manifest(&candidate)?)
         })();
         let _ = fsutil::remove_tree(&candidate.root);
         result

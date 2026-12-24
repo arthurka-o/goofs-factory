@@ -103,9 +103,13 @@ export default async function run() {
     assertEqual((await current()).controls.slices, chosen, "running instance remains pinned");
     await d.rpc("instances.stop", { instanceId });
     assertEqual((await start()).controls.slices, chosen, "resume keeps settings");
+    const { checkpointId } = await d.rpc("runner.snapshot", { instanceId });
     await d.rpc("instances.create", { goofId, id: "fresh-wheel", name: "Fresh wheel" });
     const fresh = await d.rpc("instances.start", { instanceId: "fresh-wheel" });
     assertEqual(fresh.controls.slices, ["Encore", "Speed round", "Wild card", "Double points"], "fresh defaults");
+    await expectRpcError(d.rpc("runner.restore", { instanceId: "fresh-wheel", checkpointId }), "control_pinned");
+    const after = await d.rpc("instances.get", { instanceId: "fresh-wheel" });
+    assertEqual(after.controls.slices, fresh.controls.slices, "a rejected checkpoint keeps the pinned collection");
   } finally {
     await d.close();
   }
