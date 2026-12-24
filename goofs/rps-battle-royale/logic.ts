@@ -2,7 +2,7 @@ import { defineGoof } from "@goofs/goof-sdk";
 import type { GoofContext, GoofEvent, JsonObject, JsonValue } from "@goofs/goof-sdk";
 
 import { fromChat, fromCommandEvent, type Command } from "./commands";
-import { drawRequest, encodeBatch, entityFor, sceneBatch, sceneSpec, type BatchEntity } from "./scene";
+import { encodeBatch, entityFor, sceneSpec, type BatchEntity } from "./scene";
 import { hydrate } from "./state";
 import type { State, Unit, UnitKind } from "./state";
 import { ARENA_SIZE, EVENT_LOG_LIMIT, UNIT_LIMIT, clamp, countAlive, emptyCounts, tick } from "./units";
@@ -175,7 +175,8 @@ function signatureFor(state: State): string {
 async function publishScene(run: Run, state: State): Promise<void> {
   if (state.phase === "idle" && !run.drawn) return;
   if (!run.drawn) {
-    await run.ctx.scene.draw(drawRequest(sceneSpec(SCENE_ID, String(state.nextEntity))));
+    const spec = sceneSpec(SCENE_ID, String(state.nextEntity));
+    await run.ctx.scene.draw({ sceneId: SCENE_ID, spec, generation: 1 });
     run.drawn = true;
   }
   const signature = signatureFor(state);
@@ -194,7 +195,7 @@ async function publishScene(run: Run, state: State): Promise<void> {
   if (entities.length === 0 && removals.length === 0) return;
   run.seq += 1;
   const bytes = encodeBatch(SCENE_ID, 1, run.seq, state.tick, entities, removals);
-  await sceneBatch(run.ctx).batch(SCENE_ID, bytes);
+  await run.ctx.scene.batch(SCENE_ID, bytes);
   run.entities = living;
   run.signature = signature;
 }

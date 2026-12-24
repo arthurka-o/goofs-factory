@@ -2,6 +2,10 @@
   "generator": "packages/protocol/scripts/generate.ts",
   "generated": true,
   "files": {
+    "../goof-sdk/src/host-scene.generated.d.ts": {
+      "sha256": "da6bd35fb56556e5e8e0d4246420dd49c728510b513d8d56352bea71f074cf7f",
+      "bytes": 909
+    },
     "../goof-sdk/src/metadata.generated.ts": {
       "sha256": "548aa616b58ab96e51659ec6dc07217f20376670cd82bcbefccb7ae815c55ddd",
       "bytes": 13842
@@ -11,8 +15,8 @@
       "bytes": 2961
     },
     "../harness/prompts/surface.md": {
-      "sha256": "6363221ace0a4a7017fa00d7628213ceaa9a6aba93281f93ee90abe3e321278e",
-      "bytes": 10975
+      "sha256": "f58c67498f01c2d16e00fb9a54e96e4b689996a16447e77029772656ed0b7e4e",
+      "bytes": 11060
     },
     "../harness/prompts/testing.md": {
       "sha256": "05eecf49330adc5b3f9ee74763548180c8d3f205ce52dfb2a82806209f115ba6",

@@ -131,7 +131,13 @@ pub enum OverlayEvent {
 #[derive(Clone, Debug, Default)]
 struct SceneArchiveEntry {
     spec: Option<Value>,
-    frame: Option<OverlayBatch>,
+    frame: Option<OverlayEvent>,
+    seq: u64,
+}
+
+fn is_scene_clear(message: &Value) -> bool {
+    message.get("type").and_then(Value::as_str) == Some("scene.command")
+        && message.pointer("/command/_tag").and_then(Value::as_str) == Some("scene.clear")
 }
 
 /// The host-owned event bus: one channel per instance.
@@ -229,11 +235,12 @@ impl OverlayBus {
         if message.get("type").and_then(Value::as_str) == Some("scene.batch")
             && let Some(batch) = batch_from_message(&message)
         {
-            self.archive_batch(instance, &batch);
-            self.send(instance, OverlayEvent::Batch(batch));
+            if self.archive_batch(instance, &batch) {
+                self.send(instance, OverlayEvent::Batch(batch));
+            }
             return;
         }
-        self.archive_spec(instance, &message);
+        self.archive_scene(instance, &message);
         self.send(instance, OverlayEvent::Json(message));
     }
 
@@ -244,8 +251,9 @@ impl OverlayBus {
         }
     }
 
-    fn archive_spec(&self, instance: &str, message: &Value) {
-        if message.get("type").and_then(Value::as_str) != Some("scene.spec") {
+    fn archive_scene(&self, instance: &str, message: &Value) {
+        let clear = is_scene_clear(message);
+        if !clear && message.get("type").and_then(Value::as_str) != Some("scene.spec") {
             return;
         }
         let Some(scene_id) = message.get("sceneId").and_then(Value::as_str) else {
@@ -260,6 +268,10 @@ impl OverlayBus {
             .or_default()
             .entry(scene_id.to_string())
             .or_default();
+        if clear {
+            entry.frame = Some(OverlayEvent::Json(message.clone()));
+            return;
+        }
         let previous = entry
             .spec
             .as_ref()
@@ -268,70 +280,53 @@ impl OverlayBus {
         let next = message.get("generation").and_then(Value::as_u64);
         if previous.is_some() && previous != next {
             entry.frame = None;
+            entry.seq = 0;
         }
         entry.spec = Some(message.clone());
     }
 
-    fn archive_batch(&self, instance: &str, batch: &OverlayBatch) {
+    fn archive_batch(&self, instance: &str, batch: &OverlayBatch) -> bool {
         if batch.scene_id.is_empty() {
-            return;
+            return false;
         }
         let mut scenes = self.scenes.lock().expect("overlay scene mutex poisoned");
-        let entry = scenes
-            .entry(instance.to_string())
-            .or_default()
-            .entry(batch.scene_id.clone())
-            .or_default();
+        let Some(entry) = scenes
+            .get_mut(instance)
+            .and_then(|map| map.get_mut(&batch.scene_id))
+        else {
+            return false;
+        };
         let spec_generation = entry
             .spec
             .as_ref()
             .and_then(|spec| spec.get("generation"))
             .and_then(Value::as_u64);
-        if let Some(spec_generation) = spec_generation
-            && spec_generation != batch.generation
-        {
-            return;
+        // A reloaded client has the clear, but not the sequence of the batch it replaced.
+        if spec_generation != Some(batch.generation) || batch.seq < entry.seq {
+            return false;
         }
-        if entry.frame.is_none()
-            || entry
-                .frame
-                .as_ref()
-                .is_none_or(|previous| batch.seq >= previous.seq)
-        {
-            entry.frame = Some(batch.clone());
-        }
+        entry.seq = batch.seq;
+        entry.frame = Some(OverlayEvent::Batch(batch.clone()));
+        true
     }
 
-    /// The latest scene specs and frames of one instance in replay order.
-    pub fn scene_replay(&self, instance: &str) -> Vec<OverlayEvent> {
+    /// Replays each scene's spec before its most recent batch or clear.
+    pub fn scene_replay(&self, instance: &str, scene_id: Option<&str>) -> Vec<OverlayEvent> {
         let scenes = self.scenes.lock().expect("overlay scene mutex poisoned");
         let Some(entries) = scenes.get(instance) else {
             return Vec::new();
         };
         let mut out = Vec::new();
-        for entry in entries.values() {
+        for (id, entry) in entries {
+            if scene_id.is_some_and(|target| target != id) {
+                continue;
+            }
             if let Some(spec) = &entry.spec {
                 out.push(OverlayEvent::Json(spec.clone()));
             }
             if let Some(frame) = &entry.frame {
-                out.push(OverlayEvent::Batch(frame.clone()));
+                out.push(frame.clone());
             }
-        }
-        out
-    }
-
-    /// The latest spec and frame of one scene.
-    pub fn scene_replay_for(&self, instance: &str, scene_id: &str) -> Vec<OverlayEvent> {
-        let scenes = self.scenes.lock().expect("overlay scene mutex poisoned");
-        let Some(entry) = scenes.get(instance).and_then(|map| map.get(scene_id)) else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        if let Some(spec) = &entry.spec {
-            out.push(OverlayEvent::Json(spec.clone()));
-        }
-        if let Some(frame) = &entry.frame {
-            out.push(OverlayEvent::Batch(frame.clone()));
         }
         out
     }
@@ -1021,7 +1016,10 @@ async fn send_event(
     instance: &str,
 ) -> bool {
     match event {
-        OverlayEvent::Json(frame) => {
+        OverlayEvent::Json(mut frame) => {
+            if protocol == ClientProtocol::Runtime && is_scene_clear(&frame) {
+                frame["command"] = json!({ "op": "clear" });
+            }
             send_json_frames(socket, protocol, &frame, instance, false).await
         }
         OverlayEvent::Batch(batch) => {
@@ -1055,11 +1053,7 @@ async fn send_scene_replay(
     instance: &str,
     scene_id: Option<&str>,
 ) -> bool {
-    let frames = match scene_id {
-        Some(scene_id) => state.bus.scene_replay_for(instance, scene_id),
-        None => state.bus.scene_replay(instance),
-    };
-    for frame in frames {
+    for frame in state.bus.scene_replay(instance, scene_id) {
         if !send_event(socket, protocol, frame, instance).await {
             return false;
         }

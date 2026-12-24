@@ -1,3 +1,4 @@
+import type { SceneCommand as ProtocolSceneCommand, SceneSpec as ProtocolSceneSpec } from "../../goof-sdk/src/host-scene.generated.js";
 import {
   checkJsonValue,
   fail,
@@ -108,37 +109,7 @@ export interface VisualSceneSpec {
   readonly quality?: { readonly tier?: "auto" | QualityTier; readonly maxInstances?: number };
 }
 
-export type ProtocolSceneCommand =
-  | {
-      readonly _tag: "scene.spawn";
-      readonly id: string;
-      readonly kind: string;
-      readonly x: number;
-      readonly y: number;
-      readonly rotation?: number;
-      readonly scale?: number;
-    }
-  | {
-      readonly _tag: "scene.update";
-      readonly id: string;
-      readonly x?: number;
-      readonly y?: number;
-      readonly rotation?: number;
-      readonly scale?: number;
-    }
-  | { readonly _tag: "scene.remove"; readonly id: string }
-  | { readonly _tag: "scene.clear" }
-  | { readonly _tag: "scene.camera"; readonly x: number; readonly y: number; readonly zoom: number }
-  | { readonly _tag: "scene.effect"; readonly recipe: string; readonly seed: number };
-
-/** The host artifact contract spec; the overlay runtime normalizes it to a draw spec. */
-export interface ProtocolSceneSpec {
-  readonly sceneId: string;
-  readonly fingerprint: string;
-  readonly capacity: number;
-  readonly qualityTiers: readonly string[];
-  readonly initial: readonly ProtocolSceneCommand[];
-}
+export type { ProtocolSceneCommand, ProtocolSceneSpec };
 
 export type SceneSpec = VisualSceneSpec | ProtocolSceneSpec;
 

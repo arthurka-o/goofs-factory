@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { repoRoot, startDesktop } from "../lib/desktop.mjs";
 import { launchBrowser } from "../lib/browser.mjs";
@@ -158,11 +158,150 @@ function decodeBatchHeader(input) {
   };
 }
 
+async function checkScopedClear(desktop, browser) {
+  const goofId = "scene-clear";
+  const dir = join(desktop.profile, "workspace", "goofs", goofId);
+  cpSync(join(repoRoot, "goofs", SCENE_ID), dir, { recursive: true });
+  const manifest = JSON.parse(readFileSync(join(dir, "goof.json"), "utf8"));
+  manifest.id = goofId;
+  manifest.state = "probe.ts";
+  manifest.permissions = manifest.permissions.filter(p => p.action !== "scene.draw");
+  for (const id of ["stage", "scene-0"]) {
+    manifest.permissions.push({ action: "scene.draw", resource: "scene/" + id, effect: "allow" });
+  }
+  writeFileSync(join(dir, "goof.json"), JSON.stringify(manifest));
+  writeFileSync(join(dir, "view.tsx"), `
+    import { SceneCanvas, Stage } from "@goofs/overlay-primitives";
+    export default function View() {
+      return <Stage width={1920} height={1080}>
+        <SceneCanvas sceneId="stage" /><SceneCanvas sceneId="scene-0" />
+      </Stage>;
+    }`);
+  writeFileSync(join(dir, "logic.test.ts"), `export const scenarios = [{ id: "clear", steps: [
+    { atMs: 0, event: { type: "chat", message: { id: "m1", author: "test", body: "fill" } }, expect: [{ path: "result", equals: "accepted" }] },
+    { atMs: 1, event: { type: "chat", message: { id: "m2", author: "test", body: "clear" } }, expect: [{ path: "result", equals: "accepted" }] },
+  ] }];`);
+  writeFileSync(join(dir, "probe.ts"), `
+    export const stateContract = {
+      id: "scene-clear",
+      schema: { type: "object", additionalProperties: false, required: ["result"],
+        properties: { result: { type: "string", maxLength: 500 } } },
+    };`);
+  writeFileSync(join(dir, "panel.tsx"), `
+    import { ui } from "@goofs/goof-sdk";
+    export default function Panel() { return <ui.screen><ui.text value="Scene clear" /></ui.screen>; }`);
+  writeFileSync(join(dir, "logic.ts"), `
+    import { defineGoof } from "@goofs/goof-sdk";
+    import { sceneSpec, encodeBatch } from "./scene";
+    export default defineGoof({
+      name: "scene-clear",
+      initialState: { result: "" },
+      async run(ctx) {
+        let seq = 9;
+        let stageGeneration = 0;
+        for (;;) {
+          const e = await ctx.nextEvent();
+          if (!e) break;
+          if (e.type !== "chat") continue;
+          const input = e.message.body;
+          try {
+            if (input === "fill") {
+              if (seq === 9) {
+                await ctx.scene.batch("stage", encodeBatch("stage", 99, 100, 100, [], []));
+              }
+              seq++;
+              for (const sceneId of ["scene-0", "stage"]) {
+                const { generation } = await ctx.scene.draw({ sceneId, spec: sceneSpec(sceneId, "probe") });
+                if (sceneId === "stage") stageGeneration = generation;
+                const entity = { id: 1, x: sceneId === "stage" ? 600 : 1300, y: 540, red: 255, green: 150, blue: 30, alpha: 255, depth: 1 };
+                await ctx.scene.batch(sceneId, encodeBatch(sceneId, generation, seq, seq, [entity], []));
+              }
+            } else if (input === "stale") {
+              const entity = { id: 1, x: 600, y: 540, red: 255, green: 150, blue: 30, alpha: 255, depth: 1 };
+              await ctx.scene.batch("stage", encodeBatch("stage", stageGeneration, seq - 1, seq - 1, [entity], []));
+              await ctx.scene.batch("scene-0", encodeBatch("scene-0", stageGeneration, seq + 1, seq + 1, [entity], []));
+            } else if (input === "mismatch") {
+              await ctx.scene.draw({ sceneId: "stage", spec: sceneSpec("scene-0", "probe") });
+            } else if (input === "clear") {
+              await ctx.scene.emit({ sceneId: "stage", command: { op: "clear" } });
+            } else {
+              await ctx.scene.emit(JSON.parse(input));
+            }
+            await ctx.setState({ result: "accepted" });
+          } catch (error) {
+            await ctx.setState({ result: String(error) });
+          }
+        }
+      },
+    });`);
+  const validation = await desktop.rpc("goofs.validate", { goofId });
+  assert(validation.ok, "the typed scene fixture validates: " + JSON.stringify(validation.report?.diagnostics));
+  const scenario = await desktop.rpc("runner.scenario", { goofId });
+  assert(scenario.results[0]?.ok, "the simulator returns a usable generation: " + JSON.stringify(scenario.results[0]?.failures));
+  const { capability } = await desktop.rpc("instances.create", { goofId, id: goofId });
+  const target = { instanceId: goofId };
+  await desktop.rpc("instances.start", target);
+  const send = async input => {
+    const body = typeof input === "string" ? input : JSON.stringify(input);
+    await desktop.rpc("instances.event", { ...target, event: { type: "chat", message: { author: "test", body } } });
+    return (await desktop.rpc("instances.state", target)).state.result;
+  };
+  const url = desktop.ready.url + "/obs/" + goofId + "?key=" + capability;
+  const { page, errors } = await openOverlay(browser, url);
+  const checkCounts = (stage, label) => waitFor(() => page.evaluate(count => {
+    const summary = id => window.__GOOFS_OVERLAY__?.getSummary(id);
+    return summary("stage")?.drawnCount === count && summary("scene-0")?.drawnCount === 1;
+  }, stage), { label, timeout: 8000 });
+  const ws = await WsClient.connect(url.replace(/^http/, "ws").replace("/obs/", "/ws/obs/"));
+  try {
+    ws.send({ _tag: "hello", ticket: capability });
+    await ws.next(m => m._tag === "hello.ok", 5000, "scene probe hello");
+    assertEqual(await send("fill"), "accepted", "draw and batch reach both scenes");
+    await checkCounts(1, "a batch before the first spec cannot suppress the first valid frame");
+    assertEqual(await send("clear"), "accepted", "SDK clear reaches the host");
+    await checkCounts(0, "only the requested scene clears");
+    const clear = await ws.next(m => m._tag === "scene.command", 5000, "generated clear");
+    assertEqual(clear.command, { _tag: "scene.clear" }, "generated clients keep the tagged command");
+    await page.reload();
+    await checkCounts(0, "replay keeps the cleared scene empty");
+    assertEqual(await send("stale"), "accepted", "the runner sent an older frame and a newer sibling frame");
+    await page.waitForFunction(() => window.__GOOFS_OVERLAY__.getSummary("scene-0")?.seq === 11);
+    assertEqual(await page.evaluate(() => window.__GOOFS_OVERLAY__.getSummary("stage").drawnCount), 0,
+      "the older batch cannot resurrect cleared entities after reload");
+    assertEqual(await send("fill"), "accepted", "a newer batch replaces a clear");
+    await checkCounts(1, "the next batch draws again");
+    assert((await send("mismatch")).includes("does not match"), "draw cannot substitute a different scene in the spec");
+    assert((await send({ sceneId: "stage", scene_id: "scene-0", command: { op: "clear" } })).includes("disagree"), "conflicting aliases are rejected");
+    for (const command of [{ op: "clear", extra: true }, { op: "clear", seed: -1 }, { op: 1 },
+      { _tag: "scene.clear", sceneId: "scene-0" }, { _tag: "scene.clear", extra: 1 }]) {
+      assert((await send({ sceneId: "stage", command })).includes("goofs_invalid"), "invalid command: " + JSON.stringify(command));
+    }
+    assert((await send({ sceneId: "private", command: { op: "clear" } })).includes("not granted"), "clear needs a grant for its own scene");
+    await checkCounts(1, "rejected requests leave both scenes intact");
+    assertEqual(await send({ sceneId: "stage", command: { _tag: "scene.clear" } }), "accepted", "legacy tagged clear is accepted");
+    await checkCounts(0, "legacy clear reaches the same scene");
+    await page.evaluate(() => {
+      const canvas = document.getElementById("goofs-scene-canvas");
+      canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+      canvas.dispatchEvent(new Event("webglcontextrestored"));
+    });
+    await page.waitForFunction(() => window.__GOOFS_OVERLAY__.getSummary("stage").recoveries > 0);
+    await checkCounts(0, "context recovery respects the clear");
+    assertEqual(sceneHealthErrors(await page.evaluate(() => window.__GOOFS_OVERLAY__.getHealth())), [], "no rejected overlay frames");
+    assertEqual(errors, [], "the scene probe has no browser errors");
+  } finally {
+    ws.close();
+    await page.close();
+    await desktop.rpc("instances.stop", target);
+  }
+}
+
 export default async function run() {
   let desktop = await startDesktop();
   let browser;
   try {
     browser = await launchBrowser();
+    await checkScopedClear(desktop, browser);
 
     const emptySource = join(repoRoot, "e2e", "fixtures", "obs-stream-stop");
     const emptyDest = join(desktop.profile, "workspace", "goofs", "obs-stream-stop");

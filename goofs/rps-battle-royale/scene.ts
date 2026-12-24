@@ -1,4 +1,4 @@
-import type { GoofContext, JsonObject, SceneDrawRequest } from "@goofs/goof-sdk";
+import type { HostSceneSpec } from "@goofs/goof-sdk";
 
 import type { Unit, UnitKind } from "./state";
 import { ARENA_SIZE } from "./units";
@@ -67,15 +67,6 @@ export function sceneFingerprint(seed: string): string {
   return out;
 }
 
-/** The scene spec the host validates: id, fingerprint, capacity, tiers and initial commands. */
-export type HostSceneSpec = {
-  sceneId: string;
-  fingerprint: string;
-  capacity: number;
-  qualityTiers: string[];
-  initial: unknown[];
-};
-
 export function sceneSpec(sceneId: string, seed: string): HostSceneSpec {
   return {
     sceneId,
@@ -84,26 +75,6 @@ export function sceneSpec(sceneId: string, seed: string): HostSceneSpec {
     qualityTiers: ["high", "medium", "low"],
     initial: [],
   };
-}
-
-/** The host checks the spec against its own contract, not against the SDK preview type. */
-export function drawRequest(spec: HostSceneSpec): SceneDrawRequest {
-  return {
-    sceneId: spec.sceneId,
-    spec: spec as unknown as SceneDrawRequest["spec"],
-    generation: 1,
-  };
-}
-
-/** The host takes the binary batch beside the spec; the SDK names only draw and emit. */
-export type SceneBatchBinding = {
-  batch(sceneId: string, bytes: Uint8Array): Promise<unknown>;
-};
-
-export function sceneBatch<S extends JsonObject, C extends JsonObject>(
-  ctx: GoofContext<S, C>,
-): SceneBatchBinding {
-  return ctx.scene as unknown as SceneBatchBinding;
 }
 
 function writeHeader(
