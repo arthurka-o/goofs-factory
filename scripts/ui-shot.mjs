@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { copyProfile } from "./debug/desktop.mjs";
+import { assertWorkProfile, copyProfile, defaultProfileDir } from "./debug/desktop.mjs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -123,8 +123,9 @@ export function runCli(rawArgs = process.argv.slice(2)) {
   }
   const scratchRoot = existsSync("/tmp/opencode") ? "/tmp/opencode/ui-shots" : join(tmpdir(), "goofs-ui-shots");
   const outDir = resolve(option("out", join(scratchRoot, "latest")));
-  const sourceProfile = resolve(option("profile", join(homedir(), ".local", "share", "goofs-factory")));
+  const sourceProfile = resolve(option("profile", defaultProfileDir()));
   const workProfile = resolve(option("work-profile", join(scratchRoot, "profile")));
+  assertWorkProfile(workProfile, sourceProfile);
   const port = option("port", "41099");
   const size = option("size", "1280x800");
   const studioGoof = option("studio-goof", "Chat Chaos Meter");

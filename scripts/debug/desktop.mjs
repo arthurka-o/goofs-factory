@@ -1,6 +1,6 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { repoRoot, startDesktop } from "../../e2e/lib/desktop.mjs";
 import { freePort, tempDir } from "../../e2e/lib/util.mjs";
 import { redactEnv, redactValue, serviceSecrets } from "./redact.mjs";
@@ -8,7 +8,38 @@ import { redactEnv, redactValue, serviceSecrets } from "./redact.mjs";
 export { repoRoot };
 
 export function defaultProfileDir() {
+  if (process.platform === "win32") return join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "Goofs Factory");
   return join(homedir(), ".local", "share", "goofs-factory");
+}
+
+function canonical(path) {
+  try {
+    return realpathSync.native(path);
+  } catch (error) {
+    if (error.code !== "ENOENT" || dirname(path) === path) throw error;
+    return join(canonical(dirname(path)), basename(path));
+  }
+}
+
+function contains(parent, child) {
+  const part = relative(parent, child);
+  return !isAbsolute(part) && part !== ".." && !part.startsWith(".." + sep);
+}
+
+export function assertWorkProfile(dir, source) {
+  const homeData = join(homedir(), ".local", "share");
+  const protectedPaths = [defaultProfileDir()];
+  for (const data of new Set([homeData, process.env.XDG_DATA_HOME || homeData])) {
+    protectedPaths.push(join(data, "goofs-factory"), join(data, "goofs-factory-beta", "profile"));
+  }
+  if (source) protectedPaths.push(source);
+  const work = canonical(resolve(dir));
+  for (const path of protectedPaths) {
+    const live = canonical(resolve(path));
+    if (contains(live, work) || contains(work, live)) {
+      throw new Error("refusing to launch a test desktop on the live profile; use --profile copy or a separate directory");
+    }
+  }
 }
 
 export function defaultLogPath() {
@@ -17,8 +48,9 @@ export function defaultLogPath() {
 }
 
 export function copyProfile(source, dir) {
-  const diagnosticsDir = resolve(source, "diagnostics");
-  cpSync(source, dir, {
+  const root = realpathSync.native(source);
+  const diagnosticsDir = join(root, "diagnostics");
+  cpSync(root, dir, {
     recursive: true,
     verbatimSymlinks: true,
     filter: (entry) => resolve(entry) !== diagnosticsDir,
@@ -41,9 +73,7 @@ export function prepareProfile(mode, options = {}) {
     return { dir, owned: true, mode: "copy" };
   }
   const dir = resolve(value);
-  if (dir === resolve(defaultProfileDir())) {
-    throw new Error("refusing to launch a test desktop on the live profile; use --profile copy or a separate directory");
-  }
+  assertWorkProfile(dir);
   mkdirSync(dir, { recursive: true });
   return { dir, owned: false, mode: "dir" };
 }

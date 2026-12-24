@@ -545,6 +545,28 @@ async function caseRedactionAndCleanup() {
       assert((refused.stderr + refused.stdout).includes("refusing to launch a test desktop on the live profile"), "the refusal names the live profile guard");
       assert(treeOf(live) === before, "a refused launch leaves the live profile untouched");
     }
+
+    const xdg = join(home, "xdg");
+    const beta = join(xdg, "goofs-factory-beta", "profile");
+    mkdirSync(beta, { recursive: true });
+    writeFileSync(join(beta, "marker.txt"), "untouched");
+    const alias = join(home, "beta-alias");
+    symlinkSync(beta, alias, "junction");
+    const env = { HOME: home, XDG_DATA_HOME: xdg };
+    for (const dir of [beta, alias, join(alias, "scratch"), join(xdg, "goofs-factory"),
+      join(home, ".local", "share", "goofs-factory-beta", "profile")]) {
+      const result = runDebug(["rpc", "ping", "--profile", dir], { env });
+      assert(result.status !== 0 && result.stderr.includes("refusing to launch"), "refuse packaged or aliased profile: " + dir);
+    }
+    for (const work of [join(xdg, "goofs-factory-beta"), copy, join(copy, "scratch")]) {
+      const result = spawnSync(process.execPath, [join(repoRoot, "scripts/ui-shot.mjs"),
+        "--profile", copy, "--work-profile", work, "--refresh-profile", "--out", join(home, "shots")],
+        { env: { ...process.env, ...env, GOOFS_UI_SHOT_NO_BUILD: "1" }, encoding: "utf8", timeout: 5000 });
+      assert(result.status !== 0 && result.stderr.includes("refusing to launch"), "guard before refreshing a screenshot profile");
+    }
+    assert(readFileSync(join(copy, "marker.txt"), "utf8") === "untouched", "refresh preserves the source profile");
+    assert(readdirSync(beta).join() === "marker.txt" && !existsSync(join(xdg, "goofs-factory")),
+      "debug leaves packaged profiles untouched");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
