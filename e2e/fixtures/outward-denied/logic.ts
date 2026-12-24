@@ -18,6 +18,12 @@ export default defineGoof<State>({
       if (!event) break;
       if (event.type !== "custom") continue;
       const state = hydrate(ctx.state);
+      if (event.name === "twitch.cheer" || event.name === "twitch.raid" || event.name === "twitch.gift") {
+        const data = event.payload as Record<string, JsonValue>;
+        state.observed = [data.userName, data.amount, data.bits ?? data.viewers ?? data.total].join(":");
+        await ctx.setState({ ...state });
+        continue;
+      }
       if (event.name.startsWith("obs.")) {
         state.observed = event.name;
         await ctx.setState({ ...state });

@@ -710,6 +710,8 @@ pub fn host_event_from_sdk(value: &Value, at_ms: i64) -> Result<HostEvent, Scena
                 .trim_start_matches("twitch.")
                 .to_owned();
             let mut payload = value["payload"].clone();
+            crate::integrations::twitch::TwitchEventKind::normalize_scenario(&kind, &mut payload)
+                .map_err(|message| ScenarioError::new("goofs_scenario_event", message))?;
             if let Some(fields) = payload.as_object_mut() {
                 fields.entry("atMs").or_insert(json!(at_ms));
                 fields

@@ -32,6 +32,68 @@ impl TwitchEventKind {
         }
     }
 
+    fn count_field(self) -> Option<&'static str> {
+        match self {
+            Self::Cheer => Some("bits"),
+            Self::Raid => Some("viewers"),
+            Self::Gift => Some("total"),
+            _ => None,
+        }
+    }
+
+    fn user_field(self) -> &'static str {
+        if self == Self::Raid { "from" } else { "user" }
+    }
+
+    pub(crate) fn normalize_scenario(name: &str, payload: &mut Value) -> Result<(), String> {
+        let Some(kind) = Self::activities().find(|kind| kind.wire() == name) else {
+            return Ok(());
+        };
+        if !payload.is_object() {
+            return Err(format!("twitch.{name} needs a payload object"));
+        }
+        let mut alias = |key: &str, other: &str, fallback: Value| {
+            let value = match (payload.get(key), payload.get(other)) {
+                (Some(a), Some(b)) if a != b => {
+                    return Err(format!("twitch.{name}: {key} and {other} disagree"));
+                }
+                (Some(v), _) | (_, Some(v)) => v.clone(),
+                _ => fallback,
+            };
+            payload[key] = value.clone();
+            payload[other] = value;
+            Ok(())
+        };
+        if let Some(field) = kind.count_field() {
+            alias(field, "amount", json!(0))?;
+        }
+        if matches!(
+            kind,
+            Self::Subscription
+                | Self::Raid
+                | Self::Cheer
+                | Self::Gift
+                | Self::Redemption
+                | Self::Follow
+        ) {
+            alias(kind.user_field(), "userName", json!(""))?;
+        }
+        if kind.count_field().is_some()
+            && !payload["amount"].as_i64().is_some_and(|count| count >= 0)
+        {
+            return Err(format!(
+                "twitch.{name}: amount must be a nonnegative integer"
+            ));
+        }
+        if payload
+            .get("userName")
+            .is_some_and(|value| !value.is_string())
+        {
+            return Err(format!("twitch.{name}: userName must be text"));
+        }
+        Ok(())
+    }
+
     pub(crate) fn activities() -> impl Iterator<Item = Self> {
         Self::ALL
             .into_iter()
@@ -74,18 +136,18 @@ fn normalized(raw: &str) -> String {
 impl TwitchEvent {
     pub(crate) fn for_host(&self, at_ms: i64, id_prefix: &str) -> (TwitchEventKind, Value) {
         use TwitchEventKind as Kind;
-        let (kind, user, amount): (_, &str, _) = match self {
-            Self::ChatMessage { user, .. } => (Kind::ChatMessage, user, 0),
-            Self::Subscription { user, .. } => (Kind::Subscription, user, 0),
-            Self::Raid { from, viewers, .. } => (Kind::Raid, from, *viewers),
-            Self::Cheer { user, bits, .. } => (Kind::Cheer, user, *bits),
-            Self::Redemption { user, .. } => (Kind::Redemption, user, 0),
-            Self::StreamOnline { .. } => (Kind::StreamOnline, "", 0),
-            Self::StreamOffline { .. } => (Kind::StreamOffline, "", 0),
-            Self::Follow { user, .. } => (Kind::Follow, user, 0),
-            Self::Gift { user, total, .. } => (Kind::Gift, user, *total),
-            Self::Poll { .. } => (Kind::Poll, "", 0),
-            Self::Prediction { .. } => (Kind::Prediction, "", 0),
+        let kind = match self {
+            Self::ChatMessage { .. } => Kind::ChatMessage,
+            Self::Subscription { .. } => Kind::Subscription,
+            Self::Raid { .. } => Kind::Raid,
+            Self::Cheer { .. } => Kind::Cheer,
+            Self::Redemption { .. } => Kind::Redemption,
+            Self::StreamOnline { .. } => Kind::StreamOnline,
+            Self::StreamOffline { .. } => Kind::StreamOffline,
+            Self::Follow { .. } => Kind::Follow,
+            Self::Gift { .. } => Kind::Gift,
+            Self::Poll { .. } => Kind::Poll,
+            Self::Prediction { .. } => Kind::Prediction,
         };
         let mut payload = json!(self);
         let id = payload
@@ -95,8 +157,12 @@ impl TwitchEvent {
             .filter(|id| !id.is_empty())
             .map(str::to_owned)
             .unwrap_or_else(|| format!("{id_prefix}{}", uuid::Uuid::new_v4()));
-        payload["userName"] = json!(user);
-        payload["amount"] = json!(amount);
+        payload["userName"] = json!(payload[kind.user_field()].as_str().unwrap_or_default());
+        payload["amount"] = json!(
+            kind.count_field()
+                .and_then(|field| payload[field].as_i64())
+                .unwrap_or_default()
+        );
         payload["id"] = json!(id);
         payload["atMs"] = json!(at_ms);
         (kind, payload)
