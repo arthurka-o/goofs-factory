@@ -473,22 +473,6 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
     out
 }
 
-fn tts_ready(integrations: &crate::rune_ui::model::Integrations) -> bool {
-    match integrations.tts.mode.as_str() {
-        "local" => integrations.tts_local.active_model.is_some(),
-        "byok" => integrations.tts.key_set,
-        _ => integrations.server.connected,
-    }
-}
-
-fn llm_ready(integrations: &crate::rune_ui::model::Integrations) -> bool {
-    if integrations.llm.mode.eq_ignore_ascii_case("managed") {
-        integrations.server.connected
-    } else {
-        integrations.llm.key_set
-    }
-}
-
 fn integration_rows(state: &Ui) -> Vec<(&'static str, bool, SettingsPage)> {
     let integrations = &state.snapshot.integrations;
     vec![
@@ -500,10 +484,10 @@ fn integration_rows(state: &Ui) -> Vec<(&'static str, bool, SettingsPage)> {
         ),
         (
             tr("AI service"),
-            llm_ready(integrations),
+            integrations.llm_ready(),
             SettingsPage::Models,
         ),
-        ("TTS", tts_ready(integrations), SettingsPage::Tts),
+        ("TTS", integrations.tts_ready(), SettingsPage::Tts),
         (tr("Local service"), true, SettingsPage::Service),
     ]
 }

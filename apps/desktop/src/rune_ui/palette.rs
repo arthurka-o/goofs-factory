@@ -406,6 +406,9 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
                         .unwrap_or(tr("no model installed"))],
                 ),
                 "byok" => message("Integration · API key {}", &[&integrations.tts.vendor]),
+                _ if integrations.tts_setup == crate::integrations::tts::Setup::ChooseEngine => {
+                    tr("Choose a voice engine").to_string()
+                }
                 _ => tr("Integration · managed gateway").to_string(),
             },
         ),

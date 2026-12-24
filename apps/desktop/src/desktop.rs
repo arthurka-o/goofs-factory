@@ -3925,11 +3925,18 @@ fn speak_tts_with(core: &AppCore, usage: &UsageLedger, params: &Value) -> GoofRe
         return Err(GoofError::new("invalid_request", "text must not be empty").with_path("text"));
     }
     let chars = text.chars().count() as f64;
-    let mode = integration_mode(core, "integration.tts.mode", params);
-    if mode.eq_ignore_ascii_case("local") {
+    use crate::integrations::tts;
+    let mode = tts::selected_mode(core.storage(), param_text(params, &["mode", "source"]));
+    if mode == "local" {
         return speak_local_tts(core, usage, &text, params);
     }
-    let managed = mode.eq_ignore_ascii_case("managed");
+    let managed = mode == "managed";
+    if managed && !tts::managed_supported() {
+        return Err(GoofError::new(
+            "not_configured",
+            "Managed speech is unavailable in the beta. Choose Local or API key in Settings > TTS.",
+        ));
+    }
     let (usage_vendor, usage_account, vendor_kind, vendor_account): (
         String,
         String,
@@ -3938,22 +3945,14 @@ fn speak_tts_with(core: &AppCore, usage: &UsageLedger, params: &Value) -> GoofRe
     ) = if managed {
         ("managed".to_string(), "managed".to_string(), None, None)
     } else {
-        let setting_vendor = core
-            .storage()
-            .setting("integration.tts.vendor")
-            .ok()
-            .flatten();
+        let setting_vendor = core.storage().setting(tts::KEY_VENDOR).ok().flatten();
         let kind = parse_tts_vendor_kind(
             param_text(params, &["vendor", "vendorKind", "kind"])
                 .as_deref()
                 .or(setting_vendor.as_deref())
                 .or(env_text(&["GOOFS_TEST_TTS_VENDOR"]).as_deref()),
         )?;
-        let setting_account = core
-            .storage()
-            .setting("integration.tts.account")
-            .ok()
-            .flatten();
+        let setting_account = core.storage().setting(tts::KEY_ACCOUNT).ok().flatten();
         let account = param_text(params, &["account", "byokAccount"])
             .or(setting_account)
             .unwrap_or_else(|| DEFAULT_BYOK_ACCOUNT.to_string());
@@ -4521,7 +4520,7 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
             Ok(json!({
                 "engineReady": crate::integrations::local_tts::engine_ready(root),
                 "activeModel": active,
-                "mode": core.storage().setting("integration.tts.mode").ok().flatten().unwrap_or_else(|| "managed".to_string()),
+                "mode": crate::integrations::tts::selected_mode(core.storage(), None),
                 "models": models,
             }))
         });

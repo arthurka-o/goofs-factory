@@ -40,9 +40,8 @@ pub const KEY_OBS_MODE: &str = "integration.obs.write_mode";
 pub const KEY_LLM_MODE: &str = "integration.llm.mode";
 pub const KEY_LLM_ACCOUNT: &str = "integration.llm.account";
 pub const KEY_LLM_BUDGET: &str = "integration.llm.budget";
-pub const KEY_TTS_MODE: &str = "integration.tts.mode";
-pub const KEY_TTS_VENDOR: &str = "integration.tts.vendor";
-pub const KEY_TTS_ACCOUNT: &str = "integration.tts.account";
+pub use crate::integrations::local_tts::KEY_TTS_MODE;
+pub(crate) use crate::integrations::tts::KEY_VENDOR as KEY_TTS_VENDOR;
 pub const KEY_TTS_BUDGET: &str = "integration.tts.budget";
 pub const KEY_SERVER_URL: &str = "integration.server.url";
 pub const KEY_SERVER_MODE: &str = crate::integrations::SERVER_MODE_SETTING;
@@ -603,8 +602,23 @@ pub struct Integrations {
     pub service: ServiceRow,
     pub llm: ModelRow,
     pub tts: ModelRow,
+    pub(crate) tts_setup: crate::integrations::tts::Setup,
     pub tts_local: TtsLocalRow,
     pub usage: Vec<UsageRow>,
+}
+
+impl Integrations {
+    pub fn tts_ready(&self) -> bool {
+        self.tts_setup == crate::integrations::tts::Setup::Ready
+    }
+
+    pub fn llm_ready(&self) -> bool {
+        if self.llm.mode.eq_ignore_ascii_case("managed") {
+            self.server.connected
+        } else {
+            self.llm.key_set
+        }
+    }
 }
 
 /// One snapshot of the core the window renders.
@@ -1256,12 +1270,10 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
     let llm_model = crate::integrations::llm::LlmVendor::MiniMax
         .default_model()
         .to_string();
-    let tts_vendor = setting_or(ctx, KEY_TTS_VENDOR, crate::integrations::DEFAULT_TTS_VENDOR);
-    let tts_account = setting_or(
-        ctx,
-        KEY_TTS_ACCOUNT,
-        crate::integrations::DEFAULT_BYOK_ACCOUNT,
-    );
+    let speech = crate::integrations::tts::Selection::read(&ctx.storage, &ctx.paths.root);
+    let tts_setup = speech.setup(ctx.secrets.as_ref(), Some(server.connected));
+    let tts_vendor = speech.vendor;
+    let tts_account = speech.account;
     let llm_spent = ctx
         .storage
         .settled_usage(&llm_vendor, &llm_account)
@@ -1309,8 +1321,7 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
     };
     let local_root = &ctx.paths.root;
     let engine_ready = crate::integrations::local_tts::engine_ready(local_root);
-    let active_spec =
-        crate::integrations::local_tts::resolve_active_model(&ctx.storage, local_root, None).ok();
+    let active_spec = speech.active;
     let active_id = active_spec.map(|spec| spec.id.to_string());
     let active_name = active_spec.map(|spec| spec.name.to_string());
     let catalog = crate::integrations::local_tts::TTS_CATALOG
@@ -1371,9 +1382,14 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
             budget: setting_f64(ctx, KEY_LLM_BUDGET, 0.0),
             spent: llm_spent,
         },
+        tts_setup,
         tts: ModelRow {
-            mode: setting_or(ctx, KEY_TTS_MODE, "managed"),
-            key_set: key_set(&tts_vendor, &tts_account),
+            mode: speech.mode.to_string(),
+            key_set: if speech.mode == "byok" {
+                tts_setup == crate::integrations::tts::Setup::Ready
+            } else {
+                key_set(&tts_vendor, &tts_account)
+            },
             vendor: tts_vendor.clone(),
             model: String::new(),
             account: tts_account.clone(),

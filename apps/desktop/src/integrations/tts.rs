@@ -19,6 +19,100 @@ use crate::integrations::support::{
 };
 use crate::integrations::usage::{UsageError, UsageEstimate, UsageLedger, count_chars};
 
+pub(crate) const KEY_VENDOR: &str = "integration.tts.vendor";
+pub(crate) const KEY_ACCOUNT: &str = "integration.tts.account";
+
+pub(crate) fn managed_supported() -> bool {
+    super::server::beta_url().is_none()
+}
+
+pub(crate) fn selected_mode(
+    storage: &crate::storage::Storage,
+    requested: Option<String>,
+) -> &'static str {
+    let mode = requested
+        .or_else(|| {
+            storage
+                .setting(super::local_tts::KEY_TTS_MODE)
+                .ok()
+                .flatten()
+        })
+        .unwrap_or_default();
+    if mode.eq_ignore_ascii_case("local") {
+        "local"
+    } else if mode.is_empty() || mode.eq_ignore_ascii_case("managed") {
+        "managed"
+    } else {
+        "byok"
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Setup {
+    #[default]
+    ChooseEngine,
+    InstallVoice,
+    AddKey,
+    SignIn,
+    Ready,
+}
+
+pub(crate) struct Selection {
+    pub mode: &'static str,
+    pub vendor: String,
+    pub account: String,
+    pub active: Option<&'static super::TtsModelSpec>,
+}
+
+impl Selection {
+    pub fn read(storage: &crate::storage::Storage, root: &std::path::Path) -> Self {
+        let setting = |key, fallback: &str| {
+            storage
+                .setting(key)
+                .ok()
+                .flatten()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| fallback.to_string())
+        };
+        Self {
+            mode: selected_mode(storage, None),
+            vendor: setting(KEY_VENDOR, super::DEFAULT_TTS_VENDOR),
+            account: setting(KEY_ACCOUNT, super::DEFAULT_BYOK_ACCOUNT),
+            active: super::local_tts::resolve_active_model(storage, root, None).ok(),
+        }
+    }
+
+    pub fn setup(&self, secrets: &dyn SecretStore, connected: Option<bool>) -> Setup {
+        let present = |key: &str| {
+            secrets
+                .get(key)
+                .ok()
+                .flatten()
+                .is_some_and(|s| !s.is_empty())
+        };
+        match self.mode {
+            "managed" if !managed_supported() => Setup::ChooseEngine,
+            "managed"
+                if !connected.unwrap_or_else(|| present(&super::ServerClient::session_key())) =>
+            {
+                Setup::SignIn
+            }
+            "local" if self.active.is_none() => Setup::InstallVoice,
+            "byok" if !present(&self.vendor_key()) => Setup::AddKey,
+            _ => Setup::Ready,
+        }
+    }
+
+    fn vendor_key(&self) -> String {
+        secret_key(
+            "goofs/byok",
+            &format!("{}/{}", self.vendor, self.account),
+            "key",
+        )
+    }
+}
+
 /// Longest text one managed gateway call accepts.
 const GATEWAY_TEXT_CHARS: usize = 1024;
 /// Longest text one vendor call accepts.

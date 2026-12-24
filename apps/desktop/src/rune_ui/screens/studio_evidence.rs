@@ -321,31 +321,11 @@ pub(super) fn readiness(state: &Ui, pal: &Pal, goof: &GoofRow, visual: bool) -> 
             ));
         }
     }
-    for (name, model, page, label) in [
-        (
-            "tts",
-            &services.tts,
-            SettingsPage::Tts,
-            tr("Open voice settings"),
-        ),
-        (
-            "llm",
-            &services.llm,
-            SettingsPage::Models,
-            tr("Open AI settings"),
-        ),
-    ] {
-        if !needs(name) {
-            continue;
-        }
-        let configured = match model.mode.as_str() {
-            "byok" => model.key_set,
-            "local" => services.tts_local.engine_ready && services.tts_local.active_model.is_some(),
-            _ => services.server.connected,
-        };
-        if !configured {
-            out = out.child(settings(pal, label, page));
-        }
+    if needs("tts") && !services.tts_ready() {
+        out = out.child(settings(pal, tr("Open voice settings"), SettingsPage::Tts));
+    }
+    if needs("llm") && !services.llm_ready() {
+        out = out.child(settings(pal, tr("Open AI settings"), SettingsPage::Models));
     }
     if visual
         && state
