@@ -25,6 +25,7 @@ export const scenarios = [
           { path: "total", equals: 1 },
           { path: "supporters", equals: ["ana"] },
           { path: "events[0].kind", equals: "subscription" },
+          { path: "events[0].amount", equals: 0 },
           { path: "events[0].user", equals: "ana" },
         ],
       },

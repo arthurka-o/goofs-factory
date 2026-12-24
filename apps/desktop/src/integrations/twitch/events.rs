@@ -41,8 +41,25 @@ impl TwitchEventKind {
         }
     }
 
-    fn user_field(self) -> &'static str {
-        if self == Self::Raid { "from" } else { "user" }
+    fn user_field(self) -> Option<&'static str> {
+        match self {
+            Self::Raid => Some("from"),
+            Self::StreamOnline | Self::StreamOffline | Self::Poll | Self::Prediction => None,
+            _ => Some("user"),
+        }
+    }
+
+    fn project_activity(self, payload: &mut Value) {
+        payload["userName"] = json!(
+            self.user_field()
+                .and_then(|k| payload[k].as_str())
+                .unwrap_or_default()
+        );
+        payload["amount"] = json!(
+            self.count_field()
+                .and_then(|k| payload[k].as_i64())
+                .unwrap_or_default()
+        );
     }
 
     pub(crate) fn normalize_scenario(name: &str, payload: &mut Value) -> Result<(), String> {
@@ -53,44 +70,32 @@ impl TwitchEventKind {
             return Err(format!("twitch.{name} needs a payload object"));
         }
         let mut alias = |key: &str, other: &str, fallback: Value| {
-            let value = match (payload.get(key), payload.get(other)) {
+            payload[key] = match (payload.get(key), payload.get(other)) {
                 (Some(a), Some(b)) if a != b => {
                     return Err(format!("twitch.{name}: {key} and {other} disagree"));
                 }
                 (Some(v), _) | (_, Some(v)) => v.clone(),
                 _ => fallback,
             };
-            payload[key] = value.clone();
-            payload[other] = value;
             Ok(())
         };
         if let Some(field) = kind.count_field() {
             alias(field, "amount", json!(0))?;
         }
-        if matches!(
-            kind,
-            Self::Subscription
-                | Self::Raid
-                | Self::Cheer
-                | Self::Gift
-                | Self::Redemption
-                | Self::Follow
-        ) {
-            alias(kind.user_field(), "userName", json!(""))?;
+        if let Some(field) = kind.user_field() {
+            alias(field, "userName", json!(""))?;
+            if !payload[field].is_string() {
+                return Err(format!("twitch.{name}: userName must be text"));
+            }
         }
-        if kind.count_field().is_some()
-            && !payload["amount"].as_i64().is_some_and(|count| count >= 0)
+        if let Some(field) = kind.count_field()
+            && !payload[field].as_i64().is_some_and(|count| count >= 0)
         {
             return Err(format!(
                 "twitch.{name}: amount must be a nonnegative integer"
             ));
         }
-        if payload
-            .get("userName")
-            .is_some_and(|value| !value.is_string())
-        {
-            return Err(format!("twitch.{name}: userName must be text"));
-        }
+        kind.project_activity(payload);
         Ok(())
     }
 
@@ -157,12 +162,7 @@ impl TwitchEvent {
             .filter(|id| !id.is_empty())
             .map(str::to_owned)
             .unwrap_or_else(|| format!("{id_prefix}{}", uuid::Uuid::new_v4()));
-        payload["userName"] = json!(payload[kind.user_field()].as_str().unwrap_or_default());
-        payload["amount"] = json!(
-            kind.count_field()
-                .and_then(|field| payload[field].as_i64())
-                .unwrap_or_default()
-        );
+        kind.project_activity(&mut payload);
         payload["id"] = json!(id);
         payload["atMs"] = json!(at_ms);
         (kind, payload)
