@@ -48,7 +48,7 @@ pub fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
         .h_full()
         .min_w(0.0)
         .fill(pal.bg_base)
-        .child(titlebar(state, &pal, layout));
+        .child(titlebar(state, &pal, layout, cx.chrome_insets()));
     if layout.shows_sidebar() {
         root = root.child(
             row()
@@ -115,7 +115,8 @@ pub fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
     super::feedback::overlay(root, state, &pal, win_w, win_h)
 }
 
-fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
+fn titlebar(state: &Ui, pal: &Pal, layout: Layout, chrome: rune::ChromeInsets) -> El {
+    let available = layout.width - chrome.leading - chrome.trailing;
     let search_text = if layout.narrow() {
         tr("Search")
     } else {
@@ -136,7 +137,7 @@ fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
         .press(pal.pressed)
         .clickable(pal, tr("Search goofs and commands"))
         .on_press(|s: &mut Ui| s.open_palette());
-    if beta && layout.width < 520. {
+    if beta && available < 520. {
         search = search.w(32.).justify_center();
     } else {
         search = search
@@ -191,7 +192,9 @@ fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
         .w_full()
         .min_w(0.0)
         .h(titlebar_height())
-        .px(12.0)
+        .window_drag()
+        .pl(12.0 + chrome.leading)
+        .pr(12.0 + chrome.trailing)
         .gap(8.0)
         .items_center()
         .fill(pal.bg_deep);

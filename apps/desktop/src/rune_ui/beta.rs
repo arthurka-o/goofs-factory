@@ -305,5 +305,11 @@ pub(super) fn view(state: &Ui, pal: &Pal, width: f32) -> El {
         .items_center()
         .justify_center()
         .fill(pal.bg_base)
+        .child(
+            el().absolute(0., 0.)
+                .w_full()
+                .h(super::app::titlebar_height())
+                .window_drag(),
+        )
         .child(panel)
 }

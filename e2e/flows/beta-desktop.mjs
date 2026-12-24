@@ -99,6 +99,7 @@ export default async function run() {
     };
     const ready = () => screen("activated desktop", s => s.account.connected && !s.texts.includes("Checking beta access…"));
     await start();
+    assert((await desktop.rpc("ui.dragTitlebar")).drag, "dragging the sign-in titlebar requests a window move");
     await click("Русский");
     await text("Подключить Twitch");
     assert(await desktop.rpc("ui.copyText", { target: "Закрытая бета-версия" }), "select and copy Cyrillic prose");

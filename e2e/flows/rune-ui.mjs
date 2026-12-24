@@ -92,6 +92,7 @@ export default async function run() {
     await desktop.rpc("settings.set", { key: "ui.shortcut.quit", value: "mod+x" });
     const initial = await desktop.rpc("ui.start");
     assert(initial.screen === "Dashboard" && initial.palette === false, "the headless Rune UI starts on the dashboard");
+    assert((await desktop.rpc("ui.dragTitlebar")).drag, "dragging the dashboard titlebar requests a window move");
 
     const snapshot = async (waitMs = 120) => desktop.rpc("ui.snapshot", { waitMs });
     const waitSnapshot = (predicate, label, timeout = 12000) =>

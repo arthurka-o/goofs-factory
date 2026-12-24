@@ -31,6 +31,9 @@ enum Request {
         key: String,
         reply: Sender<Result<Value, String>>,
     },
+    DragTitlebar {
+        reply: Sender<Result<Value, String>>,
+    },
     Click {
         target: String,
         reply: Sender<Result<Value, String>>,
@@ -157,6 +160,19 @@ pub fn start(
                     Ok(Request::Key { key, reply }) => {
                         let outcome = press_key(&mut rt, &key).map(|()| snapshot(&mut rt, 10));
                         let _ = reply.send(outcome);
+                    }
+                    Ok(Request::DragTitlebar { reply }) => {
+                        let y = super::app::titlebar_height() / 2.;
+                        rt.pointer_move(8., y);
+                        rt.pointer_down(8., y);
+                        let press = rt.take_titlebar_action();
+                        // Linux defers the drag until the pointer moves past the threshold.
+                        rt.pointer_move(28., y);
+                        let action = press.or(rt.take_titlebar_action());
+                        rt.pointer_up(28., y);
+                        let _ = reply.send(Ok(json!({
+                            "drag": action == Some(rune::TitlebarAction::Drag),
+                        })));
                     }
                     Ok(Request::Click { target, reply }) => {
                         let outcome =
@@ -1007,6 +1023,17 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
                 .as_ref()
                 .ok_or_else(|| RpcError::new("not_configured", "start the headless UI first"))?;
             ui.key(key)
+                .map_err(|error| RpcError::new("ui_error", error))
+        });
+    }
+    {
+        let handle = handle.clone();
+        registry.register("ui.dragTitlebar", move |_| {
+            let guard = handle.lock().expect("headless ui lock");
+            let ui = guard
+                .as_ref()
+                .ok_or_else(|| RpcError::new("not_configured", "start the headless UI first"))?;
+            ui.request(|reply| Request::DragTitlebar { reply })
                 .map_err(|error| RpcError::new("ui_error", error))
         });
     }
