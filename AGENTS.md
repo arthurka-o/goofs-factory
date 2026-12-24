@@ -2,7 +2,7 @@
 
 Open-source desktop app for streamer goofs. Verify current behavior in the implementation,
 its callers and the relevant `e2e/flows/` scenario. Resolve conflicts in favor of the code.
-Start with `apps/desktop/src/desktop.rs` for wiring and `packages/protocol/src/` for shared contracts.
+Use `apps/desktop/AGENTS.md` for desktop entry points and `packages/protocol/src/` for shared contracts.
 Implement only the scope of the current task.
 
 ## Feature review
