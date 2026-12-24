@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import postgres from "postgres";
 import { startServer } from "../lib/server.mjs";
 import { startPostgres } from "../lib/postgres.mjs";
 import { startDesktop } from "../lib/desktop.mjs";
@@ -16,6 +17,9 @@ export default async function run() {
   let activated = false, redirects = 0, checks = 0, refreshes = 0, logouts = 0;
   let nextFailure = 307;
   const reports = [];
+  const errors = [];
+  let failProvider = false;
+  let rejectErrors = true;
   const server = createServer(async (req, res) => {
     const reply = (status, data = {}) => {
       res.writeHead(status, { "content-type": "application/json" });
@@ -37,6 +41,11 @@ export default async function run() {
     }
     if (req.method !== "POST") return reply(405);
     if (req.url === "/v1/beta/reports") {
+      if (body.kind === "error") {
+        assertEqual(auth, "Bearer beta-session", "automatic report uses the signed-in session");
+        errors.push(body);
+        return reply(rejectErrors ? 503 : 200, { reportId: body.reportId });
+      }
       if (auth !== (body.kind === "crash" ? "Bearer beta-session" : "Bearer rotated")) return reply(401);
       reports.push(body);
       if (reports.length === 1) return reply(503);
@@ -60,6 +69,7 @@ export default async function run() {
       return reply(200, { ...session, sessionToken: "rotated", refreshToken: "rotated-refresh" });
     }
     if (req.url === "/v1/gateway/llm/complete") {
+      if (failProvider) return reply(429, { tag: "quota_exceeded", message: "private provider detail", retryable: false, charged: false });
       if (auth !== "Bearer rotated") return reply(401, { tag: "unauthorized", message: "rotate", retryable: false, charged: false });
       return reply(200, {
         requestId: body.requestId, output: { _tag: "llm.complete", text: "beta reply" },
@@ -272,6 +282,60 @@ export default async function run() {
       "already seen changes stay out of automatic notes");
     await desktop.rpc("ui.key", { key: "Enter" });
     await screen("keyboard dismissal", s => !dialog(s));
+    assertEqual(errors.length, 0, "authentication and feedback failures stay out of automatic reports");
+    failProvider = true;
+    const logic = join(profile, "resources", "goofs", "chat-chaos-meter", "logic.ts");
+    const good = readFileSync(logic);
+    writeFileSync(logic, "invalid syntax in private source!");
+    await desktop.rpc("ui.click", { target: "role:button:Library" });
+    await screen("bundled goof", s => s.elements.some(e => e.name === "Open Chat Chaos Meter"));
+    await desktop.rpc("ui.click", { target: "role:button:Open Chat Chaos Meter" });
+    await waitFor(() => errors.length === 1, { label: "failed launch reaches the server", timeout: 15000 });
+    writeFileSync(logic, good);
+    const failCreation = async () => {
+      const { id } = await desktop.rpc("creation.start", { description: "private score counter prompt" });
+      await screen("managed generation failed", s => s.creation.some(job => job.id === id && job.stage === "failed"));
+    };
+    await failCreation();
+    await waitFor(() => errors.length === 2, { label: "generation failure right after launch failure", timeout: 5000 });
+    assertEqual(errors.map(r => r.diagnostics.events[0]), ["goof_start_failed", "creation_failed"], "distinct failures");
+    assertEqual(errors.map(r => r.diagnostics.events[2]), ["setup", "budget_exceeded"], "safe host error types");
+    for (const error of errors) {
+      assertEqual(Object.keys(error).sort(), ["diagnostics", "kind", "reportId"], "no attachments");
+      assert(!JSON.stringify(error).includes("private"), "no prompt, provider message or source");
+    }
+    const queued = errors.map(r => stem + "." + r.diagnostics.events[0]);
+    for (const file of queued) {
+      assert(!readFileSync(file, "utf8").includes("private"), "pending errors omit user content");
+    }
+    rejectErrors = false;
+    await desktop.close({ keepProfile: true });
+    const other = join(profile, "beta-analytics-" + sha256Hex(account.replace("12345", "54321")) + ".creation_failed");
+    const otherMarker = JSON.stringify({ ...marker, id: randomUUID() });
+    writeFileSync(other, otherMarker);
+    writeFileSync(stem + ".app_error", JSON.stringify({ ...marker, reason: "private source" }));
+    await start();
+    await ready();
+    await waitFor(() => errors.length === 4, { label: "retry after sign-in" });
+    for (const first of errors.slice(0, 2)) {
+      assertEqual(errors.slice(2).find(r => r.reportId === first.reportId), first, "stable retry payload");
+    }
+    await waitFor(() => queued.every(file => !existsSync(file)), { label: "receipts clear pending errors" });
+    rejectErrors = true;
+    await failCreation();
+    await waitFor(() => errors.length === 5 && existsSync(queued[1]), { label: "pending error before opt-out" });
+    await failCreation();
+    await general();
+    await click("Off");
+    await waitFor(() => readFileSync(consent, "utf8") === "no", { label: "disable automatic errors" });
+    await waitFor(() => !existsSync(queued[1]), { label: "opting out clears pending errors" });
+    await desktop.close({ keepProfile: true });
+    await start();
+    await ready();
+    await failCreation();
+    assertEqual(errors.length, 5, "no automatic delivery while opted out");
+    assertEqual(readFileSync(other, "utf8"), otherMarker, "retry and opt-out leave another account's sample untouched");
+    assert(queued.every(file => !existsSync(file)), "no automatic collection while opted out");
     await desktop.close({ keepProfile: true });
     desktop = null;
     pg = await startPostgres();
@@ -302,6 +366,18 @@ export default async function run() {
     const completion = await desktop.rpc("llm.complete", { prompt: "hello managed beta" });
     assert(completion.mode === "managed" && completion.text.includes("deepseek-v4.1-flash"),
       "the real beta server accepts the desktop session and serves the metered fake provider");
+    const db = postgres(pg.url("beta_connected"), { max: 1 });
+    try {
+      await db`UPDATE beta_daily_limits SET user_limit = 0`;
+      await failCreation();
+      const report = await waitFor(async () => (await db`
+        SELECT diagnostics, message, screenshot_png FROM beta_reports WHERE kind='error'
+      `)[0], { label: "failed generation recorded in PostgreSQL" });
+      assertEqual(report.diagnostics.events[0], "creation_failed", "production report parser accepts the category");
+      assert(!report.message && !report.screenshot_png, "automatic errors have no user content");
+    } finally {
+      await db.end();
+    }
   } finally {
     await desktop?.close();
     await backend?.stop();
