@@ -44,10 +44,34 @@ export default function Panel() {
     await d.rpc("panel.compile", { goofId });
     const second = join(d.profile, "workspace", "goofs", "other-board");
     cpSync(dir, second, { recursive: true });
+    const sounds = JSON.parse(readFileSync(join(repoRoot, "goofs", "tomato-throw", "sounds.json"), "utf8"));
+    writeFileSync(join(second, "sounds.json"), JSON.stringify([{ ...sounds[0], id: "win" }]));
+    const single = defs.map(def => def.id === "cue" ? { ...def, id: "win_sound", options: ["win"], default: "win" } : def);
+    writeFileSync(join(second, "controls.ts"), `export const controls = ${JSON.stringify(single)};`);
+    writeFileSync(join(second, "logic.ts"), `import { defineGoof } from "@goofs/goof-sdk";
+export default defineGoof({
+  name: "other-board", initialState: { phase: "idle", seq: 0 },
+  async run(ctx) {
+    for (;;) {
+      const event = await ctx.nextEvent();
+      if (!event) break;
+      if (event.type === "control" && event.id === "play") {
+        const cue = String(ctx.controls.win_sound ?? "win");
+        await ctx.audio.play({ cue, volume: 0.7 });
+        await ctx.setState({ phase: cue });
+      }
+    }
+  },
+});`);
+    writeFileSync(join(second, "logic.test.ts"), `export const scenarios = [{ id: "defaults", steps: [{
+      event: { type: "control", id: "play", value: true, atMs: 1 }, expect: [{ path: "phase", equals: "win" }]
+    }] }];`);
     writeFileSync(join(second, "goof.json"), JSON.stringify({
       ...JSON.parse(readFileSync(metadata, "utf8")), id: "other-board", name: "Other Board",
+      integrations: ["audio"], permissions: [{ action: "audio.play", resource: "audio/win", effect: "allow" }],
     }));
     assert((await d.rpc("goofs.validate", { goofId: "other-board" })).ok, "second board validates");
+    assert((await d.rpc("runner.scenario", { goofId: "other-board" })).ok, "the default cue works without setup");
     await d.rpc("ui.start");
     await d.rpc("ui.resize", { width: 900, height: 700 });
     await click("Library");
@@ -178,9 +202,11 @@ export default function Panel() {
     await click(shared.elements.find(e => e.role === "button" && e.name.startsWith("celebration · ")).name);
     await screen("assign from library", s => s.texts.includes("Using celebration"));
     await click("Save & rehearse");
-    const other = await screen("second rehearsal", s => s.rehearsal?.controls?.cue === "chime");
+    const other = await screen("second rehearsal", s => s.rehearsal?.controls?.win_sound === "win");
     const otherBoot = await config(other.rehearsal.id, key);
-    assert((await bytes(otherBoot.assets.chime)).equals(wave), "another goof reuses the copy under its own alias");
+    assert((await bytes(otherBoot.assets.win)).equals(wave), "a library recording replaces a single synthesized cue");
+    await click("Play clip");
+    await screen("host receives the assigned cue", s => s.rehearsal?.changes.includes("Audio cue"));
     await click("More options");
     await click("End rehearsal");
     await click("Library");
@@ -209,7 +235,7 @@ export default function Panel() {
     await click("End rehearsal");
     await screen("clear pinned rehearsal before editing", s => !s.rehearsal);
     await click("Configure");
-    const restored = await screen("bundled assignment restored", s => button(s, "chime"));
+    const restored = await screen("bundled assignment restored", s => button(s, "win"));
     assert(!restored.texts.includes("Using Fanfare"), "removed media cannot stay assigned");
     const personal = join(repoRoot, "e2e", "fixtures", "personal-media");
     if (button(restored, "Choose audio")) await click("Choose audio");
@@ -220,9 +246,9 @@ export default function Panel() {
     await importPath(join(personal, "red.jpg"));
     await screen("JPEG assigned", s => s.texts.includes("Using red"));
     await click("Save changes");
-    const converted = await screen("converted assignments", s => s.rehearsal?.controls?.cue === "chime");
+    const converted = await screen("converted assignments", s => s.rehearsal?.controls?.win_sound === "win");
     const normalized = await config(converted.rehearsal.id, key);
-    const audio = await bytes(normalized.assets.chime);
+    const audio = await bytes(normalized.assets.win);
     const picture = await bytes(normalized.assets.sun);
     assert(audio.toString("ascii", 0, 4) === "RIFF" && audio.toString("ascii", 8, 12) === "WAVE" &&
       audio.readUInt16LE(34) === 16 && audio.length > 10000 && !audio.includes("synthetic-private-title"),

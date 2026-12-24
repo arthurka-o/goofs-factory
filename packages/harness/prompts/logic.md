@@ -73,9 +73,17 @@ file stems, and 1..12 layers per cue. Set integer durationMs >= 10, optional int
 from zero, finish by 3000 ms. Keep total layer duration <= 24000 ms and file <= 32 KiB.
 Optional gain 0..1. Start with default pitch or tune hz: whoosh, impact, splat 40..500;
 chime, glitch 40..2000; noise, tone 40..8000. Only tone takes endHz (same range).
-For variations use distinct ids and integer seeds (0..4294967295) on noisy cues, then
-cycle them in logic. For selectable sounds use the ids as ready.audio options.
+For variations use distinct ids and integer seeds (0..4294967295) on noisy cues.
+
+Give each new effect its own ready.audio select in controls.ts, even for one cue.
+This lets the streamer replace the default with a recording in Configure:
+
+    { id: "win_sound", label: "Win sound", group: "ready.audio", kind: "select", options: ["win"], default: "win" }
 
 Declare integration audio and permission audio.play for each audio/<cue> in goof.json.
-At the approved event in logic.ts call await ctx.audio.play({ cue: "win", volume: 0.7 })
-once. Align layers to visual beats using atMs. Let the overlay handle playback.
+At the approved event in logic.ts play the selected cue once, falling back to its default
+when the scenario supplies no control:
+
+    await ctx.audio.play({ cue: String(ctx.controls.win_sound ?? "win"), volume: 0.7 })
+
+Align layers to visual beats using atMs. Let the overlay handle playback.
