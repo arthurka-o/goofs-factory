@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import postgres from "postgres";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { startPostgres } from "../lib/postgres.mjs";
@@ -74,7 +76,8 @@ export default async function run() {
     const enabled = { BETA_INFERENCE_ENABLED: "true" };
     const killed = await start({ ...enabled, KILL_SWITCH: "true" });
     assert.equal((await call(killed, 1)).status, 503);
-    const a = await start(enabled);
+    const diagnostics = join(pg.root, "diagnostics");
+    const a = await start({ ...enabled, GOOFS_SERVER_DIAGNOSTICS_DIR: diagnostics, GOOFS_DIAGNOSTICS: "1" });
     const b = await start(enabled);
     assert.equal((await request(a, 1, "/v1/gateway/tts/speak", {
       requestId: randomUUID(), idempotencyKey: randomUUID(), operation: "tts.speak",
@@ -168,7 +171,7 @@ export default async function run() {
     assert.equal((await translate(a, notes("x".repeat(50000)))).status, 402, "service daily cap");
     const beforeFailure = (await daily(a, 3)).used;
     const beforeSpend = await spend(3);
-    const ambiguous = await request(a, 3, "/v2/gateway/llm/complete", {
+    const rejected = await invoke({
       requestId: randomUUID(), idempotencyKey: randomUUID(), operation: "llm.complete",
       model: "default", maxTokens: 128,
       input: {
@@ -176,11 +179,43 @@ export default async function run() {
         tools: [{ name: "fixture_write", parameters: { type: "object" } }],
       },
     });
+    assert.equal(rejected.status, 502);
+    assert.equal(rejected.body.charged, true);
+    assert.equal(rejected.body.retryable, false);
+    const beforeRetry = await spend(3);
+    assert(beforeRetry > beforeSpend);
+    const failedCall = {
+      requestId: randomUUID(), idempotencyKey: randomUUID(), operation: "llm.complete",
+      model: "default", maxTokens: 128,
+      input: { _tag: "llm.complete", messages: [{ role: "user", content: "fixture_vendor_500" }] },
+    };
+    const ambiguous = await invoke(failedCall);
     assert.equal(ambiguous.status, 502);
     assert.equal(ambiguous.body.charged, true);
     assert.equal(ambiguous.body.retryable, false);
+    const { logRef, charged: kept, retryable } = ambiguous.body;
+    assert(logRef);
+    const errors = readdirSync(diagnostics)
+      .filter(name => /^events-\d+\.jsonl$/.test(name))
+      .flatMap(name => readFileSync(join(diagnostics, name), "utf8").trim().split("\n").map(line => JSON.parse(line)))
+      .filter(row => row.event === "gateway.error" && row.logRef === logRef);
+    assert.equal(errors.length, 1);
+    const [error] = errors;
+    assert.equal(error.requestId, failedCall.requestId);
+    assert.equal(error.upstreamStatus, 500);
+    assert.equal(error.status, ambiguous.status);
+    assert.equal(error.charged, kept);
+    assert.equal(error.retryable, retryable);
+    const replay = await request(b, 3, "/v2/gateway/llm/complete", failedCall);
+    assert.equal(replay.status, 409);
+    assert.equal(replay.body.logRef, logRef);
+    const entries = await db`SELECT kind, amount_micro_cents::int AS amount
+      FROM usage_ledger WHERE reservation_id = ${logRef} ORDER BY kind`;
+    assert.deepEqual(entries.map(row => row.kind), ["reserve", "settle"]);
+    assert.equal(entries[0].amount, entries[1].amount);
     const retained = await spend(3);
-    assert(retained > beforeSpend);
+    assert.equal(retained - beforeRetry, entries[0].amount);
+    assert(retained > beforeRetry);
     assert((await daily(b, 3)).used > beforeFailure + 4096);
     const startMs = cycleStart(new Date(now));
     const [cost] = await db`SELECT sum(amount_micro_cents)::int AS spent FROM usage_ledger
