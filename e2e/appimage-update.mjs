@@ -142,6 +142,10 @@ async function exercise() {
 
 if (process.argv[2] === "--inside") {
   assert(process.cwd() === "/case" && existsSync("/case/beta.json"), "private update sandbox");
+  const { runPackagedSmoke } = await import("../scripts/debug/packaged.mjs");
+  const { report } = await runPackagedSmoke({ app: "/case/0.2.0.AppImage" });
+  assert(report.ok && report.health.ok && report.profileRemoved, "packaged smoke: " + (report.error ?? "health or cleanup"));
+  assert(report.profile.endsWith("/goofs-factory-beta/profile") && report.profileFiles.includes("goofs.db"), "AppRun chose the beta profile");
   await exercise();
 } else {
   assert(process.platform === "linux" && process.env.APPIMAGETOOL && process.env.APPIMAGE_RUNTIME, "Linux AppImage tooling");
@@ -152,6 +156,8 @@ if (process.argv[2] === "--inside") {
       "--ro-bind", "/etc", "/etc", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
       "--symlink", "usr/lib", "/lib64", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
       "--dir", "/tmp/.X11-unix", "--ro-bind", process.execPath, "/node", "--ro-bind", "e2e", "/e2e",
+      "--ro-bind", "scripts/debug", "/scripts/debug",
+      "--setenv", "APPIMAGE_EXTRACT_AND_RUN", "1", "--setenv", "TMPDIR", "/case",
       "--ro-bind", process.env.GOOFS_X11_TOOLS ?? "/usr", "/tools",
       "--bind", dir, "/case", "--chdir", "/case", "/node", "/e2e/appimage-update.mjs", "--inside"]);
     console.log("AppImage update: refused invalid offers, retried a short download, deferred with OBS and preserved the profile and goof on upgrade");
