@@ -150,7 +150,8 @@ async function checkScopedClear(desktop, browser) {
       name: "scene-clear",
       initialState: { result: "" },
       async run(ctx) {
-        let seq = 0;
+        let seq = 9;
+        let stageGeneration = 0;
         for (;;) {
           const e = await ctx.nextEvent();
           if (!e) break;
@@ -161,9 +162,14 @@ async function checkScopedClear(desktop, browser) {
               seq++;
               for (const sceneId of ["scene-0", "stage"]) {
                 const { generation } = await ctx.scene.draw({ sceneId, spec: sceneSpec(sceneId, "probe") });
+                if (sceneId === "stage") stageGeneration = generation;
                 const entity = { id: 1, x: sceneId === "stage" ? 600 : 1300, y: 540, red: 255, green: 150, blue: 30, alpha: 255, depth: 1 };
                 await ctx.scene.batch(sceneId, encodeBatch(sceneId, generation, seq, seq, [entity], []));
               }
+            } else if (input === "stale") {
+              const entity = { id: 1, x: 600, y: 540, red: 255, green: 150, blue: 30, alpha: 255, depth: 1 };
+              await ctx.scene.batch("stage", encodeBatch("stage", stageGeneration, seq - 1, seq - 1, [entity], []));
+              await ctx.scene.batch("scene-0", encodeBatch("scene-0", stageGeneration, seq + 1, seq + 1, [entity], []));
             } else if (input === "mismatch") {
               await ctx.scene.draw({ sceneId: "stage", spec: sceneSpec("scene-0", "probe") });
             } else if (input === "clear") {
@@ -208,6 +214,10 @@ async function checkScopedClear(desktop, browser) {
     assertEqual(clear.command, { _tag: "scene.clear" }, "generated clients keep the tagged command");
     await page.reload();
     await checkCounts(0, "replay keeps the cleared scene empty");
+    assertEqual(await send("stale"), "accepted", "the runner sent an older frame and a newer sibling frame");
+    await page.waitForFunction(() => window.__GOOFS_OVERLAY__.getSummary("scene-0")?.seq === 11);
+    assertEqual(await page.evaluate(() => window.__GOOFS_OVERLAY__.getSummary("stage").drawnCount), 0,
+      "the older batch cannot resurrect cleared entities after reload");
     assertEqual(await send("fill"), "accepted", "a newer batch replaces a clear");
     await checkCounts(1, "the next batch draws again");
     assert((await send("mismatch")).includes("does not match"), "draw cannot substitute a different scene in the spec");

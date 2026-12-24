@@ -235,8 +235,9 @@ impl OverlayBus {
         if message.get("type").and_then(Value::as_str) == Some("scene.batch")
             && let Some(batch) = batch_from_message(&message)
         {
-            self.archive_batch(instance, &batch);
-            self.send(instance, OverlayEvent::Batch(batch));
+            if self.archive_batch(instance, &batch) {
+                self.send(instance, OverlayEvent::Batch(batch));
+            }
             return;
         }
         self.archive_scene(instance, &message);
@@ -284,9 +285,9 @@ impl OverlayBus {
         entry.spec = Some(message.clone());
     }
 
-    fn archive_batch(&self, instance: &str, batch: &OverlayBatch) {
+    fn archive_batch(&self, instance: &str, batch: &OverlayBatch) -> bool {
         if batch.scene_id.is_empty() {
-            return;
+            return false;
         }
         let mut scenes = self.scenes.lock().expect("overlay scene mutex poisoned");
         let entry = scenes
@@ -299,15 +300,15 @@ impl OverlayBus {
             .as_ref()
             .and_then(|spec| spec.get("generation"))
             .and_then(Value::as_u64);
-        if let Some(spec_generation) = spec_generation
-            && spec_generation != batch.generation
+        // A reloaded client has the clear, but not the sequence of the batch it replaced.
+        if spec_generation.is_some_and(|generation| generation != batch.generation)
+            || batch.seq < entry.seq
         {
-            return;
+            return false;
         }
-        if batch.seq >= entry.seq {
-            entry.seq = batch.seq;
-            entry.frame = Some(OverlayEvent::Batch(batch.clone()));
-        }
+        entry.seq = batch.seq;
+        entry.frame = Some(OverlayEvent::Batch(batch.clone()));
+        true
     }
 
     /// Replays each scene's spec before its most recent batch or clear.
