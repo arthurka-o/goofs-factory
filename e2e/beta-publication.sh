@@ -34,7 +34,9 @@ for expected in create edit; do
   fi
   (source scripts/publish-beta.sh)
   grep -q 'Catch up after an update' release-notes.md
-  grep -q 'Что нового после обновления' release-notes.md
+  grep -q 'Install:' release-notes.md
+  if grep -Eq 'Что нового|Установка|Прочитать' release-notes.md; then exit 1; fi
+  cmp "$root/e2e/fixtures/changelog.json" assets/changelog.json
   [[ $(grep -c 'Build tools in #103' release-notes.md) == 1 ]]
   grep -q 'Full Changelog' release-notes.md
 done
