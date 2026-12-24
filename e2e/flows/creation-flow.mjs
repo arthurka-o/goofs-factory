@@ -1487,12 +1487,21 @@ async function caseVisualRevision() {
       const session = await desktop.rpc("agent.session.get", { sessionId: done.result.sessionId });
       assert(session.messages.some(m => m.role === "tool" && m.content.includes("logic.ts is locked")), "the builder sees which file is protected");
       assert(session.messages.some(m => m.role === "user" && m.content.includes(direction)), "builder receives the approved direction");
+      assert(session.messages.filter(m => m.role === "user" && m.content.includes(view(original).content)).length === 1,
+        "the first styling turn gets the current view once, including across repairs");
       const { events } = await desktop.rpc("creation.events", { jobId: done.id });
+      const budget = log => log.find(e => e.kind === "build_started").payload;
+      const full = budget((await desktop.rpc("creation.events", { jobId: initial.done.id })).events);
+      assert(budget(events).viewSdkChars > 0 && budget(events).viewSdkChars === full.viewSdkChars &&
+        budget(events).systemChars < full.systemChars / 2, "styling keeps the view SDK and drops unrelated references");
       const rounds = events.filter(e => e.kind === "verification").map(e => e.payload);
       assert(events.some(e => e.kind === "acceptance_reused") && rounds.length === 3 && rounds.every(r => r.testsOk)
         && rounds[0].failures.some(f => f.includes("compiled view")) && rounds[1].failures.some(f => f.includes("original edges"))
         && rounds[2].ok, "visible redesign repairs no-op and palette-only attempts: " + JSON.stringify(rounds));
       const detail = await approve(await desktop.rpc("creation.revise", { goofId, message: "Only change the stripe to lime." }));
+      const edit = await desktop.rpc("agent.session.get", { sessionId: detail.done.result.sessionId });
+      assert(edit.messages.find(m => m.role === "user").content.includes(view(redesigned).content),
+        "a follow-up edit starts from the delivered redesign");
       assert(detail.done.contract.acceptanceDigest === done.contract.acceptanceDigest &&
         readFileSync(join(dir, "view.tsx"), "utf8").includes("#bfff40"), "a targeted color change passes without a redesign");
       const pending = await desktop.rpc("creation.revise", { goofId, message: "Make the stripe pink." });
