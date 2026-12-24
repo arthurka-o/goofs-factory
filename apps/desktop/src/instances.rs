@@ -2467,8 +2467,7 @@ impl InstanceManager {
             map.iter()
                 .filter(|(_, active)| {
                     active.status == "running"
-                        && (chat_kind
-                            || active.grants.covers("twitch.events.read", "twitch/events"))
+                        && (chat_kind || can_receive_twitch_activity(&active.grants))
                 })
                 .map(|(id, _)| id.clone())
                 .collect()
@@ -3375,6 +3374,10 @@ fn grants_for(
     permissions: &[goofs_protocol::PermissionGrant],
 ) -> GoofResult<GrantSet> {
     grants_for_digest(&record.tree_sha256, permissions)
+}
+
+pub(crate) fn can_receive_twitch_activity(grants: &GrantSet) -> bool {
+    grants.covers("twitch.events.read", "twitch/events")
 }
 
 /// Builds the grants of one manifest from its declared allow permissions plus the implicit state actions.

@@ -1422,6 +1422,7 @@ impl GoofService {
 
     /// Copies a workspace goof into a staged revision candidate.
     pub fn create_revision_candidate(&self, goof_id: &str) -> GoofResult<Candidate> {
+        let _guard = self.inner.locks.try_acquire(&format!("goof:{goof_id}"))?;
         let dir = self.inner.workspace.goof_dir(goof_id)?;
         if !dir.is_dir() {
             return Err(GoofError::new("not_found", "workspace goof is missing").with_path(goof_id));
@@ -1753,9 +1754,7 @@ impl GoofService {
                 studio_only: false,
                 base_contract: accepted_contract(self.inner.records_storage(), &candidate.goof_id)?
                     .map(|accepted| accepted.contract),
-                approved_test_digest: Some(diff.proposed_digest.clone()),
-                approved_test_file: Some(diff.file.clone()),
-                view_file: None,
+                approved_test: Some((diff.file.clone(), diff.proposed_digest.clone())),
                 seed: 1,
                 cancel: None,
             };
@@ -1785,6 +1784,21 @@ impl GoofService {
         }
         let target = self.inner.workspace.goof_dir(&candidate.goof_id)?;
         let existing = target.is_dir();
+        let target_matches = match candidate.kind {
+            CandidateKind::Draft => !target.try_exists()?,
+            CandidateKind::Regeneration if existing => {
+                let (current, _) = fsutil::tree_sha256_of(&target, tree_skip())?;
+                candidate.base_tree_sha256.as_ref() == Some(&current)
+            }
+            CandidateKind::Regeneration => false,
+            _ => true,
+        };
+        if !target_matches {
+            return Err(GoofError::new(
+                "tree_changed",
+                "The goof changed while this build was running. Review the current version and try again.",
+            ).with_path(candidate.goof_id));
+        }
         let backup = if existing {
             Some(self.archive_goof(&candidate.goof_id)?)
         } else {

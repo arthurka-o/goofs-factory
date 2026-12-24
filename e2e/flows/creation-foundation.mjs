@@ -75,7 +75,7 @@ export default async function run() {
     );
     assert(missing.code === "invalid_acceptance", "acceptance without every active item is refused");
 
-    for (const event of [{type: "tick"}, {type: "timer", id: "deadline"}, {type: "scene"}, {type: "custom", name: "countdown.finished"}, {type: "custom", name: "obs.fakeTimer"}]) {
+    for (const event of [{type: "tick"}, {type: "timer", id: "deadline"}, {type: "scene"}, {type: "custom", name: "countdown.finished"}, {type: "custom", name: "obs.fakeTimer"}, {type: "custom", name: "twitch.fakeReward"}]) {
       const source = ACCEPTANCE.replace('{ type: "chat", message: { author: "alice", body: "hello" } }', JSON.stringify(event));
       const error = await expectRpcError(desktop.rpc("creation.freezeAcceptance", {jobId: started.id, source}), "invalid_acceptance");
       assert(error.message.includes("live runtime"), "simulator-only " + event.type + " cannot be frozen");

@@ -21,8 +21,8 @@ use super::extensions::ExtensionStore;
 use super::fingerprint::{self, HostSurfaceSource, SurfaceCheck};
 use super::fsutil::{self, Skip};
 use super::hooks::{
-    GoofTestHost, PreviewCapture, PreviewCaptureRequest, PreviewForkRequest, PreviewState,
-    ScenarioResult, ScenarioRunRequest, ScenarioSpec,
+    GoofTestHost, PreviewCapture, PreviewCaptureRequest, PreviewState, ScenarioResult,
+    ScenarioRunRequest,
 };
 use super::literal;
 use super::manifest::{AuthoringManifest, extract_scenarios, tree_skip};
@@ -139,9 +139,7 @@ pub struct StageOptions {
     /// Installed Studio previews render the actual view rather than capturing Workbench screenshots.
     pub(crate) studio_only: bool,
     pub base_contract: Option<StateContract>,
-    pub approved_test_digest: Option<String>,
-    pub approved_test_file: Option<String>,
-    pub view_file: Option<String>,
+    pub approved_test: Option<(String, String)>,
     pub seed: u64,
     /// The flag of the job that owns the candidate; the sidecar stops when it is set.
     pub cancel: Option<Arc<AtomicBool>>,
@@ -434,6 +432,30 @@ impl Pipeline {
             return Ok(());
         }
         let files = authoring.files();
+        let test_source = files
+            .test
+            .as_deref()
+            .map(|file| -> GoofResult<String> {
+                let path = fsutil::resolve_confined(&dir, file)?;
+                let bytes = fsutil::read_bounded(&path, fsutil::MAX_FILE_BYTES)?;
+                String::from_utf8(bytes).map_err(|_| {
+                    GoofError::new("invalid_scenario", "scenario source must be UTF-8")
+                })
+            })
+            .transpose()?;
+        if let Some((file, digest)) = &options.approved_test
+            && (files.test.as_ref() != Some(file)
+                || test_source
+                    .as_ref()
+                    .is_none_or(|source| fingerprint_bytes(source.as_bytes()) != *digest))
+        {
+            report.checks.errors.push(format!(
+                "goof.json must select the approved {file} as its scenario source"
+            ));
+            candidate.report = report;
+            candidate.status = CandidateStatus::Failed;
+            return Ok(());
+        }
         let declared = authoring.declared_files();
         let cancel = options
             .cancel
@@ -678,45 +700,24 @@ impl Pipeline {
         }
         job.shutdown().await;
 
-        if let Some(test_file) = &files.test
-            && let Ok(bytes) = fsutil::read_bounded(
-                &fsutil::resolve_confined(&dir, test_file)?,
-                fsutil::MAX_FILE_BYTES,
-            )
-        {
-            let text = String::from_utf8_lossy(&bytes);
-            report.scenarios = extract_scenarios(&text, &fingerprint_bytes(&bytes));
+        if let Some(source) = &test_source {
+            report.scenarios = extract_scenarios(source, &fingerprint_bytes(source.as_bytes()));
         }
-
-        let specs: Vec<ScenarioSpec> = report
-            .scenarios
-            .iter()
-            .map(|scenario| ScenarioSpec {
-                id: scenario.id.clone(),
-                title: scenario.title.clone(),
-            })
-            .collect();
         match &self.test_host {
             Some(host) => {
                 let request = ScenarioRunRequest {
-                    candidate_id: candidate.id.clone(),
-                    goof_id: candidate.goof_id.clone(),
-                    dir: dir.clone(),
+                    candidate_id: &candidate.id,
+                    goof_id: &candidate.goof_id,
                     logic_bundle: report
                         .checks
                         .logic_bundle
                         .as_ref()
-                        .map(|bundle| bundle.out_file.clone()),
-                    scenarios: specs.clone(),
-                    state_schema: report
-                        .state_contract
-                        .as_ref()
-                        .map(|contract| contract.schema.clone())
-                        .unwrap_or(Value::Null),
-                    initial_state: initial_state.clone(),
-                    controls: report.controls_contract.clone().unwrap_or(Value::Null),
+                        .map(|bundle| bundle.out_file.as_path()),
+                    source: test_source.as_deref(),
+                    permissions: &authoring.permissions,
+                    scenarios: &report.scenarios,
+                    initial_state: &initial_state,
                     seed: options.seed,
-                    capability_free: true,
                 };
                 match host.run_scenarios(&request) {
                     Ok(run) if options.studio_only && candidate.kind == CandidateKind::Validate => {
@@ -732,19 +733,7 @@ impl Pipeline {
                             source: "initial".to_string(),
                             state: initial_state.clone(),
                         }];
-                        let forks = host
-                            .fork_preview_states(&PreviewForkRequest {
-                                candidate_id: candidate.id.clone(),
-                                goof_id: candidate.goof_id.clone(),
-                                dir: dir.clone(),
-                                logic_bundle: request.logic_bundle.clone(),
-                                checkpoints: run.checkpoints,
-                                state_schema: request.state_schema.clone(),
-                                initial_state: initial_state.clone(),
-                                seed: options.seed,
-                            })
-                            .unwrap_or_default();
-                        states.extend(forks);
+                        states.extend(run.preview_states);
                         let capture = host.capture_preview(&PreviewCaptureRequest {
                             candidate_id: candidate.id.clone(),
                             goof_id: candidate.goof_id.clone(),
@@ -782,7 +771,8 @@ impl Pipeline {
                     Err(error) => {
                         report.test_host = "failed".to_string();
                         report.checks.errors.push(error.to_string());
-                        report.tests = specs
+                        report.tests = report
+                            .scenarios
                             .iter()
                             .map(|scenario| ScenarioResult {
                                 id: scenario.id.clone(),
@@ -796,7 +786,8 @@ impl Pipeline {
             None => {
                 report.test_host = "unavailable".to_string();
                 report.preview_status = "unavailable".to_string();
-                report.tests = specs
+                report.tests = report
+                    .scenarios
                     .iter()
                     .map(|scenario| ScenarioResult {
                         id: scenario.id.clone(),

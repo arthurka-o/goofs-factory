@@ -699,16 +699,16 @@ pub fn host_event_from_sdk(value: &Value, at_ms: i64) -> Result<HostEvent, Scena
                 "generation": value.get("generation").cloned().unwrap_or(json!(0)),
             }),
         }),
-        "custom"
-            if value["name"]
-                .as_str()
-                .is_some_and(|name| name.starts_with("twitch.")) =>
-        {
-            let kind = value["name"]
-                .as_str()
-                .unwrap_or_default()
-                .trim_start_matches("twitch.")
-                .to_owned();
+        "custom" => {
+            let name = value["name"].as_str().ok_or_else(|| {
+                ScenarioError::new("goofs_scenario_event", "a custom event needs a name")
+            })?;
+            let Some(kind) = name.strip_prefix("twitch.") else {
+                return Ok(HostEvent::Custom {
+                    name: name.to_owned(),
+                    payload: value["payload"].clone(),
+                });
+            };
             let mut payload = value["payload"].clone();
             if let Some(fields) = payload.as_object_mut() {
                 fields.entry("atMs").or_insert(json!(at_ms));
@@ -722,18 +722,11 @@ pub fn host_event_from_sdk(value: &Value, at_ms: i64) -> Result<HostEvent, Scena
                     fields.entry("userInput").or_insert(json!(""));
                 }
             }
-            Ok(HostEvent::Twitch { kind, payload })
+            Ok(HostEvent::Twitch {
+                kind: kind.to_owned(),
+                payload,
+            })
         }
-        "custom" => Ok(HostEvent::Custom {
-            name: value
-                .get("name")
-                .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    ScenarioError::new("goofs_scenario_event", "a custom event needs a name")
-                })?
-                .to_string(),
-            payload: value.get("payload").cloned().unwrap_or(Value::Null),
-        }),
         other => Err(ScenarioError::new(
             "goofs_scenario_event",
             format!("unsupported event type {other}"),

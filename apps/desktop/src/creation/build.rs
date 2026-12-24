@@ -376,8 +376,10 @@ pub fn verify_candidate_for(
         let checked = goofs.run_candidate_checks(
             candidate_id,
             StageOptions {
-                approved_test_digest: contract.acceptance_digest.clone(),
-                approved_test_file: Some(ACCEPTANCE_TEST_FILE.to_string()),
+                approved_test: Some((
+                    ACCEPTANCE_TEST_FILE.to_string(),
+                    super::acceptance::digest(&source),
+                )),
                 seed: 1,
                 ..StageOptions::default()
             },

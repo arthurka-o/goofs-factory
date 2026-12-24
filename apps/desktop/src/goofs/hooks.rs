@@ -7,33 +7,19 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::error::GoofResult;
+use super::error::{GoofError, GoofResult};
+use crate::runner::{LogicBundle, RunnerConfig, ScenarioRunner};
 
-/// One approved scenario handed to the test host.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ScenarioSpec {
-    pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-}
-
-/// Runs the approved scenarios of a staged candidate through the Rust runner and test host.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ScenarioRunRequest {
-    pub candidate_id: String,
-    pub goof_id: String,
-    pub dir: PathBuf,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub logic_bundle: Option<PathBuf>,
-    pub scenarios: Vec<ScenarioSpec>,
-    pub state_schema: Value,
-    pub initial_state: Value,
-    pub controls: Value,
+/// One confined candidate run, using the same source that supplied the scenario IDs.
+pub struct ScenarioRunRequest<'a> {
+    pub candidate_id: &'a str,
+    pub goof_id: &'a str,
+    pub logic_bundle: Option<&'a std::path::Path>,
+    pub source: Option<&'a str>,
+    pub permissions: &'a [goofs_protocol::PermissionGrant],
+    pub scenarios: &'a [goofs_protocol::GoofScenario],
+    pub initial_state: &'a Value,
     pub seed: u64,
-    /// Simulated bindings only: a capability-free run never reaches a live integration.
-    pub capability_free: bool,
 }
 
 /// Outcome of one scenario.
@@ -50,23 +36,7 @@ pub struct ScenarioResult {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ScenarioRunReport {
     pub results: Vec<ScenarioResult>,
-    /// Checkpoints the host kept; preview states can be forked from them.
-    pub checkpoints: Vec<String>,
-}
-
-/// Forks representative preview states from scenario checkpoints.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PreviewForkRequest {
-    pub candidate_id: String,
-    pub goof_id: String,
-    pub dir: PathBuf,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub logic_bundle: Option<PathBuf>,
-    pub checkpoints: Vec<String>,
-    pub state_schema: Value,
-    pub initial_state: Value,
-    pub seed: u64,
+    pub preview_states: Vec<PreviewState>,
 }
 
 /// One representative state shown in the preview.
@@ -127,14 +97,82 @@ pub struct PreviewCapture {
     pub states: Vec<PreviewStateReport>,
 }
 
-/// The Rust test host: scenarios, checkpoint forks and preview capture.
+/// The Rust test host: scenarios and preview capture.
 pub trait GoofTestHost: Send + Sync {
     /// Runs the scenarios with simulated bindings, clock, randomness and effects.
-    fn run_scenarios(&self, request: &ScenarioRunRequest) -> GoofResult<ScenarioRunReport>;
-    /// Forks sandboxed branches of checkpoints into representative states.
-    fn fork_preview_states(&self, request: &PreviewForkRequest) -> GoofResult<Vec<PreviewState>>;
+    fn run_scenarios(&self, request: &ScenarioRunRequest<'_>) -> GoofResult<ScenarioRunReport>;
     /// Renders the preview and captures screenshots and console output.
     fn capture_preview(&self, request: &PreviewCaptureRequest) -> GoofResult<PreviewCapture>;
+}
+
+#[derive(Debug, Default)]
+pub struct RunnerTestHost;
+
+impl GoofTestHost for RunnerTestHost {
+    fn run_scenarios(&self, request: &ScenarioRunRequest<'_>) -> GoofResult<ScenarioRunReport> {
+        let bundle_path = request.logic_bundle.ok_or_else(|| {
+            GoofError::new("missing_bundle", "the scenario run has no logic bundle")
+        })?;
+        let mut run = ScenarioRunReport::default();
+        if let Some(source) = request.source {
+            let bundle = LogicBundle::new(
+                request.goof_id,
+                request.candidate_id,
+                std::fs::read_to_string(bundle_path)?,
+            );
+            let config = RunnerConfig::for_test(
+                request.candidate_id,
+                request.goof_id,
+                request.candidate_id,
+                request.seed,
+            );
+            let grants =
+                crate::instances::grants_for_digest(request.candidate_id, request.permissions)?;
+            let reports = ScenarioRunner::new(config)
+                .with_grants(grants)
+                .run_source(&bundle, source)
+                .map_err(|error| GoofError::new(error.tag, error.message))?;
+            for report in reports {
+                run.results.push(ScenarioResult {
+                    id: report.scenario_id,
+                    status: if report.ok { "passed" } else { "failed" }.to_string(),
+                    message: (!report.failures.is_empty()).then(|| report.failures.join("; ")),
+                });
+                for (label, state) in report.states {
+                    if run.preview_states.len() == 8 {
+                        break;
+                    }
+                    if !state.is_null()
+                        && state != *request.initial_state
+                        && !run
+                            .preview_states
+                            .iter()
+                            .any(|preview| preview.state == state)
+                    {
+                        run.preview_states.push(PreviewState {
+                            label,
+                            source: "fork".to_string(),
+                            state,
+                        });
+                    }
+                }
+            }
+        }
+        if run.results.is_empty() {
+            for scenario in request.scenarios {
+                run.results.push(ScenarioResult {
+                    id: scenario.id.clone(),
+                    status: "skipped".to_string(),
+                    message: Some("no scenario source was found".to_string()),
+                });
+            }
+        }
+        Ok(run)
+    }
+
+    fn capture_preview(&self, request: &PreviewCaptureRequest) -> GoofResult<PreviewCapture> {
+        super::preview::capture(request)
+    }
 }
 
 /// Validates the optional confined script of a Rune UI panel plugin.

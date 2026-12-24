@@ -588,7 +588,15 @@ pub fn validate_live_inputs(
                         )?;
                     }
                 }
-                HostEvent::Custom { name, .. } if twitch.contains(name) => {}
+                HostEvent::Twitch { kind, .. } if twitch.contains(&format!("twitch.{kind}")) => {
+                    if let Some((_, grants)) = candidate
+                        && !crate::instances::can_receive_twitch_activity(grants)
+                    {
+                        return Err(invalid(
+                            "Twitch activity requires twitch.events.read on twitch/events",
+                        ));
+                    }
+                }
                 HostEvent::Custom { name, .. }
                     if name
                         .strip_prefix("obs.")
