@@ -476,7 +476,7 @@ impl DeterministicRandom {
     }
 }
 
-/// Reads a bounded dotted path such as `count`, `state.count` or `items[0].id`.
+/// Reads a bounded dotted path such as `state.count`, `items[0].id` or `items.0.id`.
 pub fn read_path<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
     let mut current = root;
     let trimmed = path.strip_prefix("state.").unwrap_or(path);
@@ -489,7 +489,10 @@ pub fn read_path<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
         }
         let (key, indices) = split_indices(segment)?;
         if !key.is_empty() {
-            current = current.get(key)?;
+            current = match current {
+                Value::Array(values) => values.get(array_index(key)?)?,
+                _ => current.get(key)?,
+            };
         }
         for index in indices {
             current = current.get(index)?;
@@ -508,12 +511,15 @@ fn split_indices(segment: &str) -> Option<(&str, Vec<usize>)> {
             return None;
         }
         let close = rest.find(']')?;
-        let digits = &rest[1..close];
-        if digits.is_empty() || digits.len() > 9 || !digits.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        indices.push(digits.parse::<usize>().ok()?);
+        indices.push(array_index(&rest[1..close])?);
         rest = &rest[close + 1..];
     }
     Some((key, indices))
+}
+
+fn array_index(digits: &str) -> Option<usize> {
+    if digits.len() > 9 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
 }

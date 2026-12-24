@@ -823,6 +823,9 @@ export default async function run() {
     cpSync(identitySource, identityDest, { recursive: true });
     const identityValidation = await desktop.rpc("goofs.validate", { goofId: "chat-identity" });
     assert(identityValidation.ok === true, "the chat-identity fixture validates");
+    const identityScenarios = await desktop.rpc("runner.scenario", { goofId: "chat-identity" });
+    assert(identityScenarios.ok && identityScenarios.results.length > 0,
+      "scenario expectations resolve bracketed and dotted array indices: " + JSON.stringify(identityScenarios.results.flatMap(r => r.failures)));
     await desktop.rpc("instances.create", { goofId: "chat-identity", id: "chat-identity" });
     await desktop.rpc("instances.start", { instanceId: "chat-identity" });
     const sendIdentityChat = async (message) => {
