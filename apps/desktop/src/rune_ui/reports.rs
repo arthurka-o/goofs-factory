@@ -22,7 +22,7 @@ impl Report {
     pub(super) fn feedback(
         message: String,
         screenshot_png: Option<String>,
-        diagnostics: Option<Diagnostics>,
+        diagnostics: Diagnostics,
     ) -> Self {
         // The wire contract caps each string at 64 KiB. Base64 is ASCII.
         let screenshot_png = screenshot_png.map(|png| {
@@ -38,7 +38,7 @@ impl Report {
                 kind: "feedback".into(),
                 message: Some(message),
                 screenshot_png,
-                diagnostics,
+                diagnostics: Some(diagnostics),
             }),
         }
     }

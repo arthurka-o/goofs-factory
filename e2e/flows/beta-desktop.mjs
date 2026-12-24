@@ -197,8 +197,9 @@ export default async function run() {
     await feedback("open");
     await text("Remove screenshot");
     await describe("Window will not move");
-    await text("Include diagnostics");
-    await feedback("diagnostics");
+    const form = await text("Send feedback");
+    assert(!form.texts.some(t => /diagnostics/i.test(t)) && !form.elements.some(e => e.key === "feedback-diagnostics"),
+      "feedback has no diagnostics section");
     await feedback("send");
     await text("Retry");
     await feedback("send");
@@ -214,10 +215,12 @@ export default async function run() {
     await feedback("open");
     await text("Remove screenshot");
     await feedback("remove");
-    await describe("Just text");
+    await describe("Without screenshot");
     await feedback("send");
     await text("Feedback sent");
-    assertEqual(Object.keys(reports[2]).sort().join(","), "kind,message,reportId", "text-only feedback");
+    assertEqual(Object.keys(reports[2]).sort(), ["diagnostics", "kind", "message", "reportId"],
+      "removing the screenshot keeps feedback diagnostics");
+    assertEqual(reports[2].diagnostics.screen, "settings", "diagnostics describe the reviewed screen");
     await click("Done");
     await click("Sign out");
     const signedOut = await text("Connect Twitch");
