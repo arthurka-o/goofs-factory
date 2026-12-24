@@ -8,13 +8,17 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
+      deploy:
+        description: Test and deploy the current master server
+        type: boolean
+        default: false
       e2e:
         description: Run the full end-to-end suite
         type: boolean
         default: false
 concurrency:
   group: check-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -82,3 +86,67 @@ jobs:
       - if: inputs.e2e
         run: pnpm e2e
         timeout-minutes: 35
+
+  server:
+    needs: check
+    if: >-
+      github.repository == 'arthurka-o/goofs-factory' && github.ref == 'refs/heads/master' &&
+      github.workflow == 'check' && (github.event_name == 'push' || inputs.deploy)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      artifact: ${{ steps.bundle.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 26
+          cache: pnpm
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: server-release
+          cache-workspace-crates: true
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql
+      - run: pnpm install --frozen-lockfile
+      - run: bash scripts/server-release.sh
+      - run: python3 -B apps/server/integration/rollout.py
+      - id: bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: goofs-server-${{ github.run_attempt }}
+          path: target/server-release/
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    needs: server
+    environment: beta-server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency: beta-server
+    permissions:
+      actions: read
+    steps:
+      - name: Send the tested archive to the restricted receiver
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ needs.server.outputs.artifact }}
+          TARGET: ${{ secrets.SERVER_TARGET }}
+          HOST_KEY: ${{ secrets.SERVER_HOST_KEY }}
+          DEPLOY_KEY: ${{ secrets.SERVER_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          trap 'rm -f deploy_key' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > deploy_key
+          printf '%s\n' "$HOST_KEY" > server_hosts
+          unset DEPLOY_KEY HOST_KEY
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > server.zip
+          ssh -T -i deploy_key -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile=server_hosts \
+            -o ConnectTimeout=15 -o ServerAliveInterval=30 \
+            "$TARGET" "$ARTIFACT" < server.zip | tee -a "$GITHUB_STEP_SUMMARY"
