@@ -10,7 +10,7 @@ use super::i18n::{message, tr};
 use super::model::BetaStep;
 use super::reports::{self, Diagnostics, Report};
 use super::theme::{DIALOG_RADIUS, H1, Pal, ROW_RADIUS, UI, UI_MED, UI_SMALL};
-use super::widgets::{Clickable, IconName, button, icon_color, neutral_button, text, text_area};
+use super::widgets::{Clickable, button, neutral_button, text, text_area};
 use super::{Command, Ui};
 
 const ROOT: &str = "feedback-window";
@@ -31,7 +31,6 @@ enum Capture {
 pub(super) struct Draft {
     capture: Capture,
     diagnostics: Diagnostics,
-    include: bool,
     preview: bool,
     paused: bool,
     sending: bool,
@@ -120,7 +119,6 @@ fn start(state: &mut Ui, tx: &mut Tx) {
     state.feedback = Some(Draft {
         capture,
         diagnostics,
-        include: false,
         preview: false,
         paused: false,
         sending: false,
@@ -166,11 +164,7 @@ fn send(state: &mut Ui) {
             Capture::Attached(shot) => Some(shot.png.clone()),
             _ => None,
         };
-        let report = Report::feedback(
-            value.clone(),
-            image,
-            d.include.then(|| d.diagnostics.clone()),
-        );
+        let report = Report::feedback(value.clone(), image, d.diagnostics.clone());
         d.attempt = Some((value, report));
     }
     if let Some((_, report)) = &d.attempt {
@@ -275,19 +269,7 @@ fn attachment(d: &Draft, pal: &Pal, height: f32) -> El {
     }
 }
 
-fn diagnostics(d: &Draft, pal: &Pal) -> El {
-    let mut check = row()
-        .size(16., 16.)
-        .items_center()
-        .justify_center()
-        .radius(4.)
-        .fill(if d.include { pal.accent } else { pal.bg_base })
-        .border(1., pal.border_base);
-    if d.include {
-        check = check.child(icon_color(IconName::Check, 13., pal.text_contrast));
-    }
-    let label = tr("Include diagnostics");
-    let info = &d.diagnostics;
+fn diagnostics(info: &Diagnostics, pal: &Pal) -> El {
     let screen = match info.screen.as_str() {
         "beta" => tr("Closed beta"),
         "dashboard" => tr("Dashboard"),
@@ -317,24 +299,9 @@ fn diagnostics(d: &Draft, pal: &Pal) -> El {
         .w_full()
         .gap(3.)
         .child(
-            row()
-                .items_center()
-                .gap(7.)
-                .h(26.)
-                .child(check)
-                .child(text(label).font(UI_MED).color(pal.text))
-                .clickable(pal, label)
-                .role("checkbox")
-                .checked(d.include)
-                .key("feedback-diagnostics")
-                .on_press(|s: &mut Ui| {
-                    if let Some(d) = &mut s.feedback
-                        && !d.sending
-                    {
-                        d.include = !d.include;
-                        d.attempt = None;
-                    }
-                }),
+            text(tr("Diagnostics included"))
+                .font(UI_MED)
+                .color(pal.text),
         )
         .child(note(pal, &summary))
 }
@@ -373,7 +340,7 @@ fn form(state: &Ui, d: &Draft, pal: &Pal, height: f32) -> El {
     }
     body = body
         .child(attachment(d, pal, height))
-        .child(diagnostics(d, pal));
+        .child(diagnostics(&d.diagnostics, pal));
     let mut actions = row()
         .w_full()
         .items_center()
