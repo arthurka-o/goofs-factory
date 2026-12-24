@@ -16,6 +16,7 @@ pub struct ScenarioRunRequest<'a> {
     pub goof_id: &'a str,
     pub logic_bundle: Option<&'a std::path::Path>,
     pub source: Option<&'a str>,
+    pub controls: &'a Value,
     pub permissions: &'a [goofs_protocol::PermissionGrant],
     pub scenarios: &'a [goofs_protocol::GoofScenario],
     pub initial_state: &'a Value,
@@ -128,7 +129,7 @@ impl GoofTestHost for RunnerTestHost {
             );
             let grants =
                 crate::instances::grants_for_digest(request.candidate_id, request.permissions)?;
-            let reports = ScenarioRunner::new(config)
+            let reports = ScenarioRunner::new(config, request.controls)
                 .with_grants(grants)
                 .run_source(&bundle, source)
                 .map_err(|error| GoofError::new(error.tag, error.message))?;

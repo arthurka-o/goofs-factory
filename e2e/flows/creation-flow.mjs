@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { runCreation } from "../../scripts/debug/creation.mjs";
@@ -586,6 +586,7 @@ async function waitStage(desktop, jobId, stages, timeout = 30000) {
 async function withDesktop(creation, agent, fn) {
   const profile = tempDir("goofs-e2e-creation-flow-");
   const env = writeScripts(profile, creation, agent);
+  env.GOOFS_TEST_INSTALL_BARRIER = join(profile, "editing");
   const desktop = await startDesktop({ profile, env });
   try {
     return await fn(desktop, profile);
@@ -1410,6 +1411,7 @@ async function caseVisualRevision() {
         { outcome: "delta", viewerOverlay: true },
         { expectPrompt: ["previous answer was rejected", "use visualChange for styling"], outcome: "delta", visualChange: { direction, redesign: true } },
         { outcome: "delta", visualChange: { direction: "Change just the stripe to lime.", redesign: false } },
+        { outcome: "delta", visualChange: { direction: "Make the stripe pink.", redesign: false } },
         { outcome: "delta", visualChange: { direction: "Make the stripe red.", redesign: false } },
       ],
       acceptance: [{ source: TWO_CHAT_TEST }],
@@ -1420,6 +1422,7 @@ async function caseVisualRevision() {
       { tool_calls: [view(original.replace("#ffffff", "#00ffff")), finish] },
       { tool_calls: [view(redesigned), finish] },
       { tool_calls: [view(redesigned.replace("#ff9040", "#bfff40")), finish] },
+      { tool_calls: [view(redesigned.replace("#ff9040", "#ff80cc")), finish] },
       { delayMs: 1500, tool_calls: [view(redesigned.replace("#ff9040", "#ff0000")), finish] },
     ],
     async (desktop, profile) => {
@@ -1452,6 +1455,25 @@ async function caseVisualRevision() {
       const detail = await approve(await desktop.rpc("creation.revise", { goofId, message: "Only change the stripe to lime." }));
       assert(detail.done.contract.acceptanceDigest === done.contract.acceptanceDigest &&
         readFileSync(join(dir, "view.tsx"), "utf8").includes("#bfff40"), "a targeted color change passes without a redesign");
+      const pending = await desktop.rpc("creation.revise", { goofId, message: "Make the stripe pink." });
+      await waitStage(desktop, pending.id, "awaiting_contract");
+      const logicPath = join(dir, "logic.ts");
+      const localEdit = before + "\n// saved while staging\n";
+      const barrier = join(profile, "editing");
+      const goofs = join(profile, "workspace", "goofs");
+      writeFileSync(barrier, "");
+      try {
+        await desktop.rpc("creation.approve", { jobId: pending.id });
+        await waitFor(() => readdirSync(goofs).some(name => name.startsWith("." + goofId + ".") && name.endsWith(".new")),
+          { timeout: 60000, label: "revision staging" });
+        writeFileSync(logicPath, localEdit);
+      } finally {
+        unlinkSync(barrier);
+      }
+      const staged = await waitStage(desktop, pending.id, ["failed", "done"], 60000);
+      assertEqual(staged.error?.tag, "tree_changed", "delivery checks the retired tree after staging");
+      assertEqual(readFileSync(logicPath, "utf8"), localEdit, "the edited tree was restored");
+      writeFileSync(logicPath, before);
       const revision = await desktop.rpc("creation.revise", { goofId, message: "Make the stripe red." });
       await waitStage(desktop, revision.id, "awaiting_contract");
       await desktop.rpc("creation.approve", { jobId: revision.id });

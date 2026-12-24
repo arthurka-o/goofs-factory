@@ -714,6 +714,7 @@ impl Pipeline {
                         .as_ref()
                         .map(|bundle| bundle.out_file.as_path()),
                     source: test_source.as_deref(),
+                    controls: report.controls_contract.as_ref().unwrap_or(&Value::Null),
                     permissions: &authoring.permissions,
                     scenarios: &report.scenarios,
                     initial_state: &initial_state,

@@ -2537,7 +2537,14 @@ impl InstanceManager {
         })?;
         let config = RunnerConfig::for_test(&goof_id, &goof_id, &build_id, 1);
         let grants = grants_for_digest(&build_id, &record.authoring.permissions)?;
-        let runner = crate::runner::ScenarioRunner::new(config).with_grants(grants);
+        let defs = self.goofs.controls_for_record(&record)?;
+        if self.goofs.record(&goof_id)?.tree_sha256 != build_id {
+            return Err(GoofError::new(
+                "tree_changed",
+                "The goof changed before simulation.",
+            ));
+        }
+        let runner = crate::runner::ScenarioRunner::new(config, &defs).with_grants(grants);
         let mut reports = runner
             .run_source(&logic, &source)
             .map_err(|error| GoofError::new(error.tag, error.message))?;
@@ -3095,7 +3102,7 @@ fn safe_name(value: &str) -> String {
         .collect()
 }
 
-fn controls_map(contract: &Value) -> Value {
+pub(crate) fn controls_map(contract: &Value) -> Value {
     let mut map = BTreeMap::new();
     if let Some(list) = contract.get("controls").and_then(Value::as_array) {
         for control in list {
@@ -3217,7 +3224,7 @@ fn pinned(def: &Value) -> bool {
         )
 }
 
-fn pinned_arguments(defs: &Value) -> Vec<String> {
+pub(crate) fn pinned_arguments(defs: &Value) -> Vec<String> {
     defs["controls"]
         .as_array()
         .into_iter()
@@ -3227,7 +3234,7 @@ fn pinned_arguments(defs: &Value) -> Vec<String> {
         .collect()
 }
 
-fn validate_runtime_update(defs: &Value, id: &str, value: &Value) -> GoofResult<()> {
+pub(crate) fn validate_runtime_update(defs: &Value, id: &str, value: &Value) -> GoofResult<()> {
     validate_control_update(defs, id, value)?;
     ensure_unpinned(defs, id)
 }
