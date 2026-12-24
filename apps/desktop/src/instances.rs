@@ -26,6 +26,7 @@ use crate::goofs::runtime::block_on;
 use crate::goofs::service::GoofService;
 use crate::goofs::sidecar_job::{SidecarJob, SidecarLauncher};
 use crate::goofs::state;
+use crate::integrations::twitch::TwitchEventKind;
 use crate::overlay::{AssetCatalog, OverlayBus};
 use crate::runner::sim::TestHost;
 use crate::runner::{
@@ -2457,11 +2458,8 @@ impl InstanceManager {
     }
 
     /// Delivers chat separately from activity covered by twitch.events.read.
-    pub fn deliver_twitch_event(&self, kind: &str, payload: Value) -> Value {
-        let chat_kind = matches!(
-            kind.to_ascii_lowercase().as_str(),
-            "chat" | "chatmessage" | "message"
-        );
+    pub fn deliver_twitch_event(&self, kind: TwitchEventKind, payload: Value) -> Value {
+        let chat_kind = kind == TwitchEventKind::ChatMessage;
         let ids: Vec<String> = {
             let map = self.lock();
             map.iter()
@@ -2479,7 +2477,7 @@ impl InstanceManager {
                 chat_event_from_twitch_payload(&payload)
             } else {
                 HostEvent::Twitch {
-                    kind: kind.to_string(),
+                    kind: kind.wire().to_string(),
                     payload: payload.clone(),
                 }
             };

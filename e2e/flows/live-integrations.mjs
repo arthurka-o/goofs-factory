@@ -16,6 +16,8 @@ async function checkTwitchActivity(desktop, twitch) {
       const { state } = await desktop.rpc("instances.state", { instanceId: "live-obs" });
       return state.observed === id ? JSON.parse(state.result) : null;
     }, { timeout: 8000, label: type + " in logic and events.read" });
+    const kind = type.includes("redemption") ? "redemption" : type.split(".")[1];
+    assertEqual([result.latest.kind, result.latest.id], [kind, id], "history uses the live kind and ID for " + type);
     assertEqual(result.latest.payload, result.event, "event history matches direct delivery for " + type);
     return result;
   };

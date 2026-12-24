@@ -1,6 +1,6 @@
 //! A disposable runner. Only its private view shares transport with live instances.
 use super::*;
-use crate::integrations::twitch::TwitchEvent;
+use crate::integrations::twitch::{TwitchEvent, TwitchEventKind as Kind};
 use crate::overlay::PrivatePreview;
 use crate::runner::{Scenario, sim};
 
@@ -177,54 +177,27 @@ fn remember<T>(feed: &mut std::collections::VecDeque<T>, entry: T) {
     feed.push_back(entry);
 }
 
-/// Simulated Twitch events available to rehearsal: wire kind, friendly name, default detail.
-pub const EVENTS: &[(&str, &str, &str)] = &[
-    ("subscription", "Subscription", "Tier 1"),
-    ("raid", "Raid", "128"),
-    ("cheer", "Cheer", "500"),
-    ("redemption", "Channel Points", "Reward title"),
-    ("stream.online", "Stream online", ""),
-    ("stream.offline", "Stream offline", ""),
-    ("follow", "Follow", ""),
-    ("gift", "Gift subscription", "5"),
-    ("poll", "Poll", "Which goof?"),
-    ("prediction", "Prediction", "Who wins?"),
-];
-
-fn canonical_event_kind(raw: &str) -> GoofResult<&'static str> {
-    let normalized: String = raw
-        .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect();
-    match normalized.as_str() {
-        "subscription" | "subscribe" | "sub" | "resubscription" => Ok("subscription"),
-        "raid" => Ok("raid"),
-        "cheer" | "bits" => Ok("cheer"),
-        "redemption"
-        | "points"
-        | "point"
-        | "channelpoints"
-        | "channelpoint"
-        | "channelpointredemption"
-        | "reward" => Ok("redemption"),
-        "streamonline" | "stream" | "online" => Ok("stream.online"),
-        "streamoffline" | "offline" => Ok("stream.offline"),
-        "follow" => Ok("follow"),
-        "gift" | "giftsub" => Ok("gift"),
-        "poll" => Ok("poll"),
-        "prediction" => Ok("prediction"),
-        "chat" | "chatmessage" | "message" => Err(error("Send chat as a chat message.")),
-        _ => Err(error(&format!("Unknown Twitch event: {raw}."))),
-    }
+pub(crate) fn events() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
+    Kind::activities().map(|kind| {
+        let (name, detail) = event_meta(kind);
+        (kind.wire(), name, detail)
+    })
 }
 
-fn event_meta(wire: &'static str) -> (&'static str, &'static str) {
-    EVENTS
-        .iter()
-        .find(|entry| entry.0 == wire)
-        .map(|&(_, friendly, detail)| (friendly, detail))
-        .unwrap_or((wire, ""))
+fn event_meta(kind: Kind) -> (&'static str, &'static str) {
+    match kind {
+        Kind::Subscription => ("Subscription", "Tier 1"),
+        Kind::Raid => ("Raid", "128"),
+        Kind::Cheer => ("Cheer", "500"),
+        Kind::Redemption => ("Channel Points", "Reward title"),
+        Kind::StreamOnline => ("Stream online", ""),
+        Kind::StreamOffline => ("Stream offline", ""),
+        Kind::Follow => ("Follow", ""),
+        Kind::Gift => ("Gift subscription", "5"),
+        Kind::Poll => ("Poll", "Which goof?"),
+        Kind::Prediction => ("Prediction", "Who wins?"),
+        Kind::ChatMessage => ("Chat", ""),
+    }
 }
 
 fn parse_tier(detail: &str) -> GoofResult<&'static str> {
@@ -271,95 +244,66 @@ fn simulate_event(
     detail: &str,
     at_ms: i64,
 ) -> GoofResult<(HostEvent, String, String, String)> {
-    let wire = canonical_event_kind(kind)?;
-    let (friendly, default_detail) = event_meta(wire);
+    let kind = Kind::parse(kind).ok_or_else(|| error(&format!("Unknown Twitch event: {kind}.")))?;
+    let (friendly, default_detail) = event_meta(kind);
     let actor = viewer_name(user);
-    let (detail, input) = if wire == "redemption" && configured_reward_id(view, detail).is_none() {
-        detail.split_once(" | ").unwrap_or((detail, ""))
-    } else {
-        (detail, "")
-    };
+    let (detail, input) =
+        if kind == Kind::Redemption && configured_reward_id(view, detail).is_none() {
+            detail.split_once(" | ").unwrap_or((detail, ""))
+        } else {
+            (detail, "")
+        };
     let detail = if detail.trim().is_empty() {
         default_detail.to_string()
     } else {
         detail.trim().chars().take(120).collect()
     };
     let channel = "rehearsal".to_string();
-    let (event, event_user, amount) = match wire {
-        "subscription" => (
-            TwitchEvent::Subscription {
-                channel,
-                user: actor.clone(),
-                tier: parse_tier(&detail)?.to_string(),
-                months: 1,
-            },
-            actor.clone(),
-            0,
-        ),
-        "raid" => {
-            let viewers = parse_count(&detail, "raid viewers", 1_000_000)?;
-            (
-                TwitchEvent::Raid {
-                    channel,
-                    from: actor.clone(),
-                    viewers,
-                },
-                actor.clone(),
-                viewers,
-            )
-        }
-        "cheer" => {
+    let event = match kind {
+        Kind::Subscription => TwitchEvent::Subscription {
+            channel,
+            user: actor.clone(),
+            tier: parse_tier(&detail)?.to_string(),
+            months: 1,
+        },
+        Kind::Raid => TwitchEvent::Raid {
+            channel,
+            from: actor.clone(),
+            viewers: parse_count(&detail, "raid viewers", 1_000_000)?,
+        },
+        Kind::Cheer => {
             let bits = parse_count(&detail, "cheer bits", 1_000_000)?;
-            (
-                TwitchEvent::Cheer {
-                    channel,
-                    user: actor.clone(),
-                    bits,
-                    message: format!("Cheer {bits}"),
-                },
-                actor.clone(),
+            TwitchEvent::Cheer {
+                channel,
+                user: actor.clone(),
                 bits,
-            )
+                message: format!("Cheer {bits}"),
+            }
         }
-        "redemption" => (
-            TwitchEvent::Redemption {
-                channel,
-                redemption_id: uuid::Uuid::new_v4().to_string(),
-                user_id: format!("sim:{}", actor.to_lowercase()),
-                user_input: input.to_string(),
-                user: actor.clone(),
-                reward: detail.clone(),
-                reward_id: configured_reward_id(view, &detail).unwrap_or_default(),
-            },
-            actor.clone(),
-            0,
-        ),
-        "stream.online" => (TwitchEvent::StreamOnline { channel }, String::new(), 0),
-        "stream.offline" => (TwitchEvent::StreamOffline { channel }, String::new(), 0),
-        "follow" => (
-            TwitchEvent::Follow {
-                channel,
-                user: actor.clone(),
-            },
-            actor.clone(),
-            0,
-        ),
-        "gift" => {
-            let total = parse_count(&detail, "gift count", 1_000_000)?;
-            (
-                TwitchEvent::Gift {
-                    channel,
-                    user: actor.clone(),
-                    total,
-                    tier: "1000".into(),
-                    anonymous: false,
-                },
-                actor.clone(),
-                total,
-            )
-        }
-        "poll" | "prediction" => {
-            let poll = wire == "poll";
+        Kind::Redemption => TwitchEvent::Redemption {
+            channel,
+            redemption_id: uuid::Uuid::new_v4().to_string(),
+            user_id: format!("sim:{}", actor.to_lowercase()),
+            user_input: input.to_string(),
+            user: actor.clone(),
+            reward: detail.clone(),
+            reward_id: configured_reward_id(view, &detail).unwrap_or_default(),
+        },
+        Kind::StreamOnline => TwitchEvent::StreamOnline { channel },
+        Kind::StreamOffline => TwitchEvent::StreamOffline { channel },
+        Kind::Follow => TwitchEvent::Follow {
+            channel,
+            user: actor.clone(),
+        },
+        Kind::Gift => TwitchEvent::Gift {
+            channel,
+            user: actor.clone(),
+            total: parse_count(&detail, "gift count", 1_000_000)?,
+            tier: "1000".into(),
+            anonymous: false,
+        },
+        Kind::Poll | Kind::Prediction => {
+            let poll = kind == Kind::Poll;
             let mut data = if poll {
                 json!({"choices":[{"id":"rock","title":"Rock"},{"id":"paper","title":"Paper"}]})
             } else {
@@ -367,27 +311,12 @@ fn simulate_event(
             };
             data["title"] = json!(detail);
             data["id"] = json!(uuid::Uuid::new_v4().to_string());
-            (
-                crate::integrations::twitch::activity_event(channel, poll, "begin", &data, None),
-                String::new(),
-                0,
-            )
+            crate::integrations::twitch::activity_event(channel, poll, "begin", &data, None)
         }
-        _ => return Err(error("Unsupported Twitch event.")),
+        Kind::ChatMessage => return Err(error("Send chat as a chat message.")),
     };
-    let mut payload = serde_json::to_value(&event)
-        .map_err(|_| error("Could not build the simulated Twitch event."))?;
-    if let Some(object) = payload.as_object_mut() {
-        object.insert("userName".into(), json!(event_user));
-        object.insert("amount".into(), json!(amount));
-        let id = object
-            .get("redemptionId")
-            .cloned()
-            .unwrap_or_else(|| json!(uuid::Uuid::new_v4().to_string()));
-        object.insert("id".into(), id);
-        object.insert("atMs".into(), json!(at_ms));
-    }
-    let actor = if event_user.is_empty() {
+    let (kind, payload) = event.for_host(at_ms, "");
+    let actor = if payload["userName"] == "" {
         "Twitch".to_owned()
     } else {
         actor
@@ -404,7 +333,7 @@ fn simulate_event(
     };
     Ok((
         HostEvent::Twitch {
-            kind: wire.to_string(),
+            kind: kind.wire().to_string(),
             payload,
         },
         label,

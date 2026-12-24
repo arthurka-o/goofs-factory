@@ -289,7 +289,7 @@ fn transcript(pal: &Pal, r: &View, height: f32) -> El {
     list
 }
 fn simulator(state: &Ui, pal: &Pal, r: &View) -> El {
-    use crate::instances::rehearsal::EVENTS;
+    use crate::instances::rehearsal::events;
     let user = viewer_name(&state.input_text("practice.user"));
     let mut choices = actions();
     let selected = state.input_text("practice.event");
@@ -298,7 +298,7 @@ fn simulator(state: &Ui, pal: &Pal, r: &View) -> El {
             .font(H2)
             .color(pal.text),
     );
-    for &(kind, name, default) in EVENTS {
+    for (kind, name, default) in events() {
         let name = tr(name);
         let default = if kind == "redemption" {
             r.defs["controls"]
