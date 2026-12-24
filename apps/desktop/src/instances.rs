@@ -2087,20 +2087,14 @@ impl InstanceManager {
                     })),
                 )
             }
-            HostEffect::SceneCommand { command } => {
-                let scene_id = command
-                    .get("sceneId")
-                    .and_then(Value::as_str)
-                    .unwrap_or("scene-0")
-                    .to_string();
-                let command = match command.as_object() {
-                    Some(object) => {
-                        let mut copy = object.clone();
-                        copy.remove("sceneId");
-                        Value::Object(copy)
-                    }
-                    None => command.clone(),
-                };
+            HostEffect::SceneCommand { scene_id, command } => {
+                // Older checkpoints did not preserve the authorized target.
+                if scene_id.is_empty() {
+                    return (
+                        EffectOutcome::failed("goofs_invalid_scene", "scene command has no target"),
+                        None,
+                    );
+                }
                 (
                     EffectOutcome::ok(json!({ "accepted": true })),
                     Some(json!({

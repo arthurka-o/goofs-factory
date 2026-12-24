@@ -200,9 +200,13 @@ impl SimulationHost for TestHost {
             }),
             HostEffect::ObsStreamStop => json!({ "ok": true }),
             HostEffect::SceneCommand { .. } => json!({ "accepted": true }),
-            HostEffect::SceneDraw { scene_id, .. } => json!({
+            HostEffect::SceneDraw {
+                scene_id,
+                generation,
+                ..
+            } => json!({
                 "accepted": true,
-                "generation": self.next_id("scene"),
+                "generation": generation.unwrap_or(1),
                 "sceneId": scene_id,
             }),
             HostEffect::SceneBatch { summary, .. } => json!({

@@ -1,6 +1,6 @@
 import type { JsonObject, JsonValue } from "./json.js";
 import type { IntegrationId, PermissionRequest } from "./permissions.js";
-import type { SceneCommand, SceneSpec } from "./scene.js";
+import type { HostSceneSpec, SceneCommand, SceneSpec } from "./scene.js";
 
 import type { CONTROL_KINDS } from "./metadata.generated.js";
 export type ControlKind = (typeof CONTROL_KINDS)[number];
@@ -483,11 +483,12 @@ export interface ObsBindings {
 export interface SceneBindings {
   draw(spec: SceneDrawRequest): Promise<SceneDrawResult>;
   emit(command: SceneEmitRequest): Promise<SceneEmitResult>;
+  batch(sceneId: string, bytes: Uint8Array): Promise<SceneEmitResult>;
 }
 
 export interface SceneDrawRequest {
   readonly sceneId: string;
-  readonly spec: SceneSpec;
+  readonly spec: HostSceneSpec | SceneSpec;
   readonly generation?: number;
 }
 

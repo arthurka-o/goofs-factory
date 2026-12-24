@@ -363,7 +363,9 @@ pub enum HostEffect {
         args: Value,
     },
     SceneCommand {
-        command: Value,
+        #[serde(default)]
+        scene_id: String,
+        command: goofs_protocol::SceneCommand,
     },
     SceneDraw {
         scene_id: String,

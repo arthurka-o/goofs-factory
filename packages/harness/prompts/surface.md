@@ -52,11 +52,11 @@ export interface ObsWriteResult { readonly ok: boolean; }
 export interface ObsInputWriteRequest { readonly input: string; readonly value: JsonValue; }
 export interface ObsFilterWriteRequest { readonly filter: string; readonly value: JsonValue; }
 export interface ObsBindings { readonly state: { read(): Promise<ObsStateSnapshot>; }; readonly scene: { switch(request: ObsSceneSwitchRequest): Promise<ObsWriteResult>; }; readonly input: { write(request: ObsInputWriteRequest): Promise<ObsWriteResult>; }; readonly filter: { write(request: ObsFilterWriteRequest): Promise<ObsWriteResult>; }; stopStream(): Promise<ObsWriteResult>; }
-export interface SceneDrawRequest { readonly sceneId: string; readonly spec: SceneSpec; readonly generation?: number; }
+export interface SceneDrawRequest { readonly sceneId: string; readonly spec: HostSceneSpec | SceneSpec; readonly generation?: number; }
 export interface SceneDrawResult { readonly accepted: boolean; readonly generation: number; }
 export interface SceneEmitRequest { readonly sceneId: string; readonly command: SceneCommand; }
 export interface SceneEmitResult { readonly accepted: boolean; }
-export interface SceneBindings { draw(spec: SceneDrawRequest): Promise<SceneDrawResult>; emit(command: SceneEmitRequest): Promise<SceneEmitResult>; }
+export interface SceneBindings { draw(spec: SceneDrawRequest): Promise<SceneDrawResult>; emit(command: SceneEmitRequest): Promise<SceneEmitResult>; batch(sceneId: string, bytes: Uint8Array): Promise<SceneEmitResult>; }
 export interface AudioPlayRequest { readonly cue: string; readonly volume?: number; readonly loop?: boolean; readonly fadeMs?: number; }
 export interface AudioPlayResult { readonly played: boolean; readonly code?: "played" | "blocked" | "denied" | "not_found" | "bad_cue" | "rate_limited" | "unsupported"; }
 export interface AudioBindings { play(request: AudioPlayRequest): Promise<AudioPlayResult>; }

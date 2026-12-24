@@ -189,6 +189,28 @@ fn opt_integer_field(args: &Value, key: &str) -> Result<Option<i64>, BindingErro
     }
 }
 
+fn check_scene_id(id: &str) -> Result<(), BindingError> {
+    if !(1..=64).contains(&id.len())
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+    {
+        return Err(BindingError::invalid("sceneId must match [a-z0-9_-]{1,64}"));
+    }
+    Ok(())
+}
+
+fn scene_id(args: &Value) -> Result<String, BindingError> {
+    let id = opt_string_field(args, "sceneId")?
+        .or(opt_string_field(args, "scene_id")?)
+        .ok_or_else(|| BindingError::invalid("sceneId is required"))?;
+    check_scene_id(&id)?;
+    if args.get("scene_id").is_some_and(|alias| alias != &id) {
+        return Err(BindingError::invalid("scene ids disagree"));
+    }
+    Ok(id)
+}
+
 /// Builds the effect one binding call asks for.
 pub fn build_effect(id: &str, args: &Value) -> Result<HostEffect, BindingError> {
     match id {
@@ -250,29 +272,45 @@ pub fn build_effect(id: &str, args: &Value) -> Result<HostEffect, BindingError> 
         }
         "obs.stream.stop" => Ok(HostEffect::ObsStreamStop),
         "scene.draw" => {
-            let scene_id = opt_string_field(args, "sceneId")?
-                .or(opt_string_field(args, "scene_id")?)
-                .ok_or_else(|| BindingError::invalid("sceneId is required"))?;
+            let scene_id = scene_id(args)?;
             let spec = args
                 .get("spec")
                 .cloned()
                 .ok_or_else(|| BindingError::invalid("spec is required"))?;
-            scene::validate_scene_spec(&spec)
+            let checked = scene::validate_scene_spec(&spec)
                 .map_err(|error| BindingError::new(&error.tag, error.message))?;
+            if checked.scene_id != scene_id {
+                return Err(BindingError::invalid(
+                    "scene spec id does not match sceneId",
+                ));
+            }
+            let generation = opt_integer_field(args, "generation")?;
+            if generation.is_some_and(|value| u32::try_from(value).is_err()) {
+                return Err(BindingError::invalid("generation must be a uint32"));
+            }
             Ok(HostEffect::SceneDraw {
                 scene_id,
                 spec,
-                generation: opt_integer_field(args, "generation")?,
+                generation,
             })
         }
         "scene.emit" => {
-            let command = args
+            let scene_id = scene_id(args)?;
+            let mut command = args
                 .get("command")
                 .cloned()
                 .ok_or_else(|| BindingError::invalid("command is required"))?;
-            scene::validate_scene_command(&command)
+            if let Some(fields) = command.as_object_mut()
+                && let Some(nested) = fields.remove("sceneId")
+                && nested != scene_id
+            {
+                return Err(BindingError::invalid(
+                    "scene command id does not match sceneId",
+                ));
+            }
+            let command = scene::validate_scene_command(command)
                 .map_err(|error| BindingError::new(&error.tag, error.message))?;
-            Ok(HostEffect::SceneCommand { command })
+            Ok(HostEffect::SceneCommand { scene_id, command })
         }
         "audio.play" => Ok(HostEffect::AudioPlay {
             asset: string_field(args, "cue")?,
@@ -623,6 +661,7 @@ fn prepare_scene_batch(
         ));
     }
 
+    check_scene_id(&scene_id).map_err(BindingError::into_host)?;
     let (_, summary) = scene::decode_batch(&scene_id, &bytes)
         .map_err(|error| BindingError::new(&error.tag, error.message).into_host())?;
     let summary_json = serde_json::to_value(&summary)

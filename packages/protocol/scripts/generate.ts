@@ -23,6 +23,7 @@ import {
   emitRust,
   emitRustModules,
   emitTypeScript,
+  emitTypeScriptDeclarations,
   validateJsonSchema,
   RUST_MODULE_NAMES,
   type ContractModel,
@@ -202,6 +203,8 @@ const buildArtifacts = (): Map<string, string> => {
 
   const typescript = emitTypeScript(models)
   artifacts.set("generated/ts/index.ts", typescript)
+  const scenes = models.filter(model => model.name === "SceneSpec" || model.name === "SceneCommand")
+  artifacts.set("../goof-sdk/src/host-scene.generated.d.ts", emitTypeScriptDeclarations(scenes))
 
   const openapi = emitOpenApi(models, httpEndpoints)
   const openapiDocument = JSON.parse(openapi) as {

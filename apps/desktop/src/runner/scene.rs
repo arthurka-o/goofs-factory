@@ -554,12 +554,32 @@ pub fn validate_scene_spec(value: &Value) -> Result<goofs_protocol::SceneSpec, S
     Ok(spec)
 }
 
-/// Validates one scene command against the generated contract.
-pub fn validate_scene_command(value: &Value) -> Result<goofs_protocol::SceneCommand, SceneError> {
+/// Normalizes the SDK spelling before the host stores or forwards a command.
+pub fn validate_scene_command(value: Value) -> Result<goofs_protocol::SceneCommand, SceneError> {
+    let fields = value
+        .as_object()
+        .ok_or_else(|| SceneError::invalid("expected a scene command"))?;
+    if value.get("op").and_then(Value::as_str) == Some("clear") {
+        if fields
+            .keys()
+            .any(|key| !matches!(key.as_str(), "op" | "seed"))
+            || fields
+                .get("seed")
+                .is_some_and(|seed| !seed.as_u64().is_some_and(|n| u32::try_from(n).is_ok()))
+        {
+            return Err(SceneError::invalid("invalid clear command"));
+        }
+        return Ok(goofs_protocol::SceneCommand::SceneClear {});
+    }
     let command: goofs_protocol::SceneCommand = serde_json::from_value(value.clone())
         .map_err(|error| SceneError::invalid(format!("scene command is not valid: {error}")))?;
     command
         .validate()
         .map_err(|error| SceneError::invalid(format!("scene command is not valid: {error}")))?;
+    // Serde drops undeclared fields on tagged variants, unlike the overlay decoder.
+    let canonical = serde_json::json!(command);
+    if fields.keys().any(|key| canonical.get(key).is_none()) {
+        return Err(SceneError::invalid("unknown scene command field"));
+    }
     Ok(command)
 }

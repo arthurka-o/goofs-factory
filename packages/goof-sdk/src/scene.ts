@@ -1,3 +1,5 @@
+export type { SceneSpec as HostSceneSpec, SceneCommand as HostSceneCommand } from "./host-scene.generated.js";
+
 /** Scene contract. Logic owns the simulation; the shell only draws what these types describe. */
 export type QualityTier = "high" | "medium" | "low" | "potato";
 

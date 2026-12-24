@@ -103,7 +103,6 @@ interface SceneRuntime {
   fit: SceneFit;
   visible: boolean;
   status: SceneStatus;
-  snapshot?: Uint8Array;
   atlas?: AtlasTexture;
   recipe?: RecipeSim;
   buffer: { bytes: ArrayBuffer; floats: Float32Array; words: Uint32Array; capacity: number };
@@ -251,7 +250,6 @@ export class SceneRenderer {
       this.#clearEntities(scene);
       scene.seq = 0;
       scene.tick = 0;
-      scene.snapshot = undefined;
       scene.lastDrawCount = 0;
     } else {
       scene = emptyScene(sceneId, emptyRect(), 0, "contain", true);
@@ -314,7 +312,6 @@ export class SceneRenderer {
     scene.seq = seq;
     scene.tick = frame.header.tick;
     scene.dirty = true;
-    if (frame.fullSnapshot) scene.snapshot = new Uint8Array(bytes.slice(0));
     this.#updateStatus(scene);
     return { ok: true, applied: applied.applied, ignored: applied.ignored };
   }
@@ -578,10 +575,6 @@ export class SceneRenderer {
     scene.nextSlot = 0;
     scene.slotOf.clear();
     scene.freeTop = 0;
-    for (let index = 0; index < scene.slotsAllocated; index += 1) {
-      scene.freeSlots[index] = index;
-    }
-    scene.freeTop = scene.slotsAllocated;
   }
 
   #applyFrame(scene: SceneRuntime, frame: GfsbFrame): { applied: number; ignored: number } {
@@ -969,16 +962,8 @@ export class SceneRenderer {
     for (const scene of this.#scenes.values()) {
       scene.recoveries += 1;
       scene.dirty = true;
-      if (scene.snapshot) {
-        const bytes = scene.snapshot.buffer.slice(
-          scene.snapshot.byteOffset,
-          scene.snapshot.byteOffset + scene.snapshot.byteLength,
-        ) as ArrayBuffer;
-        const decoded = decodeGfsb(bytes);
-        if (decoded.ok) this.#applyFrame(scene, decoded.value);
-      } else {
-        this.#options.onResync?.(scene.id);
-      }
+      // The CPU entity table survives context loss and includes clears and deltas after the last full frame.
+      if (!scene.capacity) this.#options.onResync?.(scene.id);
     }
     this.#emit({ type: "recovered", backend: kind });
     if (previous && previous !== kind) {
