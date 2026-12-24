@@ -2893,6 +2893,11 @@ fn acceptance_prompt(contract: &Contract, job: &CreationJob, correction: Option<
         serde_json::to_string(&job.platforms).unwrap_or_else(|_| "[]".to_string()),
         serde_json::to_string_pretty(&items).unwrap_or_default()
     );
+    if contract.viewer_overlay == Some(true) {
+        prompt.push_str(
+            "\nUse minimal state that drives the visible result. Test repeated triggers and the approved reset. Let the view derive fixed styling, geometry and animation from changing data. Assert coordinates only when the behavior needs them. Keep steps concise.",
+        );
+    }
     if let Some(errors) = correction {
         prompt.push_str("\n\nYour previous acceptance source was rejected:\n");
         prompt.push_str(errors);

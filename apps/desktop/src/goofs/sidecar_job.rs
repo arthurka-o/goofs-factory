@@ -890,9 +890,13 @@ impl SidecarJob {
         });
         let value = self.call("compilePanel", params, progress).await?;
         let diagnostics = diagnostics_of(&value);
-        if has_errors(&diagnostics) {
+        if let Some(error) = diagnostics.iter().find(|item| item.severity == "error") {
+            let mut reason = format!("{}: {}", error.code, error.message);
+            if let Some(expected) = &error.expected {
+                reason.push_str(&format!("; expected: {expected}"));
+            }
             return Err(
-                GoofError::new("panel_compile_failed", "the panel did not compile")
+                GoofError::new("panel_compile_failed", truncate_chars(&reason, 512))
                     .with_path(panel_file.to_string()),
             );
         }

@@ -27,6 +27,12 @@ pub fn system_prompt(revision: bool, view_sdk: &str) -> String {
     let policy = include_str!("../../../../packages/harness/prompts/creation/build.md");
     let reference = crate::model_broker::authoring_reference();
     let mut prompt = format!("You are the Goofs Factory goof builder.\n\n{policy}\n\n{reference}");
+    if !revision && !view_sdk.is_empty() {
+        prompt.push_str(include_str!(
+            "../../../../packages/harness/prompts/creation/art.md"
+        ));
+        prompt.push('\n');
+    }
     prompt.push_str(view_sdk);
     if revision {
         prompt.push_str(

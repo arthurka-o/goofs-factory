@@ -157,6 +157,7 @@ export default function Panel() {
     cpSync(join(repoRoot, "e2e", "fixtures", "personal-media", "red.jpg"), join(dir, "assets", "sun.jpg"));
     cpSync(join(dir, "assets", "sun.png"), join(dir, "assets", "other", "moon.png"));
     for (const [label, body] of [
+      ["unknown prop", 'export default function Panel() { return <ui.screen><ui.stat label="Score" bogus="bad" /></ui.screen>; }'],
       ["ambiguous stem", 'export default function Panel() { return <ui.screen><ui.button label="Bad" action="action.pad_1" image="sun" /></ui.screen>; }'],
       ["ambiguous filename", 'export default function Panel() { return <ui.screen><ui.button label="Bad" action="action.pad_1" image="moon.png" /></ui.screen>; }'],
       ["recursive", "function Loop() { return <Loop />; } export default function Panel() { return <Loop />; }"],
@@ -177,6 +178,10 @@ export default function Panel() {
       writeFileSync(join(dir, "panel.tsx"), 'import { ui } from "@goofs/goof-sdk";\n' + body);
       const rejected = await d.rpc("panel.compile", { goofId }).then(() => null, error => error);
       assertEqual(rejected?.code, "panel_compile_failed", label + " panel rejected during lowering");
+      if (label === "unknown prop") {
+        assert(rejected.message.includes("panel_unknown_prop") && rejected.message.includes("bogus")
+          && rejected.message.includes("expected:") && !rejected.message.includes(dir), "panel error names the invalid prop and allowed alternatives");
+      }
       assertEqual(readFileSync(join(dir, "panel.json"), "utf8"), installed, "preserve accepted panel after " + label);
     }
     writeFileSync(join(dir, "panel.tsx"), `import { ui } from "@goofs/goof-sdk";

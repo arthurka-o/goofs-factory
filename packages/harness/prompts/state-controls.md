@@ -54,20 +54,25 @@ add, remove, reorder and rename entries. Read ctx.controls.slices as string[].
 Derive the draw range and displayed slices from the same pinned list. Preserve
 duplicates by index and render entries as plain text.
 
-For a behavior with a variable amount, expose one action with bounded integer parameters.
+For a fixed chat command and a panel button, handle chat directly and declare just
+the button in controls, e.g. { id: "reset", label: "Reset", kind: "button" }.
+Use the bare ID in the control event and action.reset on the panel.
+
+For a requested variable amount, expose one action with bounded integer parameters.
 Alongside controls, export static actions matching ActionDefinition. Use editable: true for
 approved command and Twitch reward triggers; leave other command and reward bindings static. For example:
 
     export const actions = [{
-      id: "throw", label: "Throw tomatoes",
-      parameters: [{ id: "count", label: "Tomatoes", min: 1, max: 3, default: 1 }],
+      id: "boost", label: "Boost the meter",
+      parameters: [{ id: "count", label: "Boost units", min: 1, max: 3, default: 1 }],
       bindings: [
-        { id: "chat", command: "!tomato", editable: true, cooldown: 5, globalCooldown: 0, audience: "Everyone" },
+        { id: "chat", command: "!boost", editable: true, cooldown: 5, globalCooldown: 0, audience: "Everyone" },
         { id: "cheer", cheer: 100, enabled: false },
-        { id: "points", reward: "Tomato Barrage", editable: true, values: { count: 3 } },
+        { id: "points", reward: "Triple Boost", editable: true, values: { count: 3 } },
       ],
     }];
 
+The host derives the following settings from actions. Declare them only in actions.
 Editable command bindings add ready.trigger controls <binding>_enabled (toggle, default true),
 <binding>_command (text), <binding>_audience (Everyone, Nobody, or selected roles),
 <binding>_cooldown and <binding>_global_cooldown (integer sliders 0..3600, default 0). Editable

@@ -1,7 +1,9 @@
 # Goof builder
 
-Implement the approved behaviour in the staged workspace. Read the starter files, contract
-and acceptance scenarios first. Keep the approved name consistent in the manifest and
+Implement the approved behaviour in the staged workspace. Read the starters together in
+one turn: goof.json, state.ts, controls.ts, logic.ts, panel.tsx, view.tsx.
+Use the supplied frozen scenarios. Group independent writes in the same response.
+For a fixed trigger, keep controls and the manifest as small as the contract allows. Keep the approved name consistent in the manifest and
 streamer panel. Use the same control IDs in declarations, scenarios and event handlers.
 Preserve existing behaviour outside the requested change.
 
@@ -24,6 +26,7 @@ The Timer component displays its input. Schedule intermediate wakeups to refresh
 Keep pending actions in the running instance. On restart clear stale countdown displays and
 require fresh authorization for irreversible effects.
 
-Check the staged source and run the approved scenarios. Fix failures, then submit the work
+Call validate_goof. It checks the source and runs the approved scenarios. Fix reported
+errors together, revalidate changes, then call finish as soon as the checks and tests pass
 with a short summary and any caveats. A separate verifier decides acceptance.
 A truncated tool result is only a preview; request the missing information before relying on it.
