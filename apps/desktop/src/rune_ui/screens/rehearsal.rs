@@ -1,5 +1,6 @@
 //! Studio rehearsal only sends commands to the disposable runner.
 
+use crate::creation::jobs::JobStage;
 use crate::instances::rehearsal::{Action, CROWD, Role, Subscription, View, viewer_name};
 use crate::rune_ui::i18n::{message, tr};
 use crate::rune_ui::widgets::text;
@@ -104,7 +105,7 @@ fn original_instructions(state: &Ui, goof: &GoofRow) -> Option<String> {
         .creation
         .iter()
         .find(|job| {
-            job.stage == "done"
+            job.stage == JobStage::Done
                 && job.goof_id.as_ref() == Some(&goof.id)
                 && job.result_text("version") == Some(&goof.version)
         })

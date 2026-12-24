@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use crate::cli::Cli;
 use crate::core::{AppConfig, AppCore, AppState, CoreOptions, ProfilePaths, RunMode};
+use crate::creation::jobs::JobStage;
 use crate::desktop::placement::PlacementView;
 use crate::goofs::manifest::{GoofOrigin, GoofRecord};
 use crate::goofs::workspace::{Workspace, resolve_builtin};
@@ -233,14 +234,14 @@ pub struct CreationItemRow {
 }
 
 /// One creation or revision job shown by the window.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct CreationRow {
     pub id: String,
     pub draft_id: String,
     pub goof_id: Option<String>,
     pub name: Option<String>,
     pub mode: String,
-    pub stage: String,
+    pub stage: JobStage,
     pub revision: u32,
     pub description: String,
     pub platforms: Vec<String>,
@@ -267,29 +268,6 @@ impl CreationRow {
     /// The active behaviour sentences of the contract.
     pub fn active_items(&self) -> impl Iterator<Item = &CreationItemRow> {
         self.items.iter().filter(|item| item.status == "active")
-    }
-
-    /// Whether this stage is still running on the worker.
-    pub fn is_running(&self) -> bool {
-        matches!(
-            self.stage.as_str(),
-            "interpreting" | "accepting" | "building" | "verifying"
-        )
-    }
-
-    /// Whether this job holds the target lock and still waits for an action.
-    pub fn is_open(&self) -> bool {
-        matches!(
-            self.stage.as_str(),
-            "interpreting"
-                | "brainstorming"
-                | "awaiting_contract"
-                | "accepting"
-                | "building"
-                | "verifying"
-                | "blocked"
-                | "interrupted"
-        )
     }
 }
 

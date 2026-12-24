@@ -1,5 +1,6 @@
 //! The creation view: one goof being described, approved and built from the Dashboard prompt.
 
+use crate::creation::jobs::JobStage;
 use crate::rune_ui::i18n::{message, tr};
 use crate::rune_ui::widgets::text;
 use rune::{El, col, el, row};
@@ -20,11 +21,7 @@ const COL_W: f32 = 760.0;
 pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let job = job.clone();
     let mut body = col().w_full().min_w(0.0).gap(10.0);
-    let title = if job.mode == "revise" {
-        tr("Updating your goof")
-    } else {
-        tr("Creating your goof")
-    };
+    let (_, title) = job_titles(&job);
     let mut header = col()
         .w_full()
         .min_w(0.0)
@@ -50,9 +47,8 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         .gap(6.0)
         .items_center()
         .flex_wrap()
-        .child(badge(pal, stage_label(&job.stage), stage_tone(&job.stage)));
-    if job.goof_id.is_some()
-        && !job.is_open()
+        .child(stage_badge(pal, job.stage));
+    if job.stage.is_terminal()
         && let Some(goof_id) = job.goof_id.clone()
     {
         meta = meta
@@ -61,8 +57,8 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     header = header.child(meta);
     body = body.child(header);
 
-    match job.stage.as_str() {
-        "interpreting" => {
+    match job.stage {
+        JobStage::Interpreting => {
             body = body.child(waiting_card(
                 pal,
                 tr("Understanding your request…"),
@@ -70,10 +66,10 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
                 "creation-interpreting",
             ));
         }
-        "brainstorming" => {
+        JobStage::Brainstorming => {
             body = body.child(brainstorm_card(state, pal, &job));
         }
-        "accepting" => {
+        JobStage::Accepting => {
             body = body.child(waiting_card(
                 pal,
                 tr("Writing the acceptance tests…"),
@@ -81,10 +77,10 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
                 "creation-accepting",
             ));
         }
-        "building" | "verifying" => {
+        JobStage::Building | JobStage::Verifying => {
             body = body.child(waiting_card(
                 pal,
-                if job.stage == "verifying" {
+                if job.stage == JobStage::Verifying {
                     tr("Checking the build…")
                 } else {
                     tr("Building your goof…")
@@ -93,22 +89,30 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
                 "creation-building",
             ));
         }
-        "awaiting_contract" => {
+        JobStage::AwaitingContract => {
             body = body.child(contract_card(state, pal, &job));
         }
-        "blocked" => {
+        JobStage::Blocked => {
             body = body.child(outcome_card(state, pal, &job));
         }
-        "done" | "answered" => {
+        JobStage::Answered => {
+            body = body.child(answer(pal, &job)).child(
+                row().child(
+                    neutral_button(pal, tr("Back to Dashboard"))
+                        .on_press(|s: &mut Ui| s.goto(Screen::Dashboard)),
+                ),
+            );
+        }
+        JobStage::Done => {
             body = body.child(delivered_card(pal, &job));
         }
-        "failed" => {
+        JobStage::Failed => {
             body = body.child(failed_card(state, pal, &job));
         }
-        "interrupted" => {
+        JobStage::Interrupted => {
             body = body.child(interrupted_card(state, pal, &job));
         }
-        "cancelled" => {
+        JobStage::Cancelled => {
             body = body.child(
                 titled_card(pal, tr("Cancelled"), Some(tr("Nothing was changed."))).child(
                     button(pal, tr("Back to Dashboard"))
@@ -116,21 +120,8 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
                 ),
             );
         }
-        _ => {
-            body = body.child(waiting_card(
-                pal,
-                tr("Working on it…"),
-                tr("Please wait."),
-                "creation-working",
-            ));
-        }
     }
-    if job.is_open()
-        && !matches!(
-            job.stage.as_str(),
-            "brainstorming" | "awaiting_contract" | "blocked" | "interrupted"
-        )
-    {
+    if job.stage.is_active() {
         let cancel_id = job.id.clone();
         let cancel_key = format!("creation-cancel:{}", job.id);
         body = body.child(
@@ -209,7 +200,7 @@ fn review_chat(pal: &Pal, job: &CreationRow) -> Vec<El> {
 
 /// The reply field and its action for a creation chat.
 fn feedback_box(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
-    let brainstorming = job.stage == "brainstorming";
+    let brainstorming = job.stage == JobStage::Brainstorming;
     let (action_label, placeholder, input_label) = if brainstorming {
         (
             tr("Send reply"),
@@ -448,6 +439,18 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     out.child(divider(pal)).child(actions)
 }
 
+pub(super) fn answer(pal: &Pal, job: &CreationRow) -> El {
+    let mut out = col().w_full().min_w(0.).gap(8.).child(status_dot(
+        pal,
+        tr("Answered — nothing changed"),
+        Tone::Muted,
+    ));
+    if let Some(reply) = job.result_text("reply").filter(|s| !s.trim().is_empty()) {
+        out = out.child(prose(pal, reply));
+    }
+    out
+}
+
 fn delivered_card(pal: &Pal, job: &CreationRow) -> El {
     let hint = if job.viewer_overlay == Some(true) {
         tr(
@@ -461,13 +464,6 @@ fn delivered_card(pal: &Pal, job: &CreationRow) -> El {
         && !summary.trim().is_empty()
     {
         out = out.child(prose(pal, summary));
-    }
-    if let Some(reply) = job.result_text("reply")
-        && !reply.trim().is_empty()
-    {
-        out = out.child(
-            titled_card(pal, tr("Answered"), Some(tr("Nothing changed."))).child(prose(pal, reply)),
-        );
     }
     if let Some(caveats) = job.result.get("caveats").and_then(Value::as_array) {
         for caveat in caveats.iter().filter_map(Value::as_str) {
@@ -683,30 +679,30 @@ fn change_marker(job: &CreationRow, id: &str) -> Option<&'static str> {
     }
 }
 
-fn stage_label(stage: &str) -> &str {
-    match stage {
-        "interpreting" => tr("Understanding"),
-        "brainstorming" => tr("Ideas"),
-        "awaiting_contract" => tr("Review"),
-        "accepting" => tr("Acceptance"),
-        "building" => tr("Building"),
-        "verifying" => tr("Checking"),
-        "done" => tr("Ready"),
-        "answered" => tr("Answered"),
-        "blocked" => tr("Needs your choice"),
-        "failed" => tr("Failed"),
-        "cancelled" => tr("Cancelled"),
-        "interrupted" => tr("Interrupted"),
-        _ => tr("Working"),
+pub(super) fn job_titles(job: &CreationRow) -> (&'static str, &'static str) {
+    if job.stage == JobStage::Answered {
+        (tr("Question"), tr("Question"))
+    } else if job.mode == "revise" {
+        (tr("Change"), tr("Updating your goof"))
+    } else {
+        (tr("Create"), tr("Creating your goof"))
     }
 }
 
-fn stage_tone(stage: &str) -> Tone {
-    match stage {
-        "done" | "answered" => Tone::Success,
-        "failed" => Tone::Danger,
-        "blocked" | "interrupted" | "cancelled" => Tone::Warning,
-        "brainstorming" | "awaiting_contract" => Tone::Info,
-        _ => Tone::Muted,
-    }
+pub(super) fn stage_badge(pal: &Pal, stage: JobStage) -> El {
+    let (label, tone) = match stage {
+        JobStage::Interpreting => (tr("Understanding"), Tone::Muted),
+        JobStage::Brainstorming => (tr("Ideas"), Tone::Info),
+        JobStage::AwaitingContract => (tr("Review"), Tone::Info),
+        JobStage::Accepting => (tr("Acceptance"), Tone::Muted),
+        JobStage::Building => (tr("Building"), Tone::Muted),
+        JobStage::Verifying => (tr("Checking"), Tone::Muted),
+        JobStage::Done => (tr("Ready"), Tone::Success),
+        JobStage::Answered => (tr("Answered"), Tone::Success),
+        JobStage::Blocked => (tr("Needs choice"), Tone::Warning),
+        JobStage::Failed => (tr("Failed"), Tone::Danger),
+        JobStage::Cancelled => (tr("Cancelled"), Tone::Warning),
+        JobStage::Interrupted => (tr("Interrupted"), Tone::Warning),
+    };
+    badge(pal, label, tone)
 }

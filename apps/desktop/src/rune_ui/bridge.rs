@@ -14,7 +14,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use crate::agent::service::AgentService;
 use crate::core::AppState;
 use crate::creation::contract::ContractItemStatus;
-use crate::creation::jobs::{CreationJob, CreationMode};
+use crate::creation::jobs::{CreationJob, CreationMode, JobStage};
 use crate::creation::service::{StartCreationRequest, StartRevisionRequest};
 use crate::desktop::placement::PlacementAction;
 use crate::goofs::manifest::{GoofOrigin, GoofRecord};
@@ -512,7 +512,7 @@ impl Worker {
         self.creation_failures_seeded = true;
         let mut failed = Vec::new();
         for job in &creation {
-            if job.stage != "failed" {
+            if job.stage != JobStage::Failed {
                 continue;
             }
             let key = format!("{}:{}", job.id, job.updated_at);
@@ -646,7 +646,7 @@ impl Worker {
                 .creation
                 .iter()
                 .find(|job| {
-                    job.stage == "done"
+                    job.stage == JobStage::Done
                         && job.goof_id.as_ref() == Some(&goof.id)
                         && job.result_text("version") == Some(goof.version.as_str())
                 })
@@ -3139,7 +3139,7 @@ fn creation_row(job: CreationJob) -> CreationRow {
             CreationMode::Create => "create".to_string(),
             CreationMode::Revise => "revise".to_string(),
         },
-        stage: job.stage.as_str().to_string(),
+        stage: job.stage,
         revision: job.contract_revision,
         viewer_overlay: job
             .contract
