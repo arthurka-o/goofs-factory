@@ -16,7 +16,7 @@ use super::contract::Contract;
 /// The acceptance test file name frozen after approval.
 pub const ACCEPTANCE_TEST_FILE: &str = "logic.test.ts";
 /// The model-step budget of one build session.
-pub const BUILD_MAX_STEPS: u32 = 24;
+pub const BUILD_MAX_STEPS: u32 = 40;
 /// The total output-token budget of one build session.
 pub const BUILD_MAX_OUTPUT_TOKENS: u64 = 96_000;
 
