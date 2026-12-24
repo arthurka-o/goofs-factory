@@ -15,6 +15,9 @@ current() {
 current
 notes="$RUNNER_TEMP/release-notes.md"
 node scripts/release-notes.mjs assets/changelog.json "$GOOFS_UPDATE_VERSION" > "$notes"
+gh api "$repo/releases/generate-notes" -f tag_name="$tag" \
+  -f previous_tag_name="$PREVIOUS_BETA" -f target_commitish="$GITHUB_SHA" |
+  jq -er '.body | strings | select(length > 0)' >> "$notes"
 cd assets
 files=(Goofs-Factory-Beta.exe Goofs-Factory-Beta.AppImage Goofs-Factory-Beta.bin beta.json changelog.json)
 sha256sum "${files[@]}" > SHA256SUMS
