@@ -8,11 +8,32 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
+mod migrations;
+
 /// Failures raised by the storage layer.
 #[derive(Debug, Error)]
 pub enum StorageError {
     #[error("storage database error: {0}")]
     Sqlite(#[from] rusqlite::Error),
+    #[error(
+        "could not adopt unversioned SQLite profile: {source}; back up the profile before retrying"
+    )]
+    Adoption { source: rusqlite::Error },
+    #[error(
+        "SQLite migration {version} failed: {source}. Close the app and back up the profile before retrying."
+    )]
+    Migration {
+        version: usize,
+        source: rusqlite::Error,
+    },
+    #[error(
+        "unsupported SQLite profile version {found} (supported: 0–{latest}); open this profile with a compatible Goofs Factory release"
+    )]
+    UnsupportedVersion { found: i64, latest: usize },
+    #[error(
+        "invalid SQLite profile schema: {0}; back up the profile and restore a known-good copy"
+    )]
+    InvalidSchema(String),
     #[error("storage payload error: {0}")]
     Payload(#[from] serde_json::Error),
     #[error("storage lock poisoned")]
@@ -319,239 +340,16 @@ impl std::fmt::Debug for Storage {
     }
 }
 
-/// The schema created on a fresh profile.
-const SCHEMA: &str = r#"
-CREATE TABLE IF NOT EXISTS settings (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS instances (
-    id TEXT PRIMARY KEY,
-    goof_id TEXT NOT NULL,
-    name TEXT NOT NULL,
-    status TEXT NOT NULL,
-    state_json TEXT NOT NULL,
-    state_fingerprint TEXT NOT NULL,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS durable_state (
-    instance_id TEXT PRIMARY KEY,
-    goof_id TEXT NOT NULL,
-    state_json TEXT NOT NULL,
-    fingerprint TEXT NOT NULL,
-    revision INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS goof_workspace (
-    goof_id TEXT PRIMARY KEY,
-    version TEXT NOT NULL,
-    digest TEXT NOT NULL,
-    lineage TEXT,
-    path TEXT NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS generation_jobs (
-    id TEXT PRIMARY KEY,
-    goof_id TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    status TEXT NOT NULL,
-    request_json TEXT NOT NULL,
-    result_json TEXT,
-    error_json TEXT,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS scenarios (
-    id TEXT PRIMARY KEY,
-    goof_id TEXT NOT NULL,
-    name TEXT NOT NULL,
-    definition_json TEXT NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS creation_jobs (
-    id TEXT PRIMARY KEY,
-    draft_id TEXT NOT NULL,
-    goof_id TEXT,
-    stage TEXT NOT NULL,
-    contract_revision INTEGER NOT NULL DEFAULT 0,
-    request_json TEXT NOT NULL,
-    contract_json TEXT,
-    result_json TEXT,
-    error_json TEXT,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS creation_events (
-    job_id TEXT NOT NULL,
-    seq INTEGER NOT NULL,
-    kind TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
-    created_at INTEGER NOT NULL,
-    PRIMARY KEY (job_id, seq)
-);
-CREATE TABLE IF NOT EXISTS agent_steps (
-    session_id TEXT NOT NULL,
-    seq INTEGER NOT NULL,
-    kind TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
-    created_at INTEGER NOT NULL,
-    PRIMARY KEY (session_id, seq)
-);
-CREATE TABLE IF NOT EXISTS goof_contracts (
-    goof_id TEXT NOT NULL,
-    version TEXT NOT NULL,
-    revision INTEGER NOT NULL,
-    contract_json TEXT NOT NULL,
-    acceptance_digest TEXT,
-    acceptance_source TEXT,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    PRIMARY KEY (goof_id, version, revision)
-);
-CREATE TABLE IF NOT EXISTS checkpoints (
-    id TEXT PRIMARY KEY,
-    instance_id TEXT NOT NULL,
-    goof_id TEXT NOT NULL,
-    build_id TEXT NOT NULL,
-    parent_id TEXT,
-    snapshot BLOB NOT NULL,
-    fingerprint TEXT NOT NULL,
-    created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS sessions (
-    id TEXT PRIMARY KEY,
-    kind TEXT NOT NULL,
-    title TEXT,
-    status TEXT NOT NULL,
-    model TEXT,
-    goof_id TEXT,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS session_routes (
-    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
-    digest TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS session_messages (
-    calls_json TEXT,
-    call_id TEXT,
-    id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL,
-    role TEXT NOT NULL,
-    content TEXT NOT NULL,
-    created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS codemode_snapshots (
-    id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL,
-    label TEXT NOT NULL,
-    files_json TEXT NOT NULL,
-    created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS approvals (
-    id TEXT PRIMARY KEY,
-    session_id TEXT,
-    action TEXT NOT NULL,
-    resource TEXT NOT NULL,
-    effect TEXT NOT NULL,
-    decision TEXT NOT NULL,
-    decided_by TEXT,
-    decided_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS extension_installs (
-    id TEXT PRIMARY KEY,
-    version TEXT NOT NULL,
-    tree_sha256 TEXT NOT NULL,
-    capabilities_json TEXT NOT NULL,
-    installed_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS consents (
-    id TEXT PRIMARY KEY,
-    subject_type TEXT NOT NULL,
-    subject_id TEXT NOT NULL,
-    digest TEXT NOT NULL,
-    action TEXT NOT NULL,
-    resource TEXT NOT NULL,
-    effect TEXT NOT NULL,
-    granted_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS obs_revert_journal (
-    id TEXT PRIMARY KEY,
-    instance_id TEXT NOT NULL,
-    target TEXT NOT NULL,
-    operation TEXT NOT NULL,
-    before_json TEXT NOT NULL,
-    after_json TEXT,
-    reverted INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS library_cache (
-    id TEXT PRIMARY KEY,
-    channel TEXT NOT NULL,
-    version TEXT NOT NULL,
-    digest TEXT NOT NULL,
-    body BLOB NOT NULL,
-    fetched_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS usage_local (
-    id TEXT PRIMARY KEY,
-    vendor TEXT NOT NULL,
-    account TEXT NOT NULL,
-    operation TEXT NOT NULL,
-    units REAL NOT NULL,
-    kind TEXT NOT NULL,
-    idempotency_key TEXT NOT NULL,
-    created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS twitch_tokens (
-    identity TEXT PRIMARY KEY,
-    scopes TEXT NOT NULL,
-    expires_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS workspace_snapshots (
-    id TEXT PRIMARY KEY,
-    path TEXT NOT NULL,
-    digest TEXT NOT NULL,
-    content BLOB NOT NULL,
-    created_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_checkpoints_instance ON checkpoints (instance_id);
-CREATE INDEX IF NOT EXISTS idx_messages_session ON session_messages (session_id);
-CREATE INDEX IF NOT EXISTS idx_agent_steps_session ON agent_steps (session_id);
-CREATE INDEX IF NOT EXISTS idx_consents_subject ON consents (subject_id);
-CREATE INDEX IF NOT EXISTS idx_usage_vendor ON usage_local (vendor, account);
-CREATE INDEX IF NOT EXISTS idx_creation_jobs_draft ON creation_jobs (draft_id);
-CREATE INDEX IF NOT EXISTS idx_creation_jobs_goof ON creation_jobs (goof_id);
-CREATE INDEX IF NOT EXISTS idx_goof_contracts_goof ON goof_contracts (goof_id);
-"#;
-
 impl Storage {
     /// Opens a new or existing profile database.
     pub fn open(path: &Path) -> StorageResult<Self> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let conn = Connection::open(path)?;
+        let mut conn = Connection::open(path)?;
+        migrations::run(&mut conn)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
-        conn.execute_batch(SCHEMA)?;
-        for column in ["calls_json", "call_id"] {
-            if !conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('session_messages') WHERE name=?1)",
-                [column],
-                |row| row.get::<_, bool>(0),
-            )? {
-                conn.execute(
-                    &format!("ALTER TABLE session_messages ADD COLUMN {column} TEXT"),
-                    [],
-                )?;
-            }
-        }
-        let _ = conn.execute("ALTER TABLE sessions ADD COLUMN goof_id TEXT", []);
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
             path: path.to_path_buf(),
@@ -560,9 +358,8 @@ impl Storage {
 
     /// Opens an in-memory database; used by the deterministic test host.
     pub fn open_in_memory() -> StorageResult<Self> {
-        let conn = Connection::open_in_memory()?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
-        conn.execute_batch(SCHEMA)?;
+        let mut conn = Connection::open_in_memory()?;
+        migrations::run(&mut conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
             path: PathBuf::from(":memory:"),
