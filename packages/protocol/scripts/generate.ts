@@ -243,6 +243,9 @@ const buildArtifacts = (): Map<string, string> => {
   const header = "<!-- Generated from SDK declarations and protocol metadata. -->\n"
   artifacts.set("../harness/prompts/view-sdk.md", [
     header + "# Overlay component contracts",
+    "Use InfoWidget directly for new audience information displays (polls, queues, scores, timers, goals).",
+    "It handles placement, scaling and styling. Lead with the key fact; use short rows and percent (0–100) for bars.",
+    "Follow explicit style requests instead. Draw illustrations and effects freely, with text only when it adds information.",
     "Import components from @goofs/overlay-primitives and types with import type from @goofs/goof-sdk.",
     "Use each component's Props below. Required fields have no ?. Choose token keys from the referenced interfaces.",
     "The workspace contains the goof, while these declarations describe its installed dependencies.",

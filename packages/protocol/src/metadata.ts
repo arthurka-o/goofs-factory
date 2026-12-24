@@ -139,6 +139,7 @@ export const COMPONENT_CATALOG: readonly ComponentCatalogEntry[] = [
   { name: "Image", category: "content", props: ["asset", "alt", "fit", "width", "height", "radius", "children"], description: "Manifest asset image." },
   { name: "Avatar", category: "content", props: ["asset", "name", "size", "speaking", "ringColor", "fallbackColor", "children"], description: "Circular identity." },
   { name: "Stat", category: "data", props: ["label", "value", "delta", "suffix", "tone", "size", "children"], description: "Number with a label." },
+  { name: "InfoWidget", category: "data", props: ["label", "headline", "meta", "rows", "position"], description: "Audience information with a headline, optional ranked rows and percentage bars." },
   { name: "ProgressBar", category: "data", props: ["value", "max", "min", "tone", "showValue", "label", "animated", "size"], description: "Bounded progress track." },
   { name: "BarChart", category: "data", props: ["data", "max", "height", "showAxis", "children"], description: "DOM bar chart." },
   { name: "Sparkline", category: "data", props: ["values", "width", "height", "stroke", "fill", "min", "max", "children"], description: "Compact trend line." },
