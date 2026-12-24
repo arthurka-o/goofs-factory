@@ -290,20 +290,19 @@ impl OverlayBus {
             return false;
         }
         let mut scenes = self.scenes.lock().expect("overlay scene mutex poisoned");
-        let entry = scenes
-            .entry(instance.to_string())
-            .or_default()
-            .entry(batch.scene_id.clone())
-            .or_default();
+        let Some(entry) = scenes
+            .get_mut(instance)
+            .and_then(|map| map.get_mut(&batch.scene_id))
+        else {
+            return false;
+        };
         let spec_generation = entry
             .spec
             .as_ref()
             .and_then(|spec| spec.get("generation"))
             .and_then(Value::as_u64);
         // A reloaded client has the clear, but not the sequence of the batch it replaced.
-        if spec_generation.is_some_and(|generation| generation != batch.generation)
-            || batch.seq < entry.seq
-        {
+        if spec_generation != Some(batch.generation) || batch.seq < entry.seq {
             return false;
         }
         entry.seq = batch.seq;

@@ -159,6 +159,9 @@ async function checkScopedClear(desktop, browser) {
           const input = e.message.body;
           try {
             if (input === "fill") {
+              if (seq === 9) {
+                await ctx.scene.batch("stage", encodeBatch("stage", 99, 100, 100, [], []));
+              }
               seq++;
               for (const sceneId of ["scene-0", "stage"]) {
                 const { generation } = await ctx.scene.draw({ sceneId, spec: sceneSpec(sceneId, "probe") });
@@ -207,7 +210,7 @@ async function checkScopedClear(desktop, browser) {
     ws.send({ _tag: "hello", ticket: capability });
     await ws.next(m => m._tag === "hello.ok", 5000, "scene probe hello");
     assertEqual(await send("fill"), "accepted", "draw and batch reach both scenes");
-    await checkCounts(1, "both scenes draw one entity");
+    await checkCounts(1, "a batch before the first spec cannot suppress the first valid frame");
     assertEqual(await send("clear"), "accepted", "SDK clear reaches the host");
     await checkCounts(0, "only the requested scene clears");
     const clear = await ws.next(m => m._tag === "scene.command", 5000, "generated clear");
