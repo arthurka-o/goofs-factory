@@ -25,6 +25,12 @@ The test file is frozen after you write it; the builder will see it but cannot c
   Use clear field names tied to the behaviour, such as `lastSpoken` or `skippedCount`; the
   builder and the streamer panel reuse the state contract. Cover the item's normal path and the
   failure/edge cases the contract sentence promises.
+- For a viewer overlay with a known text cue, add `visual` to the step showing it alongside
+  state assertions. Use a short exact visible phrase or tally, including the expected digits.
+  Example for a large yellow pop: visual: { text: "GO!", color: "#ffff00", large: true, pop: true }.
+  For an approved poll comparison bar add bar: true alongside the expected tally.
+  Include color, large or pop only when approved. Use one representative step per cue, up to eight
+  in total. For compact text, canvas graphics and private controls use state assertions alone.
 - Keep scenario ids within 64 characters. Ids are contract item ids such as `item-1`.
 
 ## Revision mode

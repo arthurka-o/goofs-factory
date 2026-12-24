@@ -549,6 +549,12 @@ pub fn validate_live_inputs(
     let scenarios = parse_scenarios(source).map_err(|error| {
         GoofError::new("invalid_acceptance", error.to_string()).with_path("scenarios")
     })?;
+    if scenarios.iter().flat_map(|s| s.visual_cues()).count() > 8 {
+        return Err(GoofError::new(
+            "invalid_acceptance",
+            "Use at most eight visual checkpoints.",
+        ));
+    }
     for scenario in &scenarios {
         if !scenario
             .steps

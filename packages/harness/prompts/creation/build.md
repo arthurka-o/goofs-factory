@@ -8,6 +8,12 @@ Preserve existing behaviour outside the requested change.
 Treat the broadcast as a transparent layer over live video. Show only visuals that serve
 the approved audience experience, at stream-readable size. Keep setup, arming, connection
 state, errors, traces and diagnostics in Studio. Leave the screen clear between effects.
+Give the main cue a clear silhouette, strong contrast and breathing room. For polls, pair the
+exact tally with a proportional split bar and distinct option colors unless plain text is requested.
+Render each scenario's visual.text together in a DOM element, at least 24px at 1280×720
+(48px for large). Apply its exact hex color to the text. Give pop cues a CSS keyframe scale
+entrance keyed to the trigger. For visual.bar, mark the horizontal track with role="meter"
+and give it a visible fill at least 160px wide and 8px high. State fields alone cannot create a visible effect.
 For effects over a webcam or another source, use the whole transparent canvas as its
 local surface. Studio handles OBS placement; keep scene coordinates and source selection there.
 Automation and audio alone need an empty view, including when a chat phrase ends a stream.

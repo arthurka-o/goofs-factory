@@ -148,31 +148,35 @@ impl GoofTestHost for RunnerTestHost {
         let grants =
             crate::instances::grants_for_digest(&request.candidate_id, &authoring.permissions)?;
         let runner = ScenarioRunner::new(config).with_grants(grants);
-        let reports = runner
-            .run_source(&bundle, &test_source)
+        let scenarios = crate::runner::sim::parse_scenarios(&test_source)
             .map_err(|error| GoofError::new(error.tag, error.message))?;
+        let cues: std::collections::BTreeMap<_, _> =
+            scenarios.iter().flat_map(|s| s.visual_cues()).collect();
+        let reports = runner.run_bundle(&bundle, &scenarios);
         let mut out: Vec<PreviewState> = Vec::new();
         let mut seen: Vec<String> = Vec::new();
         let initial = serde_json::to_string(&request.initial_state).unwrap_or_default();
         seen.push(initial);
-        for report in reports {
-            for (label, state) in report.states {
-                if state.is_null() {
-                    continue;
-                }
-                let key = serde_json::to_string(&state).unwrap_or_default();
-                if seen.iter().any(|existing| existing == &key) {
-                    continue;
-                }
-                seen.push(key);
-                out.push(PreviewState {
-                    label,
-                    source: "fork".to_string(),
-                    state,
-                });
-                if out.len() >= 8 {
-                    return Ok(out);
-                }
+        let mut states: Vec<_> = reports.into_iter().flat_map(|r| r.states).collect();
+        states.sort_by_key(|(label, _)| !cues.contains_key(label));
+        for (label, state) in states {
+            let visual = cues.get(&label).copied().cloned();
+            if state.is_null() {
+                continue;
+            }
+            let key = serde_json::to_string(&state).unwrap_or_default();
+            if visual.is_none() && seen.iter().any(|existing| existing == &key) {
+                continue;
+            }
+            seen.push(key);
+            out.push(PreviewState {
+                visual,
+                label,
+                source: "fork".to_string(),
+                state,
+            });
+            if out.len() >= 8 {
+                return Ok(out);
             }
         }
         Ok(out)

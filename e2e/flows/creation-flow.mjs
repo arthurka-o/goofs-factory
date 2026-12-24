@@ -1369,6 +1369,55 @@ async function caseVisualRevision() {
   );
 }
 
+async function caseRenderedCues() {
+  const alert = (color, animated) => `<div style={{position:"fixed", inset:0, display:"grid", placeItems:"center"}}>
+    <style>{"@keyframes enter { from { transform:scale(.6) } to { transform:scale(1) } }"}</style>
+    <strong key={state.score} style={{fontSize:88, color:"${color}", animation:"${animated ? "enter 320ms both" : "none"}"}}>
+      {state.score === 1 ? "GO!" : "Ready"}
+    </strong>
+  </div>`;
+  const poll = (size, track = "") => `<div>
+    <strong style={{fontSize:${size}}}>Cats {state.score} | Dogs 0</strong>${track}
+  </div>`;
+  for (const { description, cue, attempts, reasons } of [
+    {
+      description: "Pop a large yellow GO! on the first chat.",
+      cue: { text: "GO!", color: "#ffff00", large: true, pop: true },
+      attempts: [alert("blue", false), alert("yellow", false), alert("yellow", true)],
+      reasons: ["#ffff00", "scale keyframes"],
+    },
+    {
+      description: "Show a readable poll with a comparison bar.",
+      cue: { text: "Cats 1 | Dogs 0", bar: true },
+      attempts: [poll(14), poll(36), poll(36, '<div role="meter" style={{width:300,height:14,background:"cyan"}} />')],
+      reasons: ["24px", "comparison bar"],
+    },
+  ]) {
+    const source = TWO_CHAT_TEST.replace("expect:", `visual: ${JSON.stringify(cue)}, expect:`);
+    await withDesktop(
+      { interpret: [{ ...contractAnswer([{ text: description, outward: false }]), viewerOverlay: true }], acceptance: [{ source }] },
+      attempts.map((body, i) => ({
+        tool_calls: [
+          ...(i ? [] : [{ tool: "write_file", path: "logic.ts", content: FIXED_LOGIC }]),
+          { tool: "write_file", path: "view.tsx", content: `export default function View({state}:{state:{score:number}}) { return ${body}; }` },
+          { tool: "finish", summary: "Overlay ready", caveats: [] },
+        ],
+      })),
+      async desktop => {
+        const job = await desktop.rpc("creation.start", { description });
+        await waitStage(desktop, job.id, "awaiting_contract");
+        await desktop.rpc("creation.approve", { jobId: job.id });
+        const done = await waitStage(desktop, job.id, ["done", "failed"], 90000);
+        const { events } = await desktop.rpc("creation.events", { jobId: job.id });
+        const rounds = events.filter(e => e.kind === "verification").map(e => e.payload);
+        assert(done.stage === "done" && rounds.length === 3 && rounds.every(r => r.testsOk)
+          && reasons.every((reason, i) => rounds[i].failures.some(f => f.includes(reason))) && rounds[2].ok,
+          description + " needs rendered repairs: " + JSON.stringify(rounds));
+      }
+    );
+  }
+}
+
 async function caseOverlayReview() {
   const view = (body) => {
     const props = body.startsWith("state.") ? "{ state }: { state: { score: number } }" : "";
@@ -1975,6 +2024,7 @@ export default async function run() {
   await caseRevisionControlAlignment();
   await caseModelRetryAndLength();
   await caseNonRetryableFailure();
+  await caseRenderedCues();
   await caseOverlayReview();
   await caseVisualRevision();
   await caseManualBingoControl();

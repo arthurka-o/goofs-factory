@@ -728,6 +728,7 @@ impl Pipeline {
                         report.test_host = "ok".to_string();
                         report.tests = run.results;
                         let mut states = vec![PreviewState {
+                            visual: None,
                             label: "initial".to_string(),
                             source: "initial".to_string(),
                             state: initial_state.clone(),

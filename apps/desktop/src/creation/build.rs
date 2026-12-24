@@ -498,6 +498,22 @@ pub fn verify_candidate_for(
                     )
                 })
             });
+            if contract.viewer_overlay == Some(true) && matches!(review, Ok(None)) {
+                let scenarios = crate::runner::sim::parse_scenarios(&source)
+                    .map_err(|e| GoofError::new("invalid_acceptance", e.message))?;
+                for (label, _) in scenarios.iter().flat_map(|s| s.visual_cues()) {
+                    let result = preview
+                        .and_then(|p| p.states.iter().find(|s| s.label == label))
+                        .and_then(|s| s.visual_review.as_ref());
+                    let reason = match result {
+                        Some(Ok(())) => continue,
+                        Some(Err(message)) => message.as_str(),
+                        None => "The browser did not capture this visual checkpoint.",
+                    };
+                    checks_ok = false;
+                    failures.push(format!("overlay: {label}: {reason}"));
+                }
+            }
             let mut frames = preview
                 .into_iter()
                 .flat_map(|capture| &capture.states)
@@ -507,7 +523,7 @@ pub fn verify_candidate_for(
                 serde_json::json!({
                     "candidateId": candidate_id,
                     "viewerOverlay": contract.viewer_overlay,
-                    "ok": matches!(review, Ok(None)),
+                    "ok": checks_ok && matches!(review, Ok(None)),
                     "count": frames.clone().count(),
                     "visiblePixels": frames.clone().map(|frame| frame.visible_pixels).max(),
                     "opaquePixels": frames.clone().map(|frame| frame.opaque_pixels).max(),

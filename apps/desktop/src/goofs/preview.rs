@@ -9,8 +9,9 @@ use serde_json::{Value, json};
 
 use super::error::{GoofError, GoofResult};
 use super::hooks::{
-    PreviewCapture, PreviewCaptureRequest, PreviewOverlayEvidence, PreviewStateReport,
+    PreviewCapture, PreviewCaptureRequest, PreviewOverlayEvidence, PreviewState, PreviewStateReport,
 };
+use crate::runner::sim::VisualCue;
 
 const PREVIEW_WIDTH: u32 = 1280;
 const PREVIEW_HEIGHT: u32 = 720;
@@ -121,7 +122,7 @@ fn json_for_script(value: &Value) -> String {
         .replace('&', "\\u0026")
 }
 
-fn preview_html(bundle: &str, state: &Value, controls: &Value) -> String {
+fn preview_html(bundle: &str, state: &PreviewState, initial: &Value) -> String {
     let policy = [
         "default-src 'none';".to_string(),
         format!("script-src 'nonce-{PREVIEW_NONCE}';"),
@@ -168,6 +169,8 @@ window.addEventListener("unhandledrejection", (event) => {
     let harness = escape_script(&format!(
         r#"(function() {{
   const log = window.__previewLog;
+  {probe}
+  const cue = {cue};
   function finish() {{
     let report = document.getElementById("preview-report");
     if (!report) {{
@@ -197,11 +200,25 @@ window.addEventListener("unhandledrejection", (event) => {
     const hello = {{ tag: "hello", protocol: 1, nonce: "{PREVIEW_NONCE}", capabilities: [], viewport: {{ width: {PREVIEW_WIDTH}, height: {PREVIEW_HEIGHT}, dpr: 1 }} }};
     window.dispatchEvent(new MessageEvent("message", {{ data: hello, source: window, ports: [channel.port2] }}));
     const state = {state};
-    const controls = {controls};
-    const send = () => port.postMessage({{ tag: "state", rev: 1, state: state, controls: controls }});
-    setTimeout(send, 30);
-    setTimeout(send, 120);
-    setTimeout(send, 260);
+    const send = (state, rev) => port.postMessage({{ tag: "state", rev, state, controls: {{}} }});
+    if (cue) {{
+      const previous = new Set();
+      setTimeout(() => send({initial}, 1), 30);
+      setTimeout(() => {{
+        for (const a of document.getAnimations()) previous.add(a);
+        send(state, 2);
+      }}, 120);
+      setTimeout(() => {{
+        log.cue = probeCue(document.getElementById("root"), cue, previous);
+      }}, 165);
+      setTimeout(() => {{
+        for (const a of document.getAnimations()) {{
+          if (a.effect?.getComputedTiming().endTime <= 500 && a.playbackRate > 0) a.finish();
+        }}
+      }}, 400);
+    }} else {{
+      for (const ms of [30, 120, 260]) setTimeout(() => send(state, 1), ms);
+    }}
     setTimeout(finish, 420);
   }} catch (error) {{
     log.errors.push("preview harness: " + String(error && error.stack || error));
@@ -209,8 +226,10 @@ window.addEventListener("unhandledrejection", (event) => {
   }}
   setTimeout(finish, 900);
 }})();"#,
-        state = json_for_script(state),
-        controls = json_for_script(controls),
+        probe = include_str!("probe-cue.js"),
+        cue = json_for_script(&json!(state.visual)),
+        state = json_for_script(&state.state),
+        initial = json_for_script(initial),
     ));
     let bundle = escape_script(bundle);
     format!(
@@ -263,7 +282,7 @@ fn unescape_dom(text: &str) -> String {
         .replace("&amp;", "&")
 }
 
-fn parse_report(dom: &str) -> (Vec<String>, Vec<String>, bool) {
+fn parse_report(dom: &str) -> (Vec<String>, Vec<String>, bool, Value) {
     let report = dom
         .split_once("id=\"preview-report\"")
         .and_then(|(_, rest)| rest.split_once('>'))
@@ -273,6 +292,7 @@ fn parse_report(dom: &str) -> (Vec<String>, Vec<String>, bool) {
             Vec::new(),
             vec!["the browser returned no preview report".to_string()],
             false,
+            Value::Null,
         );
     };
     let text = unescape_dom(encoded);
@@ -281,6 +301,7 @@ fn parse_report(dom: &str) -> (Vec<String>, Vec<String>, bool) {
             Vec::new(),
             vec!["the preview report is malformed".to_string()],
             false,
+            Value::Null,
         );
     };
     let console = value
@@ -316,6 +337,7 @@ fn parse_report(dom: &str) -> (Vec<String>, Vec<String>, bool) {
             .get("debugUi")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        value["cue"].clone(),
     )
 }
 
@@ -394,13 +416,85 @@ pub(crate) fn changed_edges(
     Some((changed, total))
 }
 
+fn review_cue(cue: &VisualCue, probe: &Value, report: &PreviewStateReport) -> Result<(), String> {
+    let size = if cue.large { 48 } else { 24 };
+    match probe["failure"].as_str() {
+        Some("missing") => return Err("Render the expected text in a visible DOM element.".into()),
+        Some("clipped") => return Err("Keep the full cue inside the viewport.".into()),
+        Some("size") => {
+            return Err(format!(
+                "Make the rendered cue at least {size}px at 1280×720."
+            ));
+        }
+        Some("color") => {
+            return Err(format!(
+                "Apply {} to the visible text.",
+                cue.color.as_deref().unwrap_or("the requested color")
+            ));
+        }
+        Some("pop") => return Err(
+            "Animate the cue's entrance with CSS scale keyframes growing over 10% in 80–2000 ms."
+                .into(),
+        ),
+        _ => {}
+    }
+    let missing = || "The browser could not measure the rendered cue.".to_string();
+    let [x, y, right, bottom]: [i32; 4] =
+        serde_json::from_value(probe["bounds"].clone()).map_err(|_| missing())?;
+    let pixels = screenshot_pixels(report).ok_or_else(missing)?;
+    if cue.bar {
+        let bar: Option<[usize; 4]> = serde_json::from_value(probe["bar"].clone()).ok();
+        if !bar.is_some_and(|[x, y, w, h]| {
+            w >= 160
+                && h >= 8
+                && x.saturating_add(w) <= PREVIEW_WIDTH as usize
+                && y.saturating_add(h) <= PREVIEW_HEIGHT as usize
+                && (x..x + w)
+                    .filter(|col| {
+                        pixels[((y + h / 2) * PREVIEW_WIDTH as usize + col) * 4 + 3] >= 128
+                    })
+                    .count()
+                    >= w * 3 / 4
+        }) {
+            return Err(
+                "Render a visible horizontal comparison bar (role=meter, at least 160×8px).".into(),
+            );
+        }
+    }
+    let color = cue
+        .color
+        .as_ref()
+        .and_then(|hex| u32::from_str_radix(&hex[1..], 16).ok())
+        .map(u32::to_be_bytes);
+    let mut ink = 0;
+    for row in y.max(0)..bottom.min(PREVIEW_HEIGHT as i32) {
+        for col in x.max(0)..right.min(PREVIEW_WIDTH as i32) {
+            let i = (row as usize * PREVIEW_WIDTH as usize + col as usize) * 4;
+            if pixels[i + 3] >= 128
+                && color.is_none_or(|rgb| {
+                    pixels[i..i + 3]
+                        .iter()
+                        .zip(&rgb[1..])
+                        .all(|(a, b)| a.abs_diff(*b) <= 24)
+                })
+            {
+                ink += 1;
+                if ink >= 16 {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    Err("The screenshot lacks visible pixels in the expected cue area and color.".into())
+}
+
 fn capture_state(
     browser: &Path,
     root: &Path,
     index: usize,
     bundle: &str,
-    state: &Value,
-    controls: &Value,
+    state: &PreviewState,
+    initial: &Value,
 ) -> GoofResult<PreviewStateReport> {
     let dir = root.join(format!("state-{index}"));
     std::fs::create_dir_all(&dir).map_err(|error| {
@@ -408,7 +502,7 @@ fn capture_state(
     })?;
     let html = dir.join("preview.html");
     let png = dir.join("preview.png");
-    std::fs::write(&html, preview_html(bundle, state, controls)).map_err(|error| {
+    std::fs::write(&html, preview_html(bundle, state, initial)).map_err(|error| {
         GoofError::new("io_error", format!("writing the preview page: {error}"))
     })?;
     let html = url::Url::from_file_path(&html)
@@ -462,10 +556,12 @@ fn capture_state(
         .stderr(std::process::Stdio::null())
         .output();
     timing("dump-dom", started);
+    let mut probe = Value::Null;
     match dom {
         Ok(output) if output.status.success() => {
             let text = String::from_utf8_lossy(&output.stdout);
-            let (parsed_console, parsed_errors, debug_ui) = parse_report(&text);
+            let (parsed_console, parsed_errors, debug_ui, result) = parse_report(&text);
+            probe = result;
             console.extend(parsed_console);
             errors.extend(parsed_errors);
             if let Some(frame) = &mut overlay {
@@ -479,14 +575,20 @@ fn capture_state(
         Err(error) => errors.push(format!("reading the preview report: {error}")),
     }
 
-    Ok(PreviewStateReport {
+    let mut report = PreviewStateReport {
+        visual_review: None,
         label: String::new(),
         source: String::new(),
         screenshot,
         overlay,
         console,
         errors,
-    })
+    };
+    report.visual_review = state
+        .visual
+        .as_ref()
+        .map(|cue| review_cue(cue, &probe, &report));
+    Ok(report)
 }
 
 /// Captures the preview of every representative state through a real headless browser.
@@ -509,11 +611,11 @@ pub fn capture(request: &PreviewCaptureRequest) -> GoofResult<PreviewCapture> {
     std::fs::create_dir_all(&root).map_err(|error| {
         GoofError::new("io_error", format!("creating the preview root: {error}"))
     })?;
-    let controls = json!({});
+    let initial = request.states.first().map_or(&Value::Null, |s| &s.state);
     let mut reports = Vec::with_capacity(request.states.len());
     let mut ok = !request.states.is_empty();
     for (index, state) in request.states.iter().enumerate() {
-        let mut report = capture_state(&browser, &root, index, &bundle, &state.state, &controls)?;
+        let mut report = capture_state(&browser, &root, index, &bundle, state, initial)?;
         report.label = state.label.clone();
         report.source = state.source.clone();
         if report.screenshot.is_none() || !report.errors.is_empty() {

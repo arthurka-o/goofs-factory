@@ -52,6 +52,27 @@ pub struct Expectation {
     pub lt: Option<f64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VisualCue {
+    pub text: String,
+    pub color: Option<String>,
+    #[serde(default)]
+    pub bar: bool,
+    #[serde(default)]
+    pub pop: bool,
+    #[serde(default)]
+    pub large: bool,
+}
+
+impl Scenario {
+    pub fn visual_cues(&self) -> impl Iterator<Item = (String, &VisualCue)> {
+        self.steps.iter().enumerate().filter_map(|(i, step)| {
+            Some((format!("{}:step{}", self.id, i + 1), step.visual.as_ref()?))
+        })
+    }
+}
+
 /// One step of a scenario: a time, an event and the expectations after it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScenarioStep {
@@ -61,6 +82,8 @@ pub struct ScenarioStep {
     pub event: Option<Value>,
     #[serde(default)]
     pub expect: Vec<Expectation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visual: Option<VisualCue>,
 }
 
 /// One approved scenario with a stable id.
@@ -827,7 +850,30 @@ fn step_from_value(value: &Value) -> Result<ScenarioStep, ScenarioError> {
             });
         }
     }
+    let visual = object
+        .get("visual")
+        .map(|value| {
+            let cue: VisualCue = serde_json::from_value(value.clone()).map_err(|e| {
+                ScenarioError::new("goofs_scenario_shape", format!("invalid visual cue: {e}"))
+            })?;
+            if cue.text.trim().is_empty()
+                || cue.text.len() > 256
+                || cue.color.as_ref().is_some_and(|s| {
+                    s.len() != 7
+                        || !s.starts_with('#')
+                        || !s.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+                })
+            {
+                return Err(ScenarioError::new(
+                    "goofs_scenario_shape",
+                    "visual needs short visible text and optional #RRGGBB color",
+                ));
+            }
+            Ok(cue)
+        })
+        .transpose()?;
     Ok(ScenarioStep {
+        visual,
         at_ms,
         event,
         expect,

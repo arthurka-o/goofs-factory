@@ -15,6 +15,8 @@ export interface ScenarioStep {
   readonly atMs?: number;
   readonly event?: GoofEvent;
   readonly expect?: readonly Expectation[];
+  /** A rendered text cue in this step. Color is #RRGGBB; pop means a scale entrance. */
+  readonly visual?: { readonly text: string; readonly color?: string; readonly bar?: boolean; readonly pop?: boolean; readonly large?: boolean };
 }
 
 /** An approved scenario with a stable id. */

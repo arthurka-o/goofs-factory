@@ -100,6 +100,10 @@ is visual even when the request only names the game). Return `false` when the go
 chat actions, audio or speech alone, or lives only in the streamer panel. An omitted value means
 `false` for a new goof. A stream stop alone needs no viewer graphics.
 
+Preserve visible wording, colors, placement and motion in the approved behaviour.
+For a viewer poll, propose readable totals and a graphic comparison such as a split bar.
+Honor requests for compact or plain text instead.
+
 ## Goof name
 
 When the outcome is `contract`, also return a short streamer-facing `name` for the goof:
@@ -125,6 +129,8 @@ existing state changes read at broadcast size. For a precise adjustment set rede
 false and describe just that edit. Carry forward any still-requested styling in direction.
 For styling alone keep changes, additions and removals empty so every scenario stays frozen.
 Use behaviour items for new triggers, visibility conditions, timing or actions.
+When the edit replaces an explicit approved cue (wording, color, size, entrance or bar),
+update that item so its frozen visual checkpoint is regenerated.
 
 ## Review mode
 

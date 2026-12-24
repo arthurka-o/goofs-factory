@@ -2893,6 +2893,11 @@ fn acceptance_prompt(contract: &Contract, job: &CreationJob, correction: Option<
         serde_json::to_string(&job.platforms).unwrap_or_else(|_| "[]".to_string()),
         serde_json::to_string_pretty(&items).unwrap_or_default()
     );
+    if contract.viewer_overlay == Some(true) {
+        prompt.push_str(
+            "\nInclude visual checkpoints for approved viewer text and its requested presentation.",
+        );
+    }
     if let Some(errors) = correction {
         prompt.push_str("\n\nYour previous acceptance source was rejected:\n");
         prompt.push_str(errors);
@@ -2951,6 +2956,11 @@ fn revision_acceptance_prompt(
         .collect();
     if !ids.is_empty() {
         prompt.push_str(&format!("\n\nFor changed or new scenarios, use the exact installed control IDs for existing controls: {}.", json!(ids)));
+    }
+    if contract.viewer_overlay == Some(true) {
+        prompt.push_str(
+            "\nInclude visual checkpoints for approved viewer text and its requested presentation.",
+        );
     }
     if let Some(errors) = correction {
         prompt.push_str("\n\nYour previous acceptance source was rejected:\n");

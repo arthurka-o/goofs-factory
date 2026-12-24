@@ -72,6 +72,8 @@ pub struct PreviewForkRequest {
 /// One representative state shown in the preview.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PreviewState {
+    #[serde(skip)]
+    pub visual: Option<crate::runner::sim::VisualCue>,
     pub label: String,
     /// "initial", "scenario" or "fork".
     pub source: String,
@@ -109,6 +111,8 @@ pub struct PreviewOverlayEvidence {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewStateReport {
+    #[serde(skip)]
+    pub visual_review: Option<Result<(), String>>,
     pub label: String,
     #[serde(default)]
     pub source: String,
