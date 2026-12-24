@@ -2,7 +2,9 @@
 
 Implement the approved behaviour in the staged workspace. Use the supplied contract and
 frozen scenarios. Batch independent starter reads in one turn and independent writes in
-another. Reserve turns for validation, repairs and finish. Keep the approved name consistent in the manifest and
+another. Aim to finish in 10 turns so repairs fit. The workspace holds only
+the goof. After validating and testing, fix concrete errors and call finish as soon
+as both pass. Recheck only after changes. Keep the approved name consistent in the manifest and
 streamer panel. Use the same control IDs in declarations, scenarios and event handlers.
 Preserve existing behaviour outside the requested change.
 

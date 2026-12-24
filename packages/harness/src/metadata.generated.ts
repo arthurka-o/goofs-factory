@@ -224,6 +224,9 @@ export type ComponentName =
   | "Confetti"
   | "AudioPlayer"
   | "WebcamFrame"
+  | "Drawing"
+  | "Shape"
+  | "ArtText"
 
 export interface ComponentCatalogEntry {
   readonly name: ComponentName
@@ -263,6 +266,9 @@ export const componentCatalog: readonly ComponentCatalogEntry[] = [
   { name: "Confetti", category: "scene", props: ["preset", "count", "seed", "intensity", "children"], description: "Pure visual recipe." },
   { name: "AudioPlayer", category: "media", props: ["cue", "volume", "loop", "autoplay", "fadeMs", "onEnd", "children"], description: "Proxy to the host audio engine." },
   { name: "WebcamFrame", category: "media", props: ["source", "width", "height", "radius", "border", "mirror", "placeholder", "children"], description: "Camera feed behind a capability grant." },
+  { name: "Drawing", category: "content", props: ["width", "height", "viewBox", "style", "children"], description: "SVG canvas for Shape and ArtText; coordinates default to pixels." },
+  { name: "Shape", category: "content", props: ["kind", "x", "y", "rotate", "opacity", "fill", "stroke", "strokeWidth", "shadow", "width", "height", "radius", "r", "rx", "ry", "points", "innerR", "start", "sweep", "d"], description: "Inside Drawing: x/y set local origin (center for radial shapes). Arc degrees clockwise from top." },
+  { name: "ArtText", category: "typography", props: ["x", "y", "rotate", "opacity", "fill", "stroke", "strokeWidth", "shadow", "size", "weight", "mono", "italic", "spacing", "anchor", "path", "children"], description: "Inside Drawing: baseline text with outer stroke and optional SVG path." },
 ]
 
 export const componentNames: readonly ComponentName[] = componentCatalog.map((entry) => entry.name)

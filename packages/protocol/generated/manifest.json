@@ -3,12 +3,12 @@
   "generated": true,
   "files": {
     "../goof-sdk/src/metadata.generated.ts": {
-      "sha256": "798047a69a6db096513428cfbcb5516c89967d37029198c4fda25ce6285506ab",
-      "bytes": 13627
+      "sha256": "39103cab5f2fa391c2df7ac20615e9f47eb65fb41c9400867d4f554bf2578929",
+      "bytes": 14481
     },
     "../harness/prompts/graphics.md": {
-      "sha256": "cad5a7018a48e1f2c90b6bda4e72154655c96cf1d080bfa73e5aa3df3762aa21",
-      "bytes": 846
+      "sha256": "bf478664c4fd34824b3a8cef70f61096196a6108bcbc54fd46d62fb96dbf7fd6",
+      "bytes": 1178
     },
     "../harness/prompts/panel.md": {
       "sha256": "6facd119aaafd26d4d79a5656e4137cbdff30c83958792d8949f1c25b0fbe021",
@@ -23,16 +23,16 @@
       "bytes": 1982
     },
     "../harness/prompts/view-sdk.md": {
-      "sha256": "2abac49fa49183c80afcc55dbfd3b667438380e85b175d7dc7d5dd07d63e3bd5",
-      "bytes": 7804
+      "sha256": "fc51985500e44f7b79ddb79c6665d63715f01d408b6ac331a3d49148bbbead5c",
+      "bytes": 8916
     },
     "../harness/prompts/view.md": {
-      "sha256": "239c5e2a40795e6f9002c52c37f8ac86d7996f1e9ff241d12d201ef3f234ecb7",
-      "bytes": 1354
+      "sha256": "ebf84ac7b2310f28a8d9dc3d33febb4d5fb5199135bbd724c67c2433728f36c3",
+      "bytes": 1385
     },
     "../harness/src/metadata.generated.ts": {
-      "sha256": "798047a69a6db096513428cfbcb5516c89967d37029198c4fda25ce6285506ab",
-      "bytes": 13627
+      "sha256": "39103cab5f2fa391c2df7ac20615e9f47eb65fb41c9400867d4f554bf2578929",
+      "bytes": 14481
     },
     "generated/json-schema/GoofArtifacts.schema.json": {
       "sha256": "0ad792a70fe76d3da5b406eb51a07edb540a7210996078ca3a46f5d167975f94",

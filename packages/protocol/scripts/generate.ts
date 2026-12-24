@@ -248,6 +248,7 @@ const buildArtifacts = (): Map<string, string> => {
     "For exact component props, batch read_file on @sdk/view with your starter reads.",
     ...[...new Set(COMPONENT_CATALOG.map(c => c.category))].map(category =>
       category + ": " + COMPONENT_CATALOG.filter(c => c.category === category).map(c => c.name).join(", ")),
+    "Use Drawing for vector art: nest Shape (radial x/y center, r radius, arc sweep clockwise) or ArtText (baseline or path). Example: <Shape kind=\"circle\" r={32} fill={{colors:[\"warn\",\"danger\"]}} />. Animate a wrapper independently of SVG positioning; CSS transforms replace SVG transforms on the same element.",
     sdkSurface(viewSources, ["ViewProps"]),
     "",
   ].join("\n"))
