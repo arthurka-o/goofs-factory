@@ -197,9 +197,9 @@ export default async function run() {
     await feedback("open");
     await text("Remove screenshot");
     await describe("Window will not move");
-    const form = await text("Diagnostics included");
-    assert(!form.elements.some(e => e.key === "feedback-diagnostics" || e.name === "Include diagnostics"),
-      "feedback shows the diagnostic summary without an opt-in");
+    const form = await text("Send feedback");
+    assert(!form.texts.some(t => /diagnostics/i.test(t)) && !form.elements.some(e => e.key === "feedback-diagnostics"),
+      "feedback has no diagnostics section");
     await feedback("send");
     await text("Retry");
     await feedback("send");

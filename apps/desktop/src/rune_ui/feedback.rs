@@ -269,43 +269,6 @@ fn attachment(d: &Draft, pal: &Pal, height: f32) -> El {
     }
 }
 
-fn diagnostics(info: &Diagnostics, pal: &Pal) -> El {
-    let screen = match info.screen.as_str() {
-        "beta" => tr("Closed beta"),
-        "dashboard" => tr("Dashboard"),
-        "goof_studio" => tr("Goof Studio"),
-        "settings" => tr("Settings"),
-        "library" => tr("Library"),
-        "workbench" => tr("Workbench"),
-        other => other,
-    };
-    let platform = match info.platform.as_str() {
-        "linux" => "Linux",
-        "windows" => "Windows",
-        "macos" => "macOS",
-        other => other,
-    };
-    let mut summary = format!("{} · {platform} · {screen}", info.version);
-    if !info.events.is_empty() {
-        summary.push_str(" · ");
-        for (index, event) in info.events.iter().enumerate() {
-            if index > 0 {
-                summary.push_str(", ");
-            }
-            summary.push_str(tr(&event.replace('_', " ")));
-        }
-    }
-    col()
-        .w_full()
-        .gap(3.)
-        .child(
-            text(tr("Diagnostics included"))
-                .font(UI_MED)
-                .color(pal.text),
-        )
-        .child(note(pal, &summary))
-}
-
 fn form(state: &Ui, d: &Draft, pal: &Pal, height: f32) -> El {
     let value = state.input(INPUT).text.trim();
     let ready = state.snapshot.integrations.twitch.beta == BetaStep::Ready;
@@ -338,9 +301,7 @@ fn form(state: &Ui, d: &Draft, pal: &Pal, height: f32) -> El {
     if !value.is_empty() && !valid(value) {
         body = body.child(note(pal, tr("Use up to 4,000 characters.")).color(pal.danger_fg));
     }
-    body = body
-        .child(attachment(d, pal, height))
-        .child(diagnostics(&d.diagnostics, pal));
+    body = body.child(attachment(d, pal, height));
     let mut actions = row()
         .w_full()
         .items_center()
