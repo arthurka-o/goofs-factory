@@ -23,9 +23,16 @@ pub const BUILD_MAX_OUTPUT_TOKENS: u64 = 96_000;
 pub const VIEW_SDK: &str = include_str!("../../../../packages/harness/prompts/view-sdk.md");
 
 /// The staged workspace and the binary use the same release's authoring surface.
-pub fn system_prompt(revision: bool, view_sdk: &str) -> String {
+pub fn system_prompt(revision: bool, view_sdk: &str, styling_only: bool) -> String {
     let policy = include_str!("../../../../packages/harness/prompts/creation/build.md");
-    let reference = crate::model_broker::authoring_reference();
+    let reference = if styling_only {
+        format!(
+            "Only the approved viewer styling is editable. Preserve the existing component inputs, logic, panel, manifest, permissions and frozen scenarios.\n\n{}",
+            crate::model_broker::VIEW_GUIDE
+        )
+    } else {
+        crate::model_broker::authoring_reference(!view_sdk.is_empty())
+    };
     let mut prompt = format!("You are the Goofs Factory goof builder.\n\n{policy}\n\n{reference}");
     prompt.push_str(view_sdk);
     if revision {

@@ -11,6 +11,8 @@ use crate::desktop::{ModelCallOutcome, complete_with_context};
 use crate::integrations::llm::{ModelCallContext, safe_diagnostic_token};
 use crate::integrations::usage::UsageLedger;
 
+pub(crate) const VIEW_GUIDE: &str = include_str!("../../../packages/harness/prompts/view.md");
+
 const PROMPT_FILES: &[(&str, &str)] = &[
     (
         "surface.md",
@@ -28,10 +30,7 @@ const PROMPT_FILES: &[(&str, &str)] = &[
         "logic.md",
         include_str!("../../../packages/harness/prompts/logic.md"),
     ),
-    (
-        "view.md",
-        include_str!("../../../packages/harness/prompts/view.md"),
-    ),
+    ("view.md", VIEW_GUIDE),
     (
         "panel.md",
         include_str!("../../../packages/harness/prompts/panel.md"),
@@ -51,7 +50,7 @@ impl DesktopAgentModelBroker {
     }
 }
 
-pub(crate) fn authoring_reference() -> String {
+pub(crate) fn authoring_reference(include_view: bool) -> String {
     let mut out = String::from(
         "Manifest actions, resources and integrations (replace <fields> with actual targets):\n",
     );
@@ -65,7 +64,10 @@ pub(crate) fn authoring_reference() -> String {
             binding.action, path, binding.integration
         ));
     }
-    for (name, text) in PROMPT_FILES {
+    for &(name, text) in PROMPT_FILES {
+        if !include_view && name == "view.md" {
+            continue;
+        }
         out.push_str(&format!("\n## {name}\n\n{text}\n"));
     }
     out
@@ -92,7 +94,7 @@ impl AgentModelBroker for DesktopAgentModelBroker {
                 };
                 format!(
                     "You are the Goofs Factory agent.{tools} Reply with a short message when finished.\n\nAuthoring reference:\n{}",
-                    authoring_reference()
+                    authoring_reference(true)
                 )
             }
         };
