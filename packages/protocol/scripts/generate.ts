@@ -250,6 +250,7 @@ const buildArtifacts = (): Map<string, string> => {
       category + ": " + COMPONENT_CATALOG.filter(c => c.category === category).map(c => c.name).join(", ")),
     "Use Drawing for vector art: nest Shape (radial x/y center, r radius, arc sweep clockwise) or ArtText (baseline or path). Example: <Shape kind=\"circle\" r={32} fill={{colors:[\"warn\",\"danger\"]}} />. Animate a wrapper independently of SVG positioning; CSS transforms replace SVG transforms on the same element.",
     "Wrap a cue in Motion for animation. Replay with trigger={state.count}, frames={[{scale:0.6},{}]} easing=\"spring\"; keep mounted with show for exits.",
+    "Layer Particles inside a sized relative parent. Origin x/y in 0..1, speed px/s, bounce 0..1. Example: <Particles trigger={state.count || false} shape=\"spark\" gravity={600} trail={4} />. Changed trigger replaces the burst; false clears it.",
     sdkSurface(viewSources, ["ViewProps"]),
     "",
   ].join("\n"))

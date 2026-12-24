@@ -429,3 +429,29 @@ export interface MotionProps {
   loop?: boolean;
   children?: ReactNode;
 }
+
+/** One burst per mount or trigger change. false clears it. Other props are sampled at launch. */
+export interface ParticlesProps {
+  trigger?: number | string | boolean;
+  seed?: number;
+  count?: number;
+  durationMs?: number;
+  /** Origin and attraction target are fractions of the containing box, from top left. */
+  x?: number;
+  y?: number;
+  /** Clockwise degrees from right; spread is the full cone angle. */
+  angle?: number;
+  spread?: number;
+  /** Maximum px/s; gravity and attraction strength are px/s². */
+  speed?: number;
+  gravity?: number;
+  /** Edge restitution 0–1. Omit for free flight. */
+  bounce?: number;
+  attract?: { x: number; y: number; strength: number };
+  size?: number;
+  colors?: readonly (ColorToken | `#${string}`)[];
+  /** Custom polygon: 3–16 local [x,y] points in -1…1. */
+  shape?: "circle" | "square" | "spark" | readonly (readonly [number, number])[];
+  /** Number of previous simulation steps to trace (0–12). */
+  trail?: number;
+}

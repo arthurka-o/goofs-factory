@@ -157,6 +157,7 @@ export const COMPONENT_CATALOG: readonly ComponentCatalogEntry[] = [
   { name: "Shape", category: "content", props: ["kind", "x", "y", "rotate", "opacity", "fill", "stroke", "strokeWidth", "shadow", "width", "height", "radius", "r", "rx", "ry", "points", "innerR", "start", "sweep", "d"], description: "Inside Drawing: x/y set local origin (center for radial shapes). Arc degrees clockwise from top." },
   { name: "ArtText", category: "typography", props: ["x", "y", "rotate", "opacity", "fill", "stroke", "strokeWidth", "shadow", "size", "weight", "mono", "italic", "spacing", "anchor", "path", "children"], description: "Inside Drawing: baseline text with outer stroke and optional SVG path." },
   { name: "Motion", category: "layout", props: ["show", "trigger", "frames", "exit", "shake", "durationMs", "delayMs", "staggerMs", "index", "easing", "loop", "children"], description: "Animate children on mount or trigger change. Sequence frames {x,y,scale,rotate,opacity}; easing spring/out/inOut/linear, shake in px, delayMs + index * staggerMs. Keep mounted for show=false exit." },
+  { name: "Particles", category: "content", props: ["trigger", "seed", "count", "durationMs", "x", "y", "angle", "spread", "speed", "gravity", "bounce", "attract", "size", "colors", "shape", "trail"], description: "Local particle burst. Change trigger to replay; false stops. Fractional x/y, clockwise degrees from right, pixel/second physics." },
 ]
 
 export const STATE_KEYWORDS = [

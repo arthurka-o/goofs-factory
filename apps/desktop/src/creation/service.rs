@@ -2893,6 +2893,11 @@ fn acceptance_prompt(contract: &Contract, job: &CreationJob, correction: Option<
         serde_json::to_string(&job.platforms).unwrap_or_else(|_| "[]".to_string()),
         serde_json::to_string_pretty(&items).unwrap_or_default()
     );
+    if contract.viewer_overlay == Some(true) {
+        prompt.push_str(
+            "\nUse the smallest observable state that drives the overlay. Reuse one changing value as the animation trigger when possible. Test that value on repeated hits. Leave derived labels, particles and geometry to the view. Keep steps concise and cover each promised edge case once.",
+        );
+    }
     if let Some(errors) = correction {
         prompt.push_str("\n\nYour previous acceptance source was rejected:\n");
         prompt.push_str(errors);
