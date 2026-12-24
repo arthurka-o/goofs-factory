@@ -28,9 +28,10 @@ function contains(parent, child) {
 
 export function assertWorkProfile(dir, source) {
   const homeData = join(homedir(), ".local", "share");
-  const protectedPaths = [defaultProfileDir()];
+  const protectedPaths = [defaultProfileDir(), join(homedir(), "Goofs")];
+  if (process.env.GOOFS_WORKSPACE) protectedPaths.push(process.env.GOOFS_WORKSPACE);
   for (const data of new Set([homeData, process.env.XDG_DATA_HOME || homeData])) {
-    protectedPaths.push(join(data, "goofs-factory"), join(data, "goofs-factory-beta", "profile"));
+    protectedPaths.push(join(data, "goofs-factory"), join(data, "goofs-factory-beta"));
   }
   if (source) protectedPaths.push(source);
   const work = canonical(resolve(dir));
@@ -53,7 +54,7 @@ export function copyProfile(source, dir) {
   cpSync(root, dir, {
     recursive: true,
     verbatimSymlinks: true,
-    filter: (entry) => resolve(entry) !== diagnosticsDir,
+    filter: (entry) => resolve(entry) !== diagnosticsDir && resolve(entry) !== join(root, ".goofs-ui-shot"),
   });
 }
 

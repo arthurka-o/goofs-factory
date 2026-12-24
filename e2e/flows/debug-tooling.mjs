@@ -558,6 +558,23 @@ async function caseRedactionAndCleanup() {
       const result = runDebug(["rpc", "ping", "--profile", dir], { env });
       assert(result.status !== 0 && result.stderr.includes("refusing to launch"), "refuse packaged or aliased profile: " + dir);
     }
+    const workspaces = [join(home, "Goofs"), join(xdg, "goofs-factory-beta", "Goofs"), join(home, "custom")];
+    const shot = (work, ...args) => spawnSync(process.execPath, [join(repoRoot, "scripts/ui-shot.mjs"),
+      "--profile", copy, "--work-profile", work, "--out", join(home, "shots"), "--screens", ",", ...args],
+      { env: { ...process.env, ...env, USERPROFILE: home, GOOFS_WORKSPACE: workspaces[2],
+        GOOFS_UI_SHOT_NO_BUILD: "1", GOOFS_DESKTOP_BIN: process.execPath }, encoding: "utf8", timeout: 5000 });
+    for (const dir of [...workspaces, join(home, "unrelated")]) {
+      mkdirSync(dir, { recursive: true });
+      const marker = join(dir, "mine");
+      writeFileSync(marker, "untouched");
+      for (const args of [[], ["--refresh-profile"]]) {
+        const result = shot(dir, ...args);
+        assert(result.status !== 0 && result.stderr.includes("refusing"), "keep existing user files in " + dir);
+        assert(readFileSync(marker, "utf8") === "untouched", "refresh preserves user files");
+      }
+    }
+    const owned = join(home, "owned-shot");
+    assert(shot(owned).status === 0 && shot(owned, "--refresh-profile").status === 0, "can refresh an owned screenshot copy");
     for (const work of [join(xdg, "goofs-factory-beta"), copy, join(copy, "scratch")]) {
       const result = spawnSync(process.execPath, [join(repoRoot, "scripts/ui-shot.mjs"),
         "--profile", copy, "--work-profile", work, "--refresh-profile", "--out", join(home, "shots")],

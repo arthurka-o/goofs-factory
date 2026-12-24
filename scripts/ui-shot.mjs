@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { assertWorkProfile, copyProfile, defaultProfileDir } from "./debug/desktop.mjs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -92,6 +92,7 @@ export function captureShot(options) {
   const size = options.size ?? "1280x800";
   const binary = options.binary ?? shotBinary();
   const env = { ...cargoEnv(), ...(options.env ?? {}) };
+  env.GOOFS_WORKSPACE = join(workProfile, "workspace");
   mkdirSync(outDir, { recursive: true });
   const scriptPath = writeShotScript(outDir, name, options.events ?? shotScriptEvents(options.query));
   const rawPath = join(outDir, name + ".raw.png");
@@ -140,9 +141,14 @@ export function runCli(rawArgs = process.argv.slice(2)) {
   mkdirSync(outDir, { recursive: true });
   if (rawArgs.includes("--refresh-profile") || !existsSync(join(workProfile, "service.json"))) {
     if (!existsSync(join(sourceProfile, "service.json"))) throw new Error("profile not found: " + sourceProfile);
+    const marker = join(workProfile, ".goofs-ui-shot");
+    if (existsSync(workProfile) && readdirSync(workProfile).length && !lstatSync(marker, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error("refusing to refresh an unowned directory; choose an empty --work-profile");
+    }
     rmSync(workProfile, { recursive: true, force: true });
     mkdirSync(workProfile, { recursive: true });
     copyProfile(sourceProfile, workProfile);
+    writeFileSync(marker, "", { flag: "wx" });
   }
   const outputs = [];
   for (const name of screens) {
