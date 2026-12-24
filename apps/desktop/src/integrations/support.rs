@@ -5,7 +5,22 @@ use std::future::Future;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use serde_json::Value;
 use tokio::sync::watch;
+
+pub(crate) fn param_text(params: &Value, keys: &[&str]) -> Option<String> {
+    for key in keys {
+        if let Some(value) = params.get(*key) {
+            if let Some(text) = value.as_str() {
+                return Some(text.to_string());
+            }
+            if let Some(number) = value.as_u64() {
+                return Some(number.to_string());
+            }
+        }
+    }
+    None
+}
 
 /// Name of the thread that runs one blocking integration call.
 const CALL_THREAD: &str = "goofs-integration-call";

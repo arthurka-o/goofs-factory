@@ -24,7 +24,7 @@ use crate::integrations::obs::{
     ObsWebSocketClient, ObsWrite, ObsWriteMode,
 };
 use crate::integrations::server::ServerClient;
-use crate::integrations::support::is_loopback_url;
+use crate::integrations::support::{is_loopback_url, param_text};
 use crate::integrations::tts::{
     GatewayTtsConfig, TtsConfig, TtsError, TtsService, TtsVendor, TtsVendorKind, VendorTtsConfig,
 };
@@ -1437,22 +1437,6 @@ enum TwitchBackend {
     Live(Arc<TwitchService>),
 }
 
-fn all_event_kinds() -> Vec<TwitchEventKind> {
-    vec![
-        TwitchEventKind::ChatMessage,
-        TwitchEventKind::Subscription,
-        TwitchEventKind::Raid,
-        TwitchEventKind::Cheer,
-        TwitchEventKind::Redemption,
-        TwitchEventKind::StreamOnline,
-        TwitchEventKind::StreamOffline,
-        TwitchEventKind::Follow,
-        TwitchEventKind::Gift,
-        TwitchEventKind::Poll,
-        TwitchEventKind::Prediction,
-    ]
-}
-
 enum PendingTwitchAuth {
     Loopback {
         identity: String,
@@ -2459,118 +2443,6 @@ impl TwitchRuntime {
     pub(crate) fn status(&self) -> Value {
         self.status_json()
     }
-
-    fn emit(&self, params: &Value) -> GoofResult<(String, TwitchEvent, Value)> {
-        let raw_kind = params
-            .get("kind")
-            .or_else(|| params.get("type"))
-            .and_then(Value::as_str)
-            .unwrap_or("follow");
-        let kind = parse_twitch_kind(raw_kind)?;
-        let mut event = match self.backend() {
-            TwitchBackend::Fake(client) => client.emit(kind),
-            TwitchBackend::Live(_) => {
-                return Err(GoofError::new(
-                    "invalid_request",
-                    "twitch.emit is only available in test mode",
-                ));
-            }
-        };
-        let mut extra = serde_json::Map::new();
-        let user = params
-            .get("user")
-            .or_else(|| params.get("userName"))
-            .and_then(Value::as_str);
-        if raw_twitch_kind_is_points(raw_kind) {
-            let points = params
-                .get("points")
-                .or_else(|| params.get("amount"))
-                .and_then(Value::as_i64)
-                .unwrap_or(100);
-            extra.insert("points".to_string(), json!(points.max(0)));
-            if let Some(reward) = params
-                .get("reward")
-                .or_else(|| params.get("title"))
-                .and_then(Value::as_str)
-            {
-                extra.insert("reward".to_string(), json!(reward));
-            }
-            if let Some(user) = user {
-                extra.insert("user".to_string(), json!(user));
-                extra.insert("userName".to_string(), json!(user));
-            }
-        }
-        match &mut event {
-            TwitchEvent::ChatMessage { user: name, .. }
-            | TwitchEvent::Subscription { user: name, .. }
-            | TwitchEvent::Cheer { user: name, .. }
-            | TwitchEvent::Redemption { user: name, .. }
-            | TwitchEvent::Follow { user: name, .. }
-            | TwitchEvent::Gift { user: name, .. } => {
-                if let Some(value) = user {
-                    *name = value.to_string();
-                }
-            }
-            TwitchEvent::Raid { from, .. } => {
-                if let Some(value) = user {
-                    *from = value.to_string();
-                }
-            }
-            TwitchEvent::Poll { .. } | TwitchEvent::Prediction { .. } => {
-                let mut data = serde_json::to_value(&event).unwrap_or_default();
-                if let Some(fields) = params.as_object() {
-                    for (key, value) in fields {
-                        data[key] = value.clone();
-                    }
-                }
-                event = crate::integrations::twitch::activity_event(
-                    "goofs".into(),
-                    kind == TwitchEventKind::Poll,
-                    data["status"].as_str().unwrap_or("begin"),
-                    &data,
-                    params.get("id").and_then(Value::as_str),
-                );
-            }
-            TwitchEvent::StreamOnline { .. } | TwitchEvent::StreamOffline { .. } => {}
-        }
-        if let TwitchEvent::Redemption {
-            reward,
-            reward_id,
-            redemption_id,
-            user_id,
-            user_input,
-            user,
-            ..
-        } = &mut event
-        {
-            *redemption_id = param_text(params, &["redemptionId", "id"])
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-            *user_id = param_text(params, &["userId"])
-                .unwrap_or_else(|| format!("sim:{}", user.to_lowercase()));
-            *user_input = params
-                .get("userInput")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .into();
-            if let Some(value) = params
-                .get("reward")
-                .or_else(|| params.get("title"))
-                .and_then(Value::as_str)
-            {
-                *reward = value.to_string();
-            }
-            if let Some(value) = params.get("rewardId").and_then(Value::as_str) {
-                *reward_id = value.to_string();
-            }
-        }
-        if let TwitchEvent::ChatMessage { text, .. } = &mut event {
-            if let Some(body) = params.get("text").and_then(Value::as_str) {
-                *text = body.chars().take(500).collect();
-            }
-            push_chat_cache(&self.chat, &event);
-        }
-        Ok((format!("{kind:?}"), event, Value::Object(extra)))
-    }
 }
 
 fn build_twitch_service(
@@ -2609,7 +2481,7 @@ fn subscribe_twitch_service(
     service: &TwitchService,
     token: &TwitchToken,
 ) -> Result<(), TwitchError> {
-    let kinds: Vec<TwitchEventKind> = all_event_kinds()
+    let kinds: Vec<TwitchEventKind> = TwitchEventKind::ALL
         .into_iter()
         .filter(|kind| {
             kind.required_scopes()
@@ -2631,56 +2503,6 @@ fn activate_twitch_service(
     subscribe_twitch_service(service, token).inspect_err(|_| {
         service.disconnect();
     })
-}
-
-fn twitch_event_parts(event: &TwitchEvent) -> (String, Value, Value) {
-    let kind = format!("{event:?}");
-    let short = short_kind(kind.split_whitespace().next().unwrap_or(&kind));
-    let mut payload = serde_json::to_value(event).unwrap_or(Value::Null);
-    let at_ms = now_ms();
-    let id = match event {
-        TwitchEvent::ChatMessage { id: Some(id), .. }
-        | TwitchEvent::Poll { id: Some(id), .. }
-        | TwitchEvent::Prediction { id: Some(id), .. }
-        | TwitchEvent::Redemption {
-            redemption_id: id, ..
-        } if !id.is_empty() => id.to_string(),
-        _ => format!("twitch-{}", uuid::Uuid::new_v4()),
-    };
-    let user = match event {
-        TwitchEvent::ChatMessage { user, .. }
-        | TwitchEvent::Subscription { user, .. }
-        | TwitchEvent::Cheer { user, .. }
-        | TwitchEvent::Redemption { user, .. }
-        | TwitchEvent::Follow { user, .. }
-        | TwitchEvent::Gift { user, .. } => user.clone(),
-        TwitchEvent::Raid { from, .. } => from.clone(),
-        _ => String::new(),
-    };
-    let amount = match event {
-        TwitchEvent::Cheer { bits, .. } => *bits,
-        TwitchEvent::Gift { total, .. } => *total,
-        TwitchEvent::Raid { viewers, .. } => *viewers,
-        _ => 0i64,
-    };
-    if let Some(object) = payload.as_object_mut() {
-        object.insert("userName".to_string(), json!(user));
-        object.insert("amount".to_string(), json!(amount));
-        object.insert("id".to_string(), json!(id));
-        object.insert("atMs".to_string(), json!(at_ms));
-    }
-    let mut normalized = json!({
-        "id": id,
-        "kind": short,
-        "userName": user,
-        "amount": amount,
-        "atMs": at_ms,
-        "payload": payload,
-    });
-    if let Some(user_id) = payload.get("userId") {
-        normalized["userId"] = user_id.clone();
-    }
-    (short, payload, normalized)
 }
 
 fn twitch_scopes_json() -> Value {
@@ -2731,51 +2553,6 @@ fn twitch_error(error: TwitchError) -> GoofError {
         TwitchError::Transport(_) => "twitch_transport",
     };
     GoofError::new(tag, error.to_string())
-}
-
-fn normalized_twitch_kind(raw: &str) -> String {
-    raw.chars()
-        .filter(|ch| ch.is_ascii_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-
-fn raw_twitch_kind_is_points(raw: &str) -> bool {
-    matches!(
-        normalized_twitch_kind(raw).as_str(),
-        "points" | "point" | "channelpoints" | "channelpoint" | "channelpointredemption" | "reward"
-    )
-}
-
-fn parse_twitch_kind(raw: &str) -> GoofResult<TwitchEventKind> {
-    let normalized = normalized_twitch_kind(raw);
-    let kind = match normalized.as_str() {
-        "chat" | "chatmessage" | "message" => TwitchEventKind::ChatMessage,
-        "subscription" | "subscribe" | "sub" | "resubscription" => TwitchEventKind::Subscription,
-        "raid" => TwitchEventKind::Raid,
-        "cheer" | "bits" => TwitchEventKind::Cheer,
-        "redemption"
-        | "points"
-        | "point"
-        | "channelpoints"
-        | "channelpoint"
-        | "channelpointredemption"
-        | "reward" => TwitchEventKind::Redemption,
-        "streamonline" | "stream" | "online" => TwitchEventKind::StreamOnline,
-        "streamoffline" | "offline" => TwitchEventKind::StreamOffline,
-        "follow" => TwitchEventKind::Follow,
-        "gift" | "giftsub" => TwitchEventKind::Gift,
-        "poll" => TwitchEventKind::Poll,
-        "prediction" => TwitchEventKind::Prediction,
-        _ => {
-            return Err(GoofError::new(
-                "invalid_request",
-                format!("unknown Twitch event kind: {raw}"),
-            )
-            .with_path("kind"));
-        }
-    };
-    Ok(kind)
 }
 
 /// All services of the desktop core, instantiated before the UI or servers start.
@@ -2878,7 +2655,7 @@ impl DesktopServices {
         let recent_sink = recent.clone();
         let instances_sink = instances.clone();
         let twitch_sink: TwitchEventSink = Arc::new(move |event| {
-            let (short, payload, normalized) = twitch_event_parts(&event);
+            let (kind, payload, normalized) = event.live_parts(now_ms());
             let mut guard = recent_sink
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -2888,7 +2665,7 @@ impl DesktopServices {
                 guard.drain(0..excess);
             }
             drop(guard);
-            let _ = instances_sink.deliver_twitch_event(&short, payload);
+            let _ = instances_sink.deliver_twitch_event(kind, payload);
         });
         let twitch = Arc::new(TwitchRuntime::new(&core, Some(twitch_sink), recent)?);
         let server = ServerClient::new(
@@ -3187,20 +2964,6 @@ impl DesktopServices {
     pub fn server_updates_status(&self) -> Value {
         self.server.update_status()
     }
-}
-
-fn param_text(params: &Value, keys: &[&str]) -> Option<String> {
-    for key in keys {
-        if let Some(value) = params.get(*key) {
-            if let Some(text) = value.as_str() {
-                return Some(text.to_string());
-            }
-            if let Some(number) = value.as_u64() {
-                return Some(number.to_string());
-            }
-        }
-    }
-    None
 }
 
 fn param_number(params: &Value, keys: &[&str]) -> Option<f64> {
@@ -4447,22 +4210,21 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
         let instances = services.instances.clone();
         registry.register("twitch.emit", move |params| {
             let params = params.unwrap_or_else(|| json!({}));
-            let (kind, event, extra) = twitch.emit(&params).map_err(to_rpc)?;
-            let short = short_kind(&kind);
-            let mut event_value = serde_json::to_value(&event)
-                .map_err(|error| RpcError::new("invalid_request", error.to_string()))?;
-            if let (Some(object), Some(extra)) = (event_value.as_object_mut(), extra.as_object()) {
-                for (key, value) in extra {
-                    object.insert(key.clone(), value.clone());
-                }
+            let TwitchBackend::Fake(client) = twitch.backend() else {
+                return Err(RpcError::new(
+                    "invalid_request",
+                    "twitch.emit is only available in test mode",
+                ));
+            };
+            let (event, extra) = client.emit_with(&params).map_err(to_rpc)?;
+            push_chat_cache(&twitch.chat, &event);
+            let (kind, mut payload) = event.for_host(now_ms(), "twitch-");
+            let mut event_value = json!(event);
+            for (key, value) in extra {
+                event_value[&key] = value.clone();
+                payload[&key] = value;
             }
-            let (_, mut payload, _) = twitch_event_parts(&event);
-            if let Some(extra) = extra.as_object() {
-                for (key, value) in extra {
-                    payload[key] = value.clone();
-                }
-            }
-            let delivered = instances.deliver_twitch_event(&short, payload.clone());
+            let delivered = instances.deliver_twitch_event(kind, payload.clone());
             Ok(json!({
                 "kind": kind,
                 "event": event_value,
@@ -4816,30 +4578,4 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
             Ok(json!({ "shutdown": true }))
         });
     }
-}
-
-pub(crate) fn live_twitch_custom_events() -> Vec<String> {
-    all_event_kinds()
-        .into_iter()
-        .filter(|kind| !matches!(kind, TwitchEventKind::ChatMessage))
-        .map(|kind| format!("twitch.{}", short_kind(&format!("{kind:?}"))))
-        .collect()
-}
-
-fn short_kind(kind: &str) -> String {
-    match kind {
-        "ChatMessage" => "chat",
-        "Subscription" => "subscription",
-        "Raid" => "raid",
-        "Cheer" => "cheer",
-        "Redemption" => "redemption",
-        "StreamOnline" => "stream.online",
-        "StreamOffline" => "stream.offline",
-        "Follow" => "follow",
-        "Gift" => "gift",
-        "Poll" => "poll",
-        "Prediction" => "prediction",
-        other => other,
-    }
-    .to_string()
 }

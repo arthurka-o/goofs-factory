@@ -16,6 +16,8 @@ async function checkTwitchActivity(desktop, twitch) {
       const { state } = await desktop.rpc("instances.state", { instanceId: "live-obs" });
       return state.observed === id ? JSON.parse(state.result) : null;
     }, { timeout: 8000, label: type + " in logic and events.read" });
+    const kind = type.includes("redemption") ? "redemption" : type.split(".")[1];
+    assertEqual([result.latest.kind, result.latest.id], [kind, id], "history uses the live kind and ID for " + type);
     assertEqual(result.latest.payload, result.event, "event history matches direct delivery for " + type);
     return result;
   };
@@ -506,13 +508,26 @@ export default async function run() {
       { action: "twitch.points.manage", resource: "twitch/points", effect: "allow" },
     ];
     writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+    const counts = [["cheer", "bits"], ["raid", "viewers"], ["gift", "total"]];
+    const activity = (kind, payload) => ({ type: "custom", name: "twitch." + kind, payload });
+    const practiceFile = join(fixtureDest, "logic.test.ts");
+    writeFileSync(practiceFile, "export const scenarios = " + JSON.stringify(counts.map(([kind, field]) => ({
+      id: kind, steps: [{ event: activity(kind, { amount: 1, [field]: 2 }) }],
+    }))) + ";");
+    const impossible = await desktop.rpc("runner.scenario", { goofId: "outward-denied" });
+    assertEqual(impossible.results.filter(r => !r.ok && r.failures.join().includes("amount")).map(r => r.id),
+      counts.map(([kind]) => kind), "the simulator rejects inconsistent activity counts");
     const steps = [
+      ...counts.flatMap(([kind, field]) => [
+        { event: activity(kind, { userName: "Ada", amount: 5 }), expect: [{ path: "observed", equals: "Ada:5:5" }] },
+        { event: activity(kind, { [kind === "raid" ? "from" : "user"]: "Bo", [field]: 7 }), expect: [{ path: "observed", equals: "Bo:7:7" }] },
+      ]),
       { event: { type: "custom", name: "simulate-prediction", payload: {} }, expect: [{ path: "mode", equals: "locked:RESOLVED" }] },
       { event: { type: "custom", name: "twitch.redemption", payload: {
         redemptionId: "practice-1", userId: "viewer-1", userName: "Ada", userInput: "blue", rewardId: "r1", reward: "Colour",
       } }, expect: [{ path: "observed", equals: "practice-1" }] },
     ];
-    writeFileSync(join(fixtureDest, "logic.test.ts"), "export const scenarios = " + JSON.stringify([{ id: "activity", steps }]) + ";");
+    writeFileSync(practiceFile, "export const scenarios = " + JSON.stringify([{ id: "activity", steps }]) + ";");
     const validation = await desktop.rpc("goofs.validate", { goofId: "outward-denied" });
     assert(validation.ok === true, "the live OBS fixture validates: " + JSON.stringify(validation.errors ?? []));
     const simulation = await desktop.rpc("runner.scenario", { goofId: "outward-denied" });

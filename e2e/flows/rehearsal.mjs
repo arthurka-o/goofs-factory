@@ -178,6 +178,15 @@ export default async function run() {
     await click("More options");
     await click("Reset rehearsal");
     await screen(r => r?.messages === 0, "private state reset");
+    await click("+ Event");
+    const picker = await screen((_,s) => s.texts.includes("Stream offline"), "Twitch event picker");
+    for (const name of ["Subscription", "Raid", "Cheer", "Channel Points", "Stream online", "Follow", "Gift subscription", "Poll", "Prediction"]) {
+      assert(picker.elements.some(e => e.role === "button" && e.name === name), "can rehearse " + name);
+    }
+    await click("Cheer");
+    await click("Send event");
+    await screen((r,s) => r?.messages === 0 && r.feedback.startsWith("Cheer (500)") && s.texts.includes("Cheer: 500"),
+      "a simulated cheer uses the default amount and stays out of the chat count");
     await click("Background chatter");
     await screen(r => r?.messages > 0, "background chat");
     await click("Speed: 1×");

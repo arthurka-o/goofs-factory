@@ -215,9 +215,14 @@ export default async function run() {
     for (const [kind, expected] of kinds) {
       const emitted = await desktop.rpc("twitch.emit", { kind, user: "viewer" });
       assert(emitted.kind === expected, "twitch.emit " + kind + " returns " + expected);
-      assert(emitted.event && emitted.payload && emitted.payload.kind, "twitch.emit returns a normalized event and payload");
+      assertEqual([emitted.event.kind, emitted.payload.kind], [expected, expected], "event and payload tags for " + kind);
+      assert(emitted.payload.id && emitted.payload.atMs > 0, "host identity and time for " + kind);
+      const amount = { raid: 128, cheer: 500, gift: 5 }[kind] ?? 0;
+      assertEqual(emitted.payload.amount, amount, "host amount for " + kind);
       assert(emitted.instances.includes("sg"), "twitch.emit " + kind + " reaches the sub-goal instance");
     }
+    const unsupported = await desktop.rpc("twitch.emit", { kind: "not-an-event" }).then(() => null, e => e);
+    assertEqual(unsupported?.code, "invalid_request", "unknown Twitch events are rejected");
     const chatState = await desktop.rpc("instances.state", { instanceId: "chat-listener" });
     assert(chatState.state.chatCount === 1 && chatState.state.lastChat === "!goof", "Twitch chat is delivered as a chat event with author and body");
     const afterFirstChat = Date.now();
@@ -228,7 +233,7 @@ export default async function run() {
       return state.chatCount === 2 ? state : null;
     }, { timeout: 3000, interval: 40, label: "the second chat event" });
     assert(freshChatState.lastChatAt >= afterFirstChat + 30, "a chat event is stamped when it arrives, not at the previous event time");
-    const pointsEvent = await desktop.rpc("twitch.emit", { kind: "points", user: "viewer", reward: "Hydrate", points: 250,
+    const pointsEvent = await desktop.rpc("twitch.emit", { kind: "Channel Points", user: "viewer", reward: "Hydrate", points: 250,
       userInput: "More ice", userId: "viewer-2", redemptionId: "redeem-2" });
     assert(!pointsEvent.instances.includes("chat-listener"), "events require twitch.events.read");
     assertEqual([pointsEvent.payload.userInput, pointsEvent.payload.userId, pointsEvent.payload.id],

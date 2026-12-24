@@ -1,5 +1,7 @@
 //! Twitch integration: OAuth, Helix calls and the multiplexed EventSub socket.
 
+mod events;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex, mpsc as std_mpsc};
@@ -215,21 +217,9 @@ impl TwitchEventKind {
 
     /// The kind of an EventSub subscription type.
     pub fn from_subscription_type(subscription_type: &str) -> Option<Self> {
-        [
-            TwitchEventKind::ChatMessage,
-            TwitchEventKind::Subscription,
-            TwitchEventKind::Raid,
-            TwitchEventKind::Cheer,
-            TwitchEventKind::Redemption,
-            TwitchEventKind::StreamOnline,
-            TwitchEventKind::StreamOffline,
-            TwitchEventKind::Follow,
-            TwitchEventKind::Gift,
-            TwitchEventKind::Poll,
-            TwitchEventKind::Prediction,
-        ]
-        .into_iter()
-        .find(|kind| kind.subscription_types().contains(&subscription_type))
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.subscription_types().contains(&subscription_type))
     }
 }
 

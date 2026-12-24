@@ -8,6 +8,7 @@ use crate::goofs::literal::parse_literal;
 use crate::goofs::manifest::extract_scenarios;
 
 use crate::integrations::obs::TRACKED_EVENTS;
+use crate::integrations::twitch::TwitchEventKind;
 use crate::runner::sim::{host_event_from_sdk, parse_scenarios};
 use crate::runner::{GrantSet, HostEvent};
 use serde_json::Value;
@@ -535,7 +536,7 @@ pub fn validate_detailed(contract: &Contract, source: &str) -> GoofResult<Accept
 pub fn live_input_reference() -> String {
     format!(
         "Live inputs: chat, declared controls, custom events [{}] and OBS notifications (obs.<eventType> with obs.state.read; eventType: {}). Time advances the clock and delivers the timer events the goof schedules with ctx.clock.schedule; ctx.clock.cancel drops a pending timer. Delays, countdowns and autonomous wakeups are buildable. Injected tick, timer and scene inputs are simulation-only.",
-        crate::desktop::live_twitch_custom_events().join(", "),
+        TwitchEventKind::activity_names().join(", "),
         TRACKED_EVENTS.join(", ")
     )
 }
@@ -545,7 +546,7 @@ pub fn validate_live_inputs(
     source: &str,
     candidate: Option<(&Value, &GrantSet)>,
 ) -> GoofResult<()> {
-    let twitch = crate::desktop::live_twitch_custom_events();
+    let twitch = TwitchEventKind::activity_names();
     let scenarios = parse_scenarios(source).map_err(|error| {
         GoofError::new("invalid_acceptance", error.to_string()).with_path("scenarios")
     })?;
