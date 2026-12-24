@@ -403,7 +403,7 @@ impl InstanceManager {
         &self,
         record: &GoofRecord,
     ) -> GoofResult<(Arc<StudioBuild>, GrantSet)> {
-        let consent = self.goofs.runtime_consent(&record.id)?;
+        let consent = self.goofs.runtime_consent_for(record)?;
         let grants = grants_for(
             record,
             consent.as_deref().unwrap_or(&record.authoring.permissions),
@@ -712,8 +712,13 @@ impl InstanceManager {
         record: &GoofRecord,
         boot: &mut BootInfo,
         controls: &mut Value,
+        resuming: bool,
     ) -> GoofResult<()> {
-        let setup = self.read_setup(record, &boot.control_defs, &boot.assets)?;
+        let mut setup = self.read_setup(record, &boot.control_defs, &boot.assets)?;
+        if resuming && !setup.configured {
+            setup.values = merge_values(&setup, &setup.values, controls)?;
+            validate_setup(&setup)?;
+        }
         for field in &setup.fields {
             if setup.selected(field).is_null() {
                 return Err(GoofError::new(

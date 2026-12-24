@@ -495,10 +495,24 @@ impl GoofService {
 
     /// Checks that an installed goof is enabled with every required permission consented.
     pub fn runtime_consent(&self, goof_id: &str) -> GoofResult<Option<Vec<PermissionGrant>>> {
-        let record = self.record(goof_id)?;
+        self.runtime_consent_for(&self.record(goof_id)?)
+    }
+
+    pub(crate) fn runtime_consent_for(
+        &self,
+        record: &GoofRecord,
+    ) -> GoofResult<Option<Vec<PermissionGrant>>> {
+        let goof_id = &record.id;
         let Some(state) = self.inner.records.install_state(goof_id)? else {
             return Ok(None);
         };
+        if state.tree_sha256 != record.tree_sha256 {
+            return Err(GoofError::new(
+                "tree_changed",
+                "The installed goof differs from the consented version. Review its permissions.",
+            )
+            .with_path(goof_id.to_string()));
+        }
         if !state.enabled {
             return Err(GoofError::new(
                 "consent_required",

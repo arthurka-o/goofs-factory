@@ -1040,7 +1040,7 @@ impl InstanceManager {
             GoofError::new("invalid_request", "goofId is required").with_path("goofId")
         })?;
         let record = self.goofs.record(&goof_id)?;
-        self.goofs.runtime_consent(&goof_id)?;
+        self.goofs.runtime_consent_for(&record)?;
         let instance_id = param_str(params, &["id", "instanceId", "instance_id"])
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         if instance_id.trim().is_empty() || instance_id.len() > 64 {
@@ -1243,7 +1243,7 @@ impl InstanceManager {
             let mut merged = controls_map(&build.defs);
             if let Some(values) = boot.controls.as_object() {
                 for (id, value) in values {
-                    if validate_runtime_update(&build.defs, id, value).is_ok() {
+                    if validate_control_update(&build.defs, id, value).is_ok() {
                         merged[id] = value.clone();
                     }
                 }
@@ -1333,7 +1333,12 @@ impl InstanceManager {
             ));
         }
         if fresh || first_start || defs_changed {
-            self.configure(&goof_record, &mut boot, &mut controls)?;
+            self.configure(
+                &goof_record,
+                &mut boot,
+                &mut controls,
+                !fresh && !first_start,
+            )?;
         }
         // Keep removal from racing the interval between checking a copy and pinning it in boot.
         let pins = self.media_pins.read().unwrap_or_else(|e| e.into_inner());

@@ -110,6 +110,12 @@ export default async function run() {
     await expectRpcError(d.rpc("runner.restore", { instanceId: "fresh-wheel", checkpointId }), "control_pinned");
     const after = await d.rpc("instances.get", { instanceId: "fresh-wheel" });
     assertEqual(after.controls.slices, fresh.controls.slices, "a rejected checkpoint keeps the pinned collection");
+    await d.rpc("instances.stop", { instanceId });
+    writeFileSync(path, source.replace("] satisfies", '  { id: "bonus", kind: "toggle", label: "Bonus", default: true },\n] satisfies'));
+    await d.rpc("instances.create", { goofId, id: "revised-wheel" });
+    const resumed = await start();
+    assert(resumed.controls.bonus === true, "resume loads the added control");
+    assertEqual(resumed.controls.slices, chosen, "an unrelated new control preserves configured wheel slices");
   } finally {
     await d.close();
   }
