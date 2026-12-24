@@ -406,3 +406,26 @@ export interface ArtTextProps extends InkProps {
   path?: string;
   children: string | number;
 }
+
+export interface MotionFrame {
+  x?: number;
+  y?: number;
+  rotate?: number;
+  scale?: number;
+  opacity?: number;
+}
+
+export interface MotionProps {
+  show?: boolean;
+  trigger?: string | number | boolean;
+  frames?: readonly MotionFrame[];
+  exit?: MotionFrame;
+  shake?: number;
+  durationMs?: number;
+  delayMs?: number;
+  staggerMs?: number;
+  index?: number;
+  easing?: "out" | "inOut" | "linear" | "spring";
+  loop?: boolean;
+  children?: ReactNode;
+}

@@ -15,7 +15,7 @@ goof directory.
 Visual vocabulary: `Stage`, `Layer`, `Anchor`, `Box`, `Stack`, `Row`, `Grid`, `Spacer`,
 `Divider`, `Text`, `Icon`, `Card`, `Badge`, `Image`, `Avatar`, `Stat`, `ProgressBar`, `BarChart`,
 `Sparkline`, `Timer`, `Scoreboard`, `KeyValue`, `ChatList`, `List`, `Table`, `SceneCanvas`,
-`SpriteLayer`, `Confetti`, `AudioPlayer`, `WebcamFrame`, `Drawing`, `Shape`, `ArtText`
+`SpriteLayer`, `Confetti`, `AudioPlayer`, `WebcamFrame`, `Drawing`, `Shape`, `ArtText`, `Motion`
 
 Banned in views: `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, dynamic `import()`,
 `eval`, `new Function`, `document.cookie`, `localStorage`, `sessionStorage`, `window.open`,

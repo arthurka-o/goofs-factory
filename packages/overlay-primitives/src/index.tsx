@@ -15,3 +15,4 @@ export type * from "@goofs/goof-sdk/tokens";
 export { mountView } from "./bootstrap.js";
 export type { BootPayload, MountViewOptions } from "./bootstrap.js";
 export * from "./components/drawing.js";
+export { Motion } from "./motion.js";

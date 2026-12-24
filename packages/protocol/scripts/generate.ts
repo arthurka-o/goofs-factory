@@ -245,10 +245,11 @@ const buildArtifacts = (): Map<string, string> => {
   artifacts.set("../harness/prompts/graphics.md", [
     header + "# Building viewer graphics",
     "Import components from @goofs/overlay-primitives. Combine them with original inline SVG and CSS.",
-    "For exact component props, batch read_file on @sdk/view with your starter reads.",
+    "The only virtual reference is read_file on @sdk/view (all component props). Batch it with the first reads. Logic and panel references are already supplied.",
     ...[...new Set(COMPONENT_CATALOG.map(c => c.category))].map(category =>
       category + ": " + COMPONENT_CATALOG.filter(c => c.category === category).map(c => c.name).join(", ")),
     "Use Drawing for vector art: nest Shape (radial x/y center, r radius, arc sweep clockwise) or ArtText (baseline or path). Example: <Shape kind=\"circle\" r={32} fill={{colors:[\"warn\",\"danger\"]}} />. Animate a wrapper independently of SVG positioning; CSS transforms replace SVG transforms on the same element.",
+    "Wrap a cue in Motion for animation. Replay with trigger={state.count}, frames={[{scale:0.6},{}]} easing=\"spring\"; keep mounted with show for exits.",
     sdkSurface(viewSources, ["ViewProps"]),
     "",
   ].join("\n"))

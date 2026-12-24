@@ -67,4 +67,6 @@ export type DrawingPaint = ColorToken | "none" | { colors: readonly ColorToken[]
 export interface InkProps { x?: number; y?: number; rotate?: number; opacity?: number; fill?: DrawingPaint; stroke?: DrawingPaint; strokeWidth?: number; shadow?: { color: ColorToken; x?: number; y?: number; blur?: number }; }
 export type ShapeProps = InkProps & ( | { kind: "rect"; width: number; height: number; radius?: number } | { kind: "circle"; r: number } | { kind: "ellipse"; rx: number; ry: number } | { kind: "star"; r: number; points?: number; innerR?: number } | { kind: "arc"; r: number; start?: number; sweep: number } | { kind: "polygon" | "polyline"; points: string } | { kind: "path"; d: string } );
 export interface ArtTextProps extends InkProps { size?: FontSizeToken | number; weight?: FontWeightToken | number; mono?: boolean; italic?: boolean; spacing?: number; anchor?: "start" | "middle" | "end"; path?: string; children: string | number; }
+export interface MotionFrame { x?: number; y?: number; rotate?: number; scale?: number; opacity?: number; }
+export interface MotionProps { show?: boolean; trigger?: string | number | boolean; frames?: readonly MotionFrame[]; exit?: MotionFrame; shake?: number; durationMs?: number; delayMs?: number; staggerMs?: number; index?: number; easing?: "out" | "inOut" | "linear" | "spring"; loop?: boolean; children?: ReactNode; }
 ```

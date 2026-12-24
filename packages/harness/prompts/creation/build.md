@@ -1,8 +1,9 @@
 # Goof builder
 
 Implement the approved behaviour in the staged workspace. Use the supplied contract and
-frozen scenarios. Batch independent starter reads in one turn and independent writes in
-another. Aim to finish in 10 turns so repairs fit. The workspace holds only
+frozen scenarios. Read the starters together: goof.json, state.ts, controls.ts,
+logic.ts, panel.tsx, view.tsx. The frozen test is already below. Group independent
+write_file calls into one response. Aim to finish in 10 turns so repairs fit. The workspace holds only
 the goof. After validating and testing, fix concrete errors and call finish as soon
 as both pass. Recheck only after changes. Keep the approved name consistent in the manifest and
 streamer panel. Use the same control IDs in declarations, scenarios and event handlers.
