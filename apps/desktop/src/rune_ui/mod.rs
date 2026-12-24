@@ -406,6 +406,9 @@ impl Ui {
 
     /// Opens a page and closes the palette.
     pub fn goto(&mut self, screen: Screen) {
+        if self.screen == Screen::Studio && screen != Screen::Studio {
+            self.discard_setup();
+        }
         if screen != Screen::Workbench
             && self
                 .workbench_selected
@@ -610,6 +613,7 @@ impl Ui {
 
     /// Focuses one goof and opens its studio.
     pub fn open_goof(&mut self, goof_id: &str) {
+        self.discard_setup();
         self.inputs.retain(|k, _| !k.starts_with("setting."));
         self.workspace = if self
             .focused_instance(goof_id)
@@ -656,7 +660,17 @@ impl Ui {
         }
     }
 
+    fn discard_setup(&mut self) {
+        if self.workspace == Workspace::Configure {
+            self.inputs.retain(|k, _| !k.starts_with("setting."));
+            self.send(Command::DiscardSetup);
+        }
+    }
+
     pub fn select_workspace(&mut self, mode: Workspace) {
+        if self.workspace != mode {
+            self.discard_setup();
+        }
         if mode == Workspace::Rehearse {
             self.prepare_practice();
         }
@@ -677,6 +691,7 @@ impl Ui {
 
     /// Focuses one instance through its goof and opens its studio.
     pub fn open_instance(&mut self, instance_id: &str, goof_id: &str) {
+        self.discard_setup();
         self.workspace = Workspace::Live;
         self.cancel_goof_rename();
         let creation_id = self.creation_for_goof(goof_id);
@@ -691,6 +706,12 @@ impl Ui {
             creation_id,
         });
         self.goto(Screen::Studio);
+        if self
+            .focused_instance(goof_id)
+            .is_some_and(|i| i.status != "running")
+        {
+            self.send(Command::LoadSetup(goof_id.into()));
+        }
     }
 
     /// Opens the rename field of one goof.

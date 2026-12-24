@@ -4,7 +4,7 @@ use crate::instances::rehearsal::{Action, CROWD, Role, Subscription, View, viewe
 use crate::rune_ui::i18n::{message, tr};
 use crate::rune_ui::widgets::text;
 use crate::rune_ui::{
-    Command, PanelTarget, Ui,
+    Command, PanelTarget, Ui, Workspace,
     model::GoofRow,
     theme::{H2, Pal, ROW_H, Tone, UI, UI_MED, UI_SMALL},
     widgets::{
@@ -121,45 +121,56 @@ fn original_instructions(state: &Ui, goof: &GoofRow) -> Option<String> {
     })
 }
 
+fn participation_command(state: &Ui, goof: &GoofRow) -> Option<(String, String)> {
+    match state.workspace {
+        Workspace::Live => {
+            if let Some(live) = state
+                .focused_instance(&goof.id)
+                .filter(|i| i.status == "running")
+            {
+                return configured_command(&live.defs, &live.controls);
+            }
+        }
+        Workspace::Rehearse => {
+            if let Some(session) = state
+                .snapshot
+                .rehearsal
+                .as_ref()
+                .filter(|r| r.goof_id == goof.id)
+            {
+                return configured_command(&session.defs, &session.controls);
+            }
+        }
+        Workspace::Configure => {}
+    }
+    let setup = state
+        .snapshot
+        .setup
+        .as_ref()
+        .filter(|s| s.goof == goof.id && s.tree == goof.tree_sha256)?;
+    let editing = state.workspace == Workspace::Configure;
+    let (defs, values) = setup.controls(editing);
+    if !editing {
+        return configured_command(defs, values);
+    }
+    let mut draft = values.clone();
+    for f in setup
+        .fields
+        .iter()
+        .filter(|f| f.group == "trigger" && f.input())
+    {
+        let text = state.input_text(&format!("setting.{}.{}", setup.draft, f.id));
+        draft[&f.id] = if f.text {
+            Value::String(text.chars().take(33).collect())
+        } else {
+            Value::from(text.parse::<u64>().ok()?)
+        };
+    }
+    configured_command(defs, &draft)
+}
+
 pub(super) fn participation(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
-    let trigger = match state.workspace {
-        crate::rune_ui::Workspace::Live => state
-            .focused_instance(&goof.id)
-            .filter(|i| i.status == "running")
-            .and_then(|i| configured_command(&i.defs, &i.controls)),
-        crate::rune_ui::Workspace::Rehearse => state
-            .snapshot
-            .rehearsal
-            .as_ref()
-            .filter(|r| r.goof_id == goof.id)
-            .and_then(|r| configured_command(&r.defs, &r.controls)),
-        _ => None,
-    };
-    let trigger = trigger.or_else(|| {
-        let setup = state
-            .snapshot
-            .setup
-            .as_ref()
-            .filter(|s| s.goof == goof.id && s.tree == goof.tree_sha256)?;
-        let (defs, values) = setup.controls();
-        if state.workspace != crate::rune_ui::Workspace::Configure {
-            return configured_command(defs, values);
-        }
-        let mut draft = values.clone();
-        for f in setup
-            .fields
-            .iter()
-            .filter(|f| f.group == "trigger" && f.input())
-        {
-            let text = state.input_text(&format!("setting.{}.{}", setup.draft, f.id));
-            draft[&f.id] = if f.text {
-                Value::String(text.chars().take(33).collect())
-            } else {
-                Value::from(text.parse::<u64>().ok()?)
-            };
-        }
-        configured_command(defs, &draft)
-    });
+    let trigger = participation_command(state, goof);
     let Some(line) = trigger
         .map(|t| t.0)
         .or_else(|| original_instructions(state, goof))

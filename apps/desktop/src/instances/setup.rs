@@ -24,6 +24,7 @@ pub struct Setup {
     pub fields: Vec<Field>,
     defs: Value,
     values: Value,
+    saved: Arc<Value>,
     pub library: Vec<media::Item>,
     pub voices: Option<Vec<&'static local_tts::TtsModelSpec>>,
     active_voice: Option<&'static str>,
@@ -90,8 +91,22 @@ impl Setup {
         }
     }
     #[cfg(feature = "rune-ui")]
-    pub(crate) fn controls(&self) -> (&Value, &Value) {
-        (&self.defs, &self.values)
+    pub(crate) fn controls(&self, editing: bool) -> (&Value, &Value) {
+        (&self.defs, if editing { &self.values } else { &self.saved })
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn discard(&mut self) {
+        self.replace_draft((*self.saved).clone());
+    }
+
+    fn replace_draft(&mut self, values: Value) {
+        self.values = values;
+        self.draft = uuid::Uuid::new_v4();
+        #[cfg(feature = "rune-ui")]
+        {
+            self.rewards = Rewards::Idle;
+        }
     }
 
     #[cfg(feature = "rune-ui")]
@@ -462,7 +477,10 @@ impl InstanceManager {
         let record = self.goofs.record(id)?;
         let build = self.studio_build(&record)?;
         let assets = build.view.as_ref().map(|v| &v.assets);
-        self.read_setup(&record, &build.defs, assets.unwrap_or(&BTreeMap::new()))
+        let mut setup =
+            self.read_setup(&record, &build.defs, assets.unwrap_or(&BTreeMap::new()))?;
+        setup.saved = Arc::new(setup.values.clone());
+        Ok(setup)
     }
 
     fn read_setup(
@@ -489,6 +507,7 @@ impl InstanceManager {
             fields: fields(defs, assets),
             defs: defs.clone(),
             values: json!({}),
+            saved: Arc::default(),
             library: vec![],
             voices: None,
             active_voice: None,
@@ -540,38 +559,28 @@ impl InstanceManager {
         Ok(())
     }
 
-    pub fn save_setup(&self, setup: &Setup) -> GoofResult<bool> {
+    pub fn save_setup(&self, setup: &mut Setup) -> GoofResult<bool> {
         self.ensure_setup_version(setup)?;
         validate_setup(setup)?;
         let key = setup.key();
         let encoded = serde_json::to_string(&setup.values)?;
-        if self.core.storage().setting(&key)?.as_deref() == Some(encoded.as_str()) {
-            return Ok(false);
+        let changed = self.core.storage().setting(&key)?.as_deref() != Some(encoded.as_str());
+        if changed {
+            self.core.storage().with_transaction(|conn| {
+                crate::storage::upsert_setting(conn, &key, &encoded)?;
+                Ok(())
+            })?;
         }
-        self.core.storage().with_transaction(|conn| {
-            crate::storage::upsert_setting(conn, &key, &encoded)?;
-            Ok(())
-        })?;
-        Ok(true)
+        setup.saved = Arc::new(setup.values.clone());
+        setup.configured = true;
+        Ok(changed)
     }
 
     pub fn reset_setup(&self, setup: &mut Setup) -> GoofResult<()> {
         self.ensure_setup_version(setup)?;
         let defaults = controls_map(&setup.defs);
         let values = merge_values(setup, &defaults, &json!({}))?;
-        let configured = self
-            .core
-            .storage()
-            .setting(&setup.key())?
-            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-            .is_some_and(|value| value.is_object());
-        setup.values = values;
-        setup.draft = uuid::Uuid::new_v4();
-        #[cfg(feature = "rune-ui")]
-        {
-            setup.rewards = Rewards::Idle;
-        }
-        setup.configured = configured;
+        setup.replace_draft(values);
         Ok(())
     }
 

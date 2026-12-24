@@ -53,6 +53,7 @@ pub enum Command {
     Rehearse(String, Action),
     Replay(String, uuid::Uuid),
     LoadSetup(String),
+    DiscardSetup,
     LoadRewards(uuid::Uuid),
     ChooseReward(uuid::Uuid, String, String),
     ToggleAudience(uuid::Uuid, String, String),
@@ -757,7 +758,7 @@ impl Worker {
                         return vec![Notice::error("Settings not saved", e.message.to_string())];
                     }
                 }
-                let changed = match instances.save_setup(&setup) {
+                let changed = match instances.save_setup(&mut setup) {
                     Ok(changed) => changed,
                     Err(e) => {
                         return vec![Notice::error("Settings not saved", e.message.to_string())];
@@ -771,7 +772,6 @@ impl Worker {
                 {
                     self.rehearsal = None;
                 }
-                setup.configured = true;
                 self.setup = Some(setup);
                 if begin {
                     self.rehearse(&goof, Action::Begin)
@@ -806,6 +806,13 @@ impl Worker {
             Command::ChooseReward(draft, binding, id) => {
                 if let Some(setup) = self.setup.as_mut().filter(|s| s.draft == draft) {
                     setup.choose_reward(&binding, &id);
+                }
+                Vec::new()
+            }
+            Command::DiscardSetup => {
+                self.samples.stop();
+                if let Some(setup) = &mut self.setup {
+                    setup.discard();
                 }
                 Vec::new()
             }
