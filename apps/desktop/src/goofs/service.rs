@@ -324,8 +324,16 @@ impl GoofService {
         }
     }
 
+    fn installation(&self, record: &GoofRecord) -> GoofResult<Option<InstallState>> {
+        // Older profiles can retain the deleted workspace replacement's consent.
+        if record.origin == GoofOrigin::Builtin {
+            return Ok(None);
+        }
+        self.inner.records.install_state(&record.id)
+    }
+
     fn panel_allowed(&self, record: &GoofRecord) -> bool {
-        match self.inner.records.install_state(&record.id) {
+        match self.installation(record) {
             Ok(Some(state)) => state.enabled && state.tree_sha256 == record.tree_sha256,
             _ => true,
         }
@@ -503,7 +511,10 @@ impl GoofService {
         record: &GoofRecord,
     ) -> GoofResult<Option<Vec<PermissionGrant>>> {
         let goof_id = &record.id;
-        let Some(state) = self.inner.records.install_state(goof_id)? else {
+        let Some(state) = self.installation(record)? else {
+            if !record.path.is_dir() {
+                return Err(GoofError::new("tree_changed", "The goof was removed."));
+            }
             return Ok(None);
         };
         if state.tree_sha256 != record.tree_sha256 {
@@ -713,8 +724,17 @@ impl GoofService {
         Ok(outcome)
     }
 
+    fn retire_workspace(&self, goof_id: &str) -> GoofResult<()> {
+        let key = format!("{}{goof_id}", super::records::INSTALL_PREFIX);
+        self.inner
+            .records_storage()
+            .delete_goof_workspace(goof_id, &key)?;
+        Ok(())
+    }
+
     /// Removes a workspace goof and its pin; built-in sources are never touched.
     pub fn delete_goof(&self, goof_id: &str) -> GoofResult<()> {
+        let _guard = self.inner.locks.try_acquire(&format!("goof:{goof_id}"))?;
         let dir = self.inner.workspace.goof_dir(goof_id)?;
         if !dir.is_dir() {
             return Err(
@@ -723,18 +743,21 @@ impl GoofService {
             );
         }
         self.inner.workspace.remove_goof(goof_id)?;
-        let _ = self.inner.records_storage().delete_goof_workspace(goof_id);
-        Ok(())
+        self.retire_workspace(goof_id)
     }
 
     /// Makes a curated goof editable by copying it into the workspace on its first edit.
     pub fn prepare_edit(&self, goof_id: &str) -> GoofResult<GoofRecord> {
+        let _guard = self.inner.locks.try_acquire(&format!("goof:{goof_id}"))?;
         let dir = self.inner.workspace.goof_dir(goof_id)?;
-        if !dir.is_dir() {
+        if !dir.try_exists()? {
             self.inner
                 .workspace
                 .builtin_goof_dir(goof_id)
                 .ok_or_else(|| GoofError::new("not_found", "goof is missing").with_path(goof_id))?;
+            if self.inner.records.install_state(goof_id)?.is_some() {
+                self.retire_workspace(goof_id)?;
+            }
             let outcome = self
                 .inner
                 .workspace
@@ -2517,9 +2540,8 @@ impl GoofService {
     /// The consent a package needs compared with what was accepted before. A disabled install
     /// always needs the user, even when its bytes did not change.
     pub fn consent_check(&self, goof_id: &str) -> GoofResult<GoofConsentCheck> {
-        let state = self.inner.records.install_state(goof_id)?;
         let record = self.record(goof_id)?;
-        Ok(match state {
+        Ok(match self.installation(&record)? {
             Some(state) => {
                 let required = if state.required_capabilities.is_empty() {
                     required_permissions_from_grants(&record.authoring.permissions)
