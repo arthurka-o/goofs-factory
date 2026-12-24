@@ -362,7 +362,12 @@ async fn fake_llm(State(state): State<Arc<AppState>>, req: Request) -> Response 
         return Json(json!({"choices":[{"message":{"role":"assistant","content":"paired"},"finish_reason":"stop"}]})).into_response();
     }
     let behavior = FakeBehavior::from_model(&request.model, &state);
-    if behavior.fail {
+    if behavior.fail
+        || request
+            .messages
+            .iter()
+            .any(|message| message.content == "fixture_vendor_500")
+    {
         let body = json!({ "error": { "message": "fake vendor failure" } });
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(body)).into_response();
     }

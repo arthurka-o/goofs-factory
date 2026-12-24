@@ -1519,7 +1519,7 @@ async fn finish_call(
 ) -> Result<GatewayResult, GatewayFailure> {
     let meta = LedgerMeta::from_request(account_id, request);
     let beta = beta::account(account_id);
-    let settled = match outcome {
+    let (failure, category, reason, mut extra) = match outcome {
         Outcome::Finished(Ok(upstream)) => match build_result(request, upstream, ctx.native) {
             Ok(BuiltResult {
                 result,
@@ -1574,28 +1574,19 @@ async fn finish_call(
                     GatewayErrorTag::UpstreamFailed,
                     "the vendor returned an unusable response (invalid_vendor_response)",
                     false,
-                    false,
-                )
-                .with_log_ref(reservation.id.clone());
-                let mut extra = error.validation.unwrap_or_default();
-                extra.insert("reservedUnits".to_string(), json!(reservation.units));
-                emit_error(
-                    state,
-                    ctx,
-                    Some(request),
-                    &failure,
+                    beta,
+                );
+                (
+                    failure,
                     error.category,
                     error.reason,
-                    extra,
-                );
-                failure
+                    error.validation.unwrap_or_default(),
+                )
             }
         },
         Outcome::Finished(Err(error)) => {
             let reason = error.reason;
             let upstream_status = error.upstream_status;
-            let retryable = error.retryable;
-            let status = error.status;
             settle(state, reservation, &meta, 0, None, reason).await?;
             let message = match (reason, upstream_status) {
                 ("vendor_not_configured", _) => "the vendor is not configured".to_string(),
@@ -1605,27 +1596,16 @@ async fn finish_call(
                 (reason, None) => format!("the vendor call failed ({reason})"),
             };
             let failure = GatewayFailure::gateway(
-                status,
+                error.status,
                 GatewayErrorTag::UpstreamFailed,
                 message,
-                retryable,
-                false,
-            )
-            .with_log_ref(reservation.id.clone());
+                error.retryable && !beta,
+                beta,
+            );
             let mut extra = Map::new();
-            extra.insert("reservedUnits".to_string(), json!(reservation.units));
             extra.insert("upstreamStatus".to_string(), json!(upstream_status));
             extra.insert("bytes".to_string(), json!(error.bytes));
-            emit_error(
-                state,
-                ctx,
-                Some(request),
-                &failure,
-                error.category,
-                reason,
-                extra,
-            );
-            failure
+            (failure, error.category, reason, extra)
         }
         Outcome::ClientGone | Outcome::Cancelled => {
             settle(state, reservation, &meta, 0, None, "cancelled").await?;
@@ -1634,29 +1614,14 @@ async fn finish_call(
                 GatewayErrorTag::Cancelled,
                 "the call was cancelled before the vendor answered",
                 false,
-                false,
-            )
-            .with_log_ref(reservation.id.clone());
-            let mut extra = Map::new();
-            extra.insert("reservedUnits".to_string(), json!(reservation.units));
-            emit_error(
-                state,
-                ctx,
-                Some(request),
-                &failure,
-                "cancelled",
-                "cancelled",
-                extra,
+                beta,
             );
-            failure
+            (failure, "cancelled", "cancelled", Map::new())
         }
     };
-    let mut failure = settled.with_log_ref(reservation.id.clone());
-    if beta {
-        let GatewayFailure::Gateway { body, .. } = &mut failure;
-        body.charged = true;
-        body.retryable = false;
-    }
+    let failure = failure.with_log_ref(reservation.id.clone());
+    extra.insert("reservedUnits".to_string(), json!(reservation.units));
+    emit_error(state, ctx, Some(request), &failure, category, reason, extra);
     Err(failure)
 }
 
