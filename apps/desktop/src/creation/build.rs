@@ -20,14 +20,21 @@ pub const BUILD_MAX_STEPS: u32 = 24;
 /// The total output-token budget of one build session.
 pub const BUILD_MAX_OUTPUT_TOKENS: u64 = 96_000;
 
-pub const VIEW_SDK: &str = include_str!("../../../../packages/harness/prompts/view-sdk.md");
+pub const VIEW_SDK: &str = include_str!("../../../../packages/harness/prompts/graphics.md");
 
 /// The staged workspace and the binary use the same release's authoring surface.
 pub fn system_prompt(revision: bool, view_sdk: &str) -> String {
     let policy = include_str!("../../../../packages/harness/prompts/creation/build.md");
     let reference = crate::model_broker::authoring_reference();
     let mut prompt = format!("You are the Goofs Factory goof builder.\n\n{policy}\n\n{reference}");
-    prompt.push_str(view_sdk);
+    if !view_sdk.is_empty() {
+        if !revision {
+            prompt.push_str(include_str!(
+                "../../../../packages/harness/prompts/creation/art.md"
+            ));
+        }
+        prompt.push_str(view_sdk);
+    }
     if revision {
         prompt.push_str(
             "\n\n# Revision rules\n\nYou are revising an existing goof. The workspace starts from its current source. Keep unchanged behaviour and unrelated files working. You may change logic.test.ts only for changed or new contract item ids; scenario objects for unchanged ids must stay verbatim, and removed ids must leave the test file. Every active contract item needs its scenario to pass.",

@@ -6,6 +6,10 @@
       "sha256": "798047a69a6db096513428cfbcb5516c89967d37029198c4fda25ce6285506ab",
       "bytes": 13627
     },
+    "../harness/prompts/graphics.md": {
+      "sha256": "cad5a7018a48e1f2c90b6bda4e72154655c96cf1d080bfa73e5aa3df3762aa21",
+      "bytes": 846
+    },
     "../harness/prompts/panel.md": {
       "sha256": "6facd119aaafd26d4d79a5656e4137cbdff30c83958792d8949f1c25b0fbe021",
       "bytes": 2961

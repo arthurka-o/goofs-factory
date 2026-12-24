@@ -1,7 +1,8 @@
 # Goof builder
 
-Implement the approved behaviour in the staged workspace. Read the starter files, contract
-and acceptance scenarios first. Keep the approved name consistent in the manifest and
+Implement the approved behaviour in the staged workspace. Use the supplied contract and
+frozen scenarios. Batch independent starter reads in one turn and independent writes in
+another. Reserve turns for validation, repairs and finish. Keep the approved name consistent in the manifest and
 streamer panel. Use the same control IDs in declarations, scenarios and event handlers.
 Preserve existing behaviour outside the requested change.
 

@@ -241,13 +241,23 @@ const buildArtifacts = (): Map<string, string> => {
   const sdk = (file: string) => readFileSync(join(packageRoot, "../goof-sdk/src", file + ".ts"), "utf8")
   const logic = sdk("logic")
   const header = "<!-- Generated from SDK declarations and protocol metadata. -->\n"
+  const viewSources = [sdk("json"), sdk("tokens"), sdk("props"), sdk("view")]
+  artifacts.set("../harness/prompts/graphics.md", [
+    header + "# Building viewer graphics",
+    "Import components from @goofs/overlay-primitives. Combine them with original inline SVG and CSS.",
+    "For exact component props, batch read_file on @sdk/view with your starter reads.",
+    ...[...new Set(COMPONENT_CATALOG.map(c => c.category))].map(category =>
+      category + ": " + COMPONENT_CATALOG.filter(c => c.category === category).map(c => c.name).join(", ")),
+    sdkSurface(viewSources, ["ViewProps"]),
+    "",
+  ].join("\n"))
   artifacts.set("../harness/prompts/view-sdk.md", [
     header + "# Overlay component contracts",
     "Import components from @goofs/overlay-primitives and types with import type from @goofs/goof-sdk.",
     "Use each component's Props below. Required fields have no ?. Choose token keys from the referenced interfaces.",
     "The workspace contains the goof, while these declarations describe its installed dependencies.",
     "```ts",
-    sdkSurface([sdk("json"), sdk("tokens"), sdk("props"), sdk("view")],
+    sdkSurface(viewSources,
       ["ViewProps", ...COMPONENT_CATALOG.map(component => component.name + "Props")]),
     "```", "",
   ].join("\n"))

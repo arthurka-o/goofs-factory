@@ -1393,6 +1393,7 @@ async function caseOverlayReview() {
       [...attempts, "null"].map((body, index) => ({
         tool_calls: [
           ...(index ? [] : [{ tool: "write_file", path: "logic.ts", content: FIXED_LOGIC }]),
+          ...(viewerOverlay && !index ? [{ tool: "read_file", path: "@sdk/view" }] : []),
           view(body), finish,
         ],
       })),
@@ -1415,6 +1416,9 @@ async function caseOverlayReview() {
         }
         if (viewerOverlay) {
           const goofId = done.result.goofId;
+          const session = await desktop.rpc("agent.session.get", { sessionId: done.result.sessionId });
+          assert(session.messages.some(m => m.role === "tool" && m.content.includes("ProgressBarProps")),
+            "the builder reads the installed SDK alongside workspace calls");
           const instanceId = "overlay-revision";
           await desktop.rpc("instances.create", { goofId, id: instanceId });
           await desktop.rpc("instances.start", { instanceId });

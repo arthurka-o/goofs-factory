@@ -82,7 +82,8 @@ actual outward action, such as stopping a stream, even when a local countdown pr
   sentence promises an action under the streamer's identity: sending chat, switching scenes,
   stopping an OBS broadcast, speaking with text-to-speech, polling, changing points, or calling the model. Keep
   `outward: false` on sentences about conditions, filtering, suppression, silence, cooldowns and
-  saved state. Local overlays, counters, timers and views are `outward: false`.
+  saved state. Receiving chat, counting votes, changing local state and animating an overlay are
+  `outward: false`, even when viewers trigger or see the result.
 - Duplicate sentences are dropped by the server; keep them distinct.
 
 ## Viewer overlay

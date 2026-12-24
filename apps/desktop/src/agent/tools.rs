@@ -636,7 +636,11 @@ impl WorkspaceTools {
     pub fn execute(&self, tool: &WorkspaceTool, ctx: &ToolContext<'_>) -> AgentResult<ToolOutcome> {
         match tool {
             WorkspaceTool::ReadFile { path } => {
-                let bytes = self.read(path)?;
+                let bytes = if ctx.scope.is_some() && path == "@sdk/view" {
+                    include_bytes!("../../../../packages/harness/prompts/view-sdk.md").to_vec()
+                } else {
+                    self.read(path)?
+                };
                 let text = String::from_utf8(bytes).map_err(|_| {
                     AgentError::new("not_text", "the file is not text").with_path(path.clone())
                 })?;
