@@ -87,6 +87,8 @@ actual outward action, such as stopping a stream, even when a local countdown pr
 
 ## Viewer overlay
 
+Include the streamer's requested visual style in the behaviour sentence describing what viewers see.
+
 For graphics over a webcam or another OBS source, describe what appears inside the
 overlay once the streamer places it over that source in Studio. Studio handles placement
 or the streamer can position a Browser Source manually. Treat placement as setup, separate

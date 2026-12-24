@@ -39,6 +39,53 @@ async function openOverlay(browser, url) {
   return { page, frame, errors };
 }
 
+async function checkInfoWidgets(desktop, browser) {
+  const goofId = "chat-identity";
+  const dir = join(desktop.profile, "workspace", "goofs", goofId);
+  cpSync(join(repoRoot, "e2e", "fixtures", goofId), dir, { recursive: true });
+  writeFileSync(join(dir, "view.tsx"), `import { InfoWidget, Stage } from "@goofs/overlay-primitives";
+import type { ViewProps } from "@goofs/goof-sdk";
+import type { State } from "./state";
+
+export default function View({ state }: ViewProps<State>) {
+  return <>
+    <InfoWidget label="Daily goal" headline="Messages" meta={state.chats + " / 4"}
+      rows={[{ key: "today", label: "Today", value: state.chats, percent: state.chats * 25, highlight: state.chats >= 4 }]} />
+    <Stage width={960} height={540}>
+      <InfoWidget label="Recent players" position="bottom-right" headline={state.lastAuthor || "Join in"}
+        rows={state.recent.slice(0, -1).reverse().map((m, i) => ({ key: m.id, label: m.author, rank: i + 2 }))} />
+    </Stage>
+  </>;
+}`);
+  assert((await desktop.rpc("goofs.validate", { goofId })).ok, "the SDK and bundler accept information widgets");
+  const { capability } = await desktop.rpc("instances.create", { goofId, id: "widgets" });
+  await desktop.rpc("instances.start", { instanceId: "widgets" });
+  const { page, frame, errors } = await openOverlay(browser, desktop.ready.url + "/obs/widgets?key=" + capability);
+  await frame.getByText("Join in").waitFor();
+  const meter = frame.getByRole("meter", { name: "Today" });
+  assertEqual(await meter.getAttribute("aria-valuenow"), "0", "the empty goal has a visible zero");
+  for (const author of ["Ivy", "Тим", "Sol", "Mira", "OneVeryLongDisplayName"]) {
+    await desktop.rpc("instances.event", { instanceId: "widgets", event: { type: "chat", message: { id: author, author, body: "hi" } } });
+  }
+  await frame.getByText("OneVeryLongDisplayName").waitFor();
+  await frame.getByText("Тим").waitFor();
+  assertEqual(await meter.getAttribute("aria-valuenow"), "100", "goal progress stops at full");
+  const bounds = [];
+  for (const width of [960, 1920]) {
+    const height = width * 9 / 16;
+    await page.setViewportSize({ width, height });
+    await frame.waitForFunction(w => document.querySelector(".gf-stage").getBoundingClientRect().width === w, width);
+    const [goal, players] = await frame.locator("section").evaluateAll(cards => cards.map(c => c.getBoundingClientRect().toJSON()));
+    assert(goal.x > 0 && goal.y > 0 && goal.right < players.x && players.right < width && players.bottom < height,
+      "the two widgets stay on opposite edges at " + width);
+    bounds.push(players);
+  }
+  assert(Math.abs(bounds[1].width - 2 * bounds[0].width) < 1, "the widget scales with the viewport");
+  assertEqual(errors, [], "information widgets render without browser errors");
+  await page.close();
+  await desktop.rpc("instances.stop", { instanceId: "widgets" });
+}
+
 function sceneHealthErrors(health) {
   return health.filter((event) => SCENE_ERROR_PATTERN.test(event.message));
 }
@@ -131,6 +178,7 @@ export default async function run() {
     assertEqual(emptyShot.maxAlpha, 0, "a mounted empty overlay keeps every pixel transparent " + JSON.stringify({ bounds: emptyShot.bounds, colors: emptyShot.topColors }));
     assertEqual(emptyErrors, [], "the empty overlay produced no page or console errors: " + emptyErrors.join("; "));
     await emptyPage.close();
+    await checkInfoWidgets(desktop, browser);
 
     const rps = await desktop.rpc("instances.create", { goofId: "rps-battle-royale", id: "rps" });
     const rpsStarted = await desktop.rpc("instances.start", { instanceId: "rps" });

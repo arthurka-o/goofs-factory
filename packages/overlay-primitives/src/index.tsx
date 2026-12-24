@@ -2,6 +2,7 @@ export * from "./components/layout.js";
 export * from "./components/typography.js";
 export * from "./components/content.js";
 export * from "./components/data.js";
+export * from "./components/info-widget.js";
 export * from "./components/scene.js";
 export * from "./components/media.js";
 export * from "./tokens.js";

@@ -1,5 +1,8 @@
 <!-- Generated from SDK declarations and protocol metadata. -->
 # Overlay component contracts
+Use InfoWidget directly for new audience information displays (polls, queues, scores, timers, goals).
+It handles placement, scaling and styling. Lead with the key fact; use short rows and percent (0–100) for bars.
+Follow explicit style requests instead. Draw illustrations and effects freely, with text only when it adds information.
 Import components from @goofs/overlay-primitives and types with import type from @goofs/goof-sdk.
 Use each component's Props below. Required fields have no ?. Choose token keys from the referenced interfaces.
 The workspace contains the goof, while these declarations describe its installed dependencies.
@@ -42,6 +45,8 @@ export interface BadgeProps { tone?: Tone; size?: "sm" | "md"; children?: ReactN
 export interface ImageProps { asset: string; alt?: string; fit?: "cover" | "contain"; width?: Length; height?: Length; radius?: RadiusToken; children?: ReactNode; }
 export interface AvatarProps { asset?: string; name?: string; size?: number; speaking?: boolean; ringColor?: ColorToken; fallbackColor?: ColorToken; children?: ReactNode; }
 export interface StatProps { label: ReactNode; value: number | string; delta?: number; suffix?: string; tone?: Tone; size?: FontSizeToken; children?: ReactNode; }
+export interface InfoWidgetRow { key: string; label: string; rank?: number; value?: string | number; percent?: number; highlight?: boolean; }
+export interface InfoWidgetProps { label: string; headline: string | number; meta?: ReactNode; rows?: readonly InfoWidgetRow[]; position?: AnchorPosition; }
 export interface ProgressBarProps { value: number; max?: number; min?: number; tone?: Tone; showValue?: boolean; label?: ReactNode; animated?: boolean; size?: number; }
 export interface BarChartDatum { key: string; label: string; value: number; color?: ColorToken; }
 export interface BarChartProps { data: BarChartDatum[]; max?: number; height?: number; showAxis?: boolean; children?: ReactNode; }

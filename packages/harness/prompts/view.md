@@ -13,9 +13,9 @@ connection status and diagnostic counters in the streamer panel, not on the broa
 Import only `@goofs/overlay-primitives`, `@goofs/goof-sdk` types, `react` and files inside the
 goof directory.
 Visual vocabulary: `Stage`, `Layer`, `Anchor`, `Box`, `Stack`, `Row`, `Grid`, `Spacer`,
-`Divider`, `Text`, `Icon`, `Card`, `Badge`, `Image`, `Avatar`, `Stat`, `ProgressBar`, `BarChart`,
-`Sparkline`, `Timer`, `Scoreboard`, `KeyValue`, `ChatList`, `List`, `Table`, `SceneCanvas`,
-`SpriteLayer`, `Confetti`, `AudioPlayer`, `WebcamFrame`
+`Divider`, `Text`, `Icon`, `Card`, `Badge`, `Image`, `Avatar`, `Stat`, `InfoWidget`,
+`ProgressBar`, `BarChart`, `Sparkline`, `Timer`, `Scoreboard`, `KeyValue`, `ChatList`, `List`,
+`Table`, `SceneCanvas`, `SpriteLayer`, `Confetti`, `AudioPlayer`, `WebcamFrame`
 
 Banned in views: `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, dynamic `import()`,
 `eval`, `new Function`, `document.cookie`, `localStorage`, `sessionStorage`, `window.open`,

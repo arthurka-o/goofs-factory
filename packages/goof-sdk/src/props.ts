@@ -192,6 +192,23 @@ export interface ProgressBarProps {
   size?: number;
 }
 
+export interface InfoWidgetRow {
+  key: string;
+  label: string;
+  rank?: number;
+  value?: string | number;
+  percent?: number;
+  highlight?: boolean;
+}
+
+export interface InfoWidgetProps {
+  label: string;
+  headline: string | number;
+  meta?: ReactNode;
+  rows?: readonly InfoWidgetRow[];
+  position?: AnchorPosition;
+}
+
 export interface BarChartDatum {
   key: string;
   label: string;
