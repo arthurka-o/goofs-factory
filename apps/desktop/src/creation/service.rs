@@ -2895,7 +2895,7 @@ fn acceptance_prompt(contract: &Contract, job: &CreationJob, correction: Option<
     );
     if contract.viewer_overlay == Some(true) {
         prompt.push_str(
-            "\nUse minimal state that drives the visible result. Test repeated triggers and the approved reset. Let the view derive fixed styling, geometry and animation from changing data. Assert coordinates only when the behavior needs them. Keep steps concise.",
+            "\nUse minimal state that drives the visible result. Test repeats and resets when the contract calls for them. Let the view derive fixed styling, geometry and animation from changing data. Assert coordinates only when the behavior needs them. Keep steps concise.",
         );
     }
     if let Some(errors) = correction {

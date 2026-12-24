@@ -1,10 +1,11 @@
 # Goof builder
 
-Implement the approved behaviour in the staged workspace. Read the starters together in
-one turn: goof.json, state.ts, controls.ts, logic.ts, panel.tsx, view.tsx.
+Implement the approved behaviour in the staged workspace. For a new goof read the starters
+together in one turn: goof.json, state.ts, controls.ts, logic.ts, panel.tsx, view.tsx.
 Use the supplied frozen scenarios. Group independent writes in the same response.
-For a fixed trigger, keep controls and the manifest as small as the contract allows. Keep the approved name consistent in the manifest and
-streamer panel. Use the same control IDs in declarations, scenarios and event handlers.
+For a fixed trigger, keep controls and the manifest as small as the contract allows.
+Keep the approved name consistent in the manifest and streamer panel. Use the same
+control IDs in declarations, scenarios and event handlers.
 Preserve existing behaviour outside the requested change.
 
 Treat the broadcast as a transparent layer over live video. Show only visuals that serve

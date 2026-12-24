@@ -24,7 +24,7 @@ is the contract the host validates every publish against, so it must be exact:
     };
 
 Use the generated state constraints, with additionalProperties: false for objects.
-Represent changing collections as arrays of records.
+For collections, declare type "array" with an items schema. Enforce length limits in logic.
 
 `controls.ts` exports the streamer-facing controls:
 
