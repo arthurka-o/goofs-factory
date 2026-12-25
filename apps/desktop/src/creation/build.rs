@@ -9,6 +9,7 @@ use crate::goofs::fsutil;
 use crate::goofs::hooks::PreviewCapture;
 use crate::goofs::jobs::EMPTY_VIEW;
 use crate::goofs::manifest::AuthoringManifest;
+use crate::goofs::panel;
 use crate::goofs::service::GoofService;
 
 use super::contract::Contract;
@@ -406,6 +407,17 @@ pub fn verify_candidate_for(
             });
         if let Err(error) = &parity {
             failures.push(format!("runtime parity: {}", error.message));
+        }
+        if let Some(manifest) = &report.checks.panel {
+            let declared = crate::instances::controls_map(controls);
+            for action in panel::validate_panel_tree(&manifest.tree)?.actions {
+                let id = panel::control_id(&action);
+                if declared.get(id).is_none() {
+                    failures.push(format!(
+                        "runtime parity: panel {action} needs control {id} in controls.ts. Declare it and handle event.id {id} or remove the action."
+                    ));
+                }
+            }
         }
         let validate_ok = report
             .checks

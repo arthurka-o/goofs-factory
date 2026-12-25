@@ -632,12 +632,12 @@ pub fn dispatch_panel_action(
     Ok(())
 }
 
+pub(crate) fn control_id(action: &str) -> &str {
+    action.strip_prefix("action.").unwrap_or(action)
+}
+
 pub(crate) fn control(action: PanelAction) -> (String, Value) {
-    let id = action
-        .action_id
-        .strip_prefix("action.")
-        .unwrap_or(&action.action_id)
-        .to_owned();
+    let id = control_id(&action.action_id).to_owned();
     let value = match action.payload {
         Some(Value::Object(mut map)) if map.contains_key("value") => {
             map.remove("value").unwrap_or(Value::Null)
