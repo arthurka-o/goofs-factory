@@ -46,8 +46,6 @@
   "Beta access verified": "Доступ к бета-версии подтверждён",
   "Make games and effects your chat controls.": "Создавайте игры и эффекты, которыми управляет чат.",
   "Sign in with Twitch, then enter your invite code if asked.": "Войдите через Twitch. Если потребуется, введите код приглашения.",
-  "We verify your Twitch token and save your ID and login to track beta access and usage.": "Мы проверим токен Twitch и сохраним ваш ID и логин для доступа к бете и учёта расхода лимита.",
-  "Crash and error reports are on by default. Opt out in Settings → General.": "Отчёты о сбоях и ошибках включены по умолчанию. Отключить: Настройки → Общие.",
   "Confirm on Twitch": "Подтвердите вход в Twitch",
   "Enter this device code at twitch.tv/activate. This window will continue automatically.": "Введите этот код устройства на twitch.tv/activate. Вход завершится автоматически.",
   "Enter your invite code": "Введите код приглашения",

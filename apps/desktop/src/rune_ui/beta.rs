@@ -4,8 +4,8 @@ use rune::{El, col, el, row};
 use super::bridge::Invite;
 use super::i18n::{self, Language, tr};
 use super::model::BetaStep;
-use super::theme::{H1, H3, Pal, UI, UI_SMALL};
-use super::widgets::{button_state, card, divider, field, neutral_button, neutral_button_state};
+use super::theme::{H1, H3, Pal, UI};
+use super::widgets::{button_state, card, field, neutral_button, neutral_button_state};
 use super::{Command, Ui};
 
 const CODE: &str = "beta.invite";
@@ -279,7 +279,7 @@ pub(super) fn view(state: &Ui, pal: &Pal, width: f32) -> El {
         }
         _ => {}
     }
-    if matches!(twitch.beta, BetaStep::Connect | BetaStep::Browser) {
+    if twitch.beta == BetaStep::Connect && twitch.beta_error.is_some() {
         actions = actions.child(
             neutral_button_state(
                 pal,
@@ -301,24 +301,6 @@ pub(super) fn view(state: &Ui, pal: &Pal, width: f32) -> El {
         );
     }
     body = body.child(actions);
-    if twitch.beta == BetaStep::Connect {
-        let mut privacy = col().w_full().gap(6.);
-        for line in [
-            tr(
-                "We verify your Twitch token and save your ID and login to track beta access and usage.",
-            ),
-            tr("Crash and error reports are on by default. Opt out in Settings → General."),
-        ] {
-            privacy = privacy.child(
-                text(line)
-                    .font(UI_SMALL)
-                    .w_full()
-                    .wrap()
-                    .color(pal.text_muted),
-            );
-        }
-        body = body.child(divider(pal)).child(privacy);
-    }
     let mut panel = col()
         .w((width - 40.).clamp(240., 420.))
         .gap(16.)
