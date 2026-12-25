@@ -5,11 +5,11 @@
     "kind": "new",
     "en": {
       "title": "Catch up after an update",
-      "body": "See what changed since your last visit, even if you skipped an update. Open What’s new in Settings to read the notes again."
+      "body": "See what changed since your last visit, even if you skipped an update."
     },
     "ru": {
       "title": "Что нового после обновления",
-      "body": "Узнайте, что изменилось с прошлого запуска, даже если вы пропустили обновление. Прочитать список ещё раз можно в разделе «Что нового» в настройках."
+      "body": "Узнайте, что изменилось с прошлого запуска, даже если вы пропустили обновление."
     }
   },
   {

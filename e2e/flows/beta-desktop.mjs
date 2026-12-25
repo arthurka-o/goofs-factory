@@ -304,7 +304,8 @@ export default async function run() {
     await start();
     const update = await screen("Russian release notes", dialog);
     assert(update.account.connected && update.texts.includes("Что нового") &&
-      notes.slice(0, 2).every(entry => update.texts.includes(entry.ru.title)), "skipped updates use saved language");
+      notes.slice(0, 2).every(entry => update.texts.includes(entry.ru.title) && update.texts.includes(entry.ru.body)),
+    "skipped updates show new and older notes in the saved language");
     await desktop.rpc("ui.key", { key: "Escape" });
     await screen("dismissed notes", s => !dialog(s));
     await desktop.rpc("settings.set", { key: "ui.language", value: "en" });
@@ -314,7 +315,8 @@ export default async function run() {
     await general();
     await click("What’s new");
     const history = await screen("reopened notes", dialog);
-    assert(history.texts.includes(notes[0].en.title), "General settings reopens notes in English");
+    assert(history.texts.includes(notes[0].en.title) && history.texts.includes(notes[0].en.body),
+      "General settings reopens notes in English");
     await click("Done");
     await screen("back to General", s => !dialog(s) && s.texts.includes("Language"));
     await desktop.rpc("settings.set", { key: "beta.changelog.seen", value: JSON.stringify(notes.slice(1).map(n => n.id)) });

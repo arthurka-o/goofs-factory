@@ -31,6 +31,21 @@ const recovered = await collect("0.3.7", history, prs, async batch => batch.leng
   ? [invalid, valid, null, { pr: 999, kind: "new" }]
   : [{ ...valid, pr: 53 }, { pr: 103, kind: "internal" }]);
 assert.deepEqual(recovered.map(row => row.id), ["pr-53", "pr-102", "pr-101"]);
+const verbose = [
+  { ...valid, en: { ...valid.en, body: "Open Settings. Read the notes." } },
+  { ...valid, ru: { ...valid.ru, body: "Что изменилось? Смотрите в настройках." } },
+  { ...valid, en: { ...valid.en, title: "A".repeat(41) } },
+  { ...valid, ru: { ...valid.ru, body: "Я".repeat(100) + "." } },
+];
+for (const reply of verbose) {
+  const attempts = [];
+  const shorter = await collect("0.3.7", history, prs.slice(1), async batch => {
+    attempts.push(batch.map(item => item.pr));
+    return attempts.length === 1 ? [reply, { pr: 103, kind: "internal" }] : [valid];
+  });
+  assert.deepEqual(attempts, [[102, 103], [102]]);
+  assert.deepEqual(shorter, fixture);
+}
 await assert.rejects(collect("0.3.7", [invalid], [], async () => []), /expected plain ru.body/);
 JS
 grep -q 'Omitting invalid bilingual summary for PR #53' warnings
