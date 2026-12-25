@@ -178,9 +178,6 @@ jobs:
           $dir = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\assets").FullName
           $setup = "$dir\Goofs-Factory-Beta.exe"
           $binary = Get-Item -ErrorAction Stop target\x86_64-pc-windows-msvc\release\goofs-factory.exe
-          $imports = & llvm-readobj --coff-imports $binary.FullName
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if ($imports -match 'Name: (VCRUNTIME|MSVCP|CONCRT)14') { throw 'Windows runtime dependency' }
           & $nsis /V2 /DEMBEDDED_RESOURCES "/DPACKAGE=$($binary.DirectoryName)" "/DOUTPUT=$setup" packaging\windows-beta.nsi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $install = Start-Process $setup -ArgumentList '/S' -Wait -PassThru

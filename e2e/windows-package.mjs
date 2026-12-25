@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { assert, freePort, waitFor } from "./lib/util.mjs";
+import { checkWindowsRuntime } from "./lib/windows-runtime.mjs";
 
 assert(process.platform === "win32" && process.argv[2], "pass the unpacked Windows package directory");
 const app = resolve(process.argv[2]);
@@ -13,6 +14,7 @@ const root = mkdtempSync(join(tmpdir(), "Goofs Windows smoke "));
 const env = { ...process.env, LOCALAPPDATA: root, USERPROFILE: root, XDG_STATE_HOME: root };
 for (const key of ["HOME", "GOOFS_WORKSPACE", "GOOFS_CURATED_GOOFS", "NODE_PATH"]) delete env[key];
 
+checkWindowsRuntime(exe, resources);
 for (const file of ["library.pub", "update.pub", "sidecar.mjs", "goofs/tomato-throw/goof.json",
   "overlay/assets.json", "overlay/shell.js", "overlay/pixi.backend.js"]) {
   assert(existsSync(join(resources, file)), "packaged " + file);
