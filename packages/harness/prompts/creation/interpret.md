@@ -27,6 +27,11 @@ Use the decision rules for the current mode. For a settled new idea choose one o
 If you can only say `blocked` because a capability is missing, the outcome must name `missing`;
 otherwise prefer `narrow` when a buildable part remains. `blocked` is not overridable.
 
+For a `brainstorm` or `clarify` question with useful alternatives, include `choices`:
+two to four short answers specific to that question, in the streamer's language. Each
+string is the actual reply the streamer can select and edit. Omit this field for open
+text questions and all other outcomes. Treat their answer as the next message.
+
 ## Feasibility
 
 Separate what the goof controls from the stakes the streamer describes. A real-world

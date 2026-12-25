@@ -10,8 +10,8 @@ use crate::rune_ui::model::CreationRow;
 use crate::rune_ui::screens::Screen;
 use crate::rune_ui::theme::{H1, H3, MD, Pal, ROW_RADIUS, Tone, UI_SMALL};
 use crate::rune_ui::widgets::{
-    badge, button, button_state, card, divider, neutral_button, neutral_button_state, prose,
-    status_dot, titled_card, waiting_dots,
+    Clickable, badge, button, button_state, card, divider, neutral_button, neutral_button_state,
+    prose, status_dot, titled_card, waiting_dots,
 };
 use crate::rune_ui::{Command, Ui};
 
@@ -22,7 +22,9 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let mut body = col().w_full().min_w(0.0).gap(10.0);
     let (kind, title) = job_titles(job);
     let show_name = matches!(job.stage, JobStage::AwaitingContract | JobStage::Done);
-    let title = if show_name {
+    let title = if job.stage == JobStage::Brainstorming {
+        tr("Explore ideas")
+    } else if show_name {
         job.name
             .as_deref()
             .filter(|name| !name.trim().is_empty())
@@ -52,7 +54,7 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
                 .min_w(0.0)
                 .wrap(),
         );
-    if !show_name {
+    if !show_name && job.stage != JobStage::Brainstorming {
         let mut meta = row()
             .w_full()
             .min_w(0.0)
@@ -183,6 +185,22 @@ fn review_chat(pal: &Pal, job: &CreationRow) -> Vec<El> {
             if body.trim().is_empty() || (i == 0 && role == "user" && body == job.description) {
                 continue;
             }
+            if i + 1 == review.len()
+                && role == "assistant"
+                && (job.stage == JobStage::Brainstorming || message["choices"].is_array())
+            {
+                out.push(
+                    text(body)
+                        .font(H3)
+                        .color(pal.text)
+                        .w_full()
+                        .min_w(0.)
+                        .wrap()
+                        .role("heading")
+                        .level(3),
+                );
+                continue;
+            }
             let (label, tone) = if role == "user" {
                 (tr("You"), Tone::Info)
             } else {
@@ -197,7 +215,7 @@ fn review_chat(pal: &Pal, job: &CreationRow) -> Vec<El> {
                     .radius(ROW_RADIUS)
                     .fill(pal.layer2)
                     .border(1.0, pal.border_muted)
-                    .child(badge(pal, label, tone))
+                    .child(row().child(badge(pal, label, tone)))
                     .child(
                         text(body.to_string())
                             .font(UI_SMALL)
@@ -215,11 +233,17 @@ fn review_chat(pal: &Pal, job: &CreationRow) -> Vec<El> {
 /// The reply field and its action for a creation chat.
 fn feedback_box(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let brainstorming = job.stage == JobStage::Brainstorming;
-    let (placeholder, input_label) = if brainstorming {
-        (
-            tr("Pick a direction, change it or ask for more ideas"),
-            tr("Reply to the ideas"),
-        )
+    let choices = job
+        .result
+        .get("review")
+        .and_then(Value::as_array)
+        .and_then(|turns| turns.last())
+        .filter(|turn| turn["role"] == "assistant")
+        .and_then(|turn| turn["choices"].as_array());
+    let (placeholder, input_label) = if choices.is_some() {
+        (tr("Or type your own answer"), tr("Your answer"))
+    } else if brainstorming {
+        (tr("Type your reply"), tr("Your answer"))
     } else {
         (
             tr("Describe any changes (optional)"),
@@ -230,7 +254,54 @@ fn feedback_box(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let input = state.input(&key);
     let draft = !input.text.trim().is_empty();
     let edit_key = key.clone();
-    let mut out = col().w_full().min_w(0.0).gap(8.0).child(
+    let mut out = col().w_full().min_w(0.0).gap(8.0);
+    if let Some(choices) = choices {
+        let custom = draft && !choices.iter().any(|choice| choice == &input.text);
+        for (index, choice) in choices.iter().filter_map(Value::as_str).enumerate() {
+            let selected = input.text == choice;
+            let answer = choice.to_string();
+            let field = key.clone();
+            out = out.child(
+                row()
+                    .w_full()
+                    .min_w(0.)
+                    .px(10.)
+                    .py(7.)
+                    .radius(ROW_RADIUS)
+                    .fill(if selected {
+                        pal.info_bg
+                    } else {
+                        pal.button_neutral
+                    })
+                    .border(
+                        1.,
+                        if selected {
+                            pal.accent
+                        } else {
+                            pal.border_base
+                        },
+                    )
+                    .hover(pal.hover)
+                    .clickable(pal, choice)
+                    .key(format!("{key}.choice.{index}"))
+                    .checked(selected)
+                    .disabled(custom)
+                    .child(
+                        text(choice)
+                            .font(MD)
+                            .color(if custom { pal.text_muted } else { pal.text })
+                            .w_full()
+                            .min_w(0.)
+                            .wrap(),
+                    )
+                    .on_press(move |s: &mut Ui| {
+                        s.inputs
+                            .insert(field.clone(), rune::TextEdit::new(answer.clone()));
+                    }),
+            );
+        }
+    }
+    out = out.child(
         crate::rune_ui::widgets::text_area(input, 56.0)
             .key(key.clone())
             .w_full()
@@ -263,7 +334,13 @@ fn feedback_box(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let id = job.id.clone();
     let feedback = format!("creation-feedback:{id}");
     let submit = if brainstorming {
-        neutral_button_state(pal, tr("Send reply"), state.is_pending(&feedback))
+        let pending = state.is_pending(&feedback);
+        let send = if draft {
+            button_state(pal, tr("Send reply"), pending)
+        } else {
+            neutral_button_state(pal, tr("Send reply"), pending)
+        };
+        send.disabled(!draft || pending)
             .on_press(move |s: &mut Ui| s.creation_feedback(&id))
     } else if draft {
         out = out.child(
@@ -303,17 +380,11 @@ fn feedback_box(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
 
 /// The idea chat of a new goof before any contract exists.
 fn brainstorm_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
-    let mut out = titled_card(
-        pal,
-        tr("Explore ideas"),
-        Some(tr(
-            "Talk it through with me. Nothing is built until you approve a plan.",
-        )),
-    );
+    let mut out = card(pal);
     for message in review_chat(pal, job) {
         out = out.child(message);
     }
-    out.child(divider(pal)).child(feedback_box(state, pal, job))
+    out.child(feedback_box(state, pal, job))
 }
 
 /// The plain-language review of one creation or revision contract.
@@ -387,42 +458,6 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         for message in chat {
             out = out.child(message);
         }
-    }
-    out = out.child(divider(pal));
-    if !revision
-        && !job.active_items().any(|item| item.outward)
-        && job
-            .active_items()
-            .any(|item| item.text.to_lowercase().contains("chat"))
-    {
-        out = out.child(
-            text(tr("Suggested chat triggers"))
-                .font(UI_SMALL)
-                .color(pal.text_muted)
-                .w_full()
-                .wrap(),
-        );
-        let mut choices = row().w_full().gap(8.0).flex_wrap();
-        let options = [
-            (tr("Every message"), tr("Trigger on every chat message.")),
-            (
-                tr("Use a command"),
-                tr("Trigger only when someone types !go in chat."),
-            ),
-        ];
-        for (label, rule) in options {
-            let key = format!("creation.feedback.{}", job.id);
-            choices = choices.child(neutral_button(pal, label).on_press(move |s: &mut Ui| {
-                let draft = s.input_text(&key);
-                let text = if draft.trim().is_empty() || options.iter().any(|(_, v)| *v == draft) {
-                    rule.to_string()
-                } else {
-                    format!("{draft}\n{rule}")
-                };
-                s.inputs.insert(key.clone(), rune::TextEdit::new(text));
-            }));
-        }
-        out = out.child(choices);
     }
     out.child(feedback_box(state, pal, job))
 }

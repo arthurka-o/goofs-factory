@@ -537,12 +537,12 @@ impl CreationService {
         let outcome = normalize(answer)?;
         let now = now_ms();
         match outcome {
-            InterpretOutcome::Brainstorm(reply) => {
+            InterpretOutcome::Brainstorm { reply, choices } => {
                 let mut review = review_messages(&job.result);
                 if review.is_empty() {
                     review.push(json!({"role": "user", "text": job.description}));
                 }
-                review.push(json!({"role": "assistant", "text": reply}));
+                review.push(assistant_reply(&reply, &choices));
                 job.result = Some(Value::Object(review_result(
                     job.result.take(),
                     review,
@@ -868,7 +868,11 @@ impl CreationService {
                 message,
                 &reply,
                 "clarify",
-                "contract_clarified",
+                if matches!(outcome_name.as_str(), "clarify" | "question") {
+                    &answer.choices
+                } else {
+                    &[]
+                },
             );
         }
         let direction = answer
@@ -909,7 +913,7 @@ impl CreationService {
                 } else {
                     reply
                 };
-                let review = review_with_turn(&job.result, message, &assistant);
+                let review = review_with_turn(&job.result, message, &assistant, &[]);
                 let mut map = review_result(job.result.take(), review, "updated");
                 map.insert("changedIds".to_string(), json!(changed_ids));
                 map.insert("addedIds".to_string(), json!(added_ids));
@@ -941,7 +945,7 @@ impl CreationService {
                 message,
                 &reply,
                 "clarify",
-                "contract_clarified",
+                &[],
             ),
             RevisionOutcome::Narrow {
                 reason,
@@ -961,7 +965,7 @@ impl CreationService {
                     message,
                     &reply,
                     "narrow",
-                    "contract_clarified",
+                    &[],
                 )
             }
             RevisionOutcome::Blocked { reason, missing } => {
@@ -977,7 +981,7 @@ impl CreationService {
                     message,
                     &reply,
                     "blocked",
-                    "contract_clarified",
+                    &[],
                 )
             }
         }
@@ -990,7 +994,7 @@ impl CreationService {
         message: &str,
         reply: &str,
         outcome: &str,
-        event: &str,
+        choices: &[String],
     ) -> GoofResult<CreationJob> {
         let _guard = self.lock();
         let mut job = self.load_job(job_id)?;
@@ -1008,7 +1012,7 @@ impl CreationService {
             )
             .with_path("revision"));
         }
-        let review = review_with_turn(&job.result, message, reply);
+        let review = review_with_turn(&job.result, message, reply, choices);
         let map = review_result(job.result.take(), review, outcome);
         job.result = Some(Value::Object(map));
         job.error = None;
@@ -1016,7 +1020,7 @@ impl CreationService {
         self.save_job(&job)?;
         self.add_event(
             job_id,
-            event,
+            "contract_clarified",
             json!({
                 "outcome": outcome,
                 "revision": job.contract_revision,
@@ -2848,10 +2852,23 @@ fn review_messages(result: &Option<Value>) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-fn review_with_turn(result: &Option<Value>, message: &str, reply: &str) -> Vec<Value> {
+fn assistant_reply(reply: &str, choices: &[String]) -> Value {
+    let mut entry = json!({ "role": "assistant", "text": reply });
+    if choices.len() >= 2 {
+        entry["choices"] = json!(choices);
+    }
+    entry
+}
+
+fn review_with_turn(
+    result: &Option<Value>,
+    message: &str,
+    reply: &str,
+    choices: &[String],
+) -> Vec<Value> {
     let mut review = review_messages(result);
     review.push(json!({ "role": "user", "text": message }));
-    review.push(json!({ "role": "assistant", "text": reply }));
+    review.push(assistant_reply(reply, choices));
     if review.len() > MAX_REVIEW_MESSAGES {
         review.drain(..review.len() - MAX_REVIEW_MESSAGES);
     }

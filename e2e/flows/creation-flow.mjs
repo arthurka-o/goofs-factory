@@ -1790,10 +1790,12 @@ async function caseCreationUi() {
         {
           outcome: "clarify",
           reply: "Should every cheer add five points, or only once per stream?",
+          choices: ["Each cheer adds five points", "Only the first cheer per stream"],
         },
         {
           outcome: "delta",
           name: "Cheer Counter",
+          expectPrompt: ["Each cheer adds five points", "Only the first cheer per stream"],
           reply: "I made every cheer add five points.",
           changes: [
             {
@@ -1863,6 +1865,8 @@ async function caseCreationUi() {
         15000
       );
       assertA11y(review, "Creation review");
+      assert(!["Suggested chat triggers", "Every message", "Use a command"].some(label => review.texts.includes(label)),
+        "a concrete chat request opens straight to behavior review");
       const job = review.creation.find((item) => item.mode === "create");
       assert(job.items.length === 1 && job.items[0].text === PROMPT_ITEM, "the creation UI shows the interpreted behaviour");
       assert(review.texts.includes("Check what your goof will do") && review.texts.includes(PROMPT_ITEM), "review shows the proposed behavior");
@@ -1904,7 +1908,9 @@ async function caseCreationUi() {
         "review feedback settled",
         5000
       );
-      await desktop.rpc("ui.setInput", { key: feedbackKey, value: "every cheer should add five points" });
+      await desktop.rpc("ui.click", { target: "role:button:Each cheer adds five points" });
+      const reply = await waitUi(s => buttons(s, "Update goof").length === 1, "selected answer is editable");
+      assert(!buttons(reply, "Approve & build").length, "choosing a clarification is not approval");
       await desktop.rpc("ui.click", { target: "Update goof" });
       const refined = await waitUi(
         (snap) =>
@@ -1914,6 +1920,8 @@ async function caseCreationUi() {
         15000
       );
       assertA11y(refined, "Refined review");
+      assert(refined.texts.includes("Each cheer adds five points") && !buttons(refined, "Each cheer adds five points").length,
+        "the submitted answer stays in history, not as a reusable choice");
       const refinedJob = refined.creation.find((item) => item.id === job.id);
       assert(refinedJob.name === "Cheer Counter", "feedback can update the generated name");
       assert(
