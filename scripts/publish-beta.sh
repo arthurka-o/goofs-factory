@@ -25,14 +25,28 @@ if [[ ${1:-} == promote ]]; then
     ($previous | patch) < ($version | patch) and ($version | patch) <= (.release.version | patch)
   ' <<< "$feed" >/dev/null
   release=$(gh release view "$tag" --json isDraft,isPrerelease,targetCommitish,assets)
+  record=$(git rev-list --first-parent -1 --grep="^chore(updates): publish ${tag//./[.]}$" refs/remotes/origin/desktop-updates)
+  [[ -n "$record" ]] || { echo "Missing dev feed record for $tag" >&2; exit 1; }
+  receipt=$(git show "$record:assets.json")
+  manifest="$RUNNER_TEMP/selected.json"
+  gh release download "$tag" --pattern beta.json --output "$manifest"
+  git show "$record:beta.json" | cmp -s - "$manifest" || {
+    echo "Manifest for $tag does not match the recorded dev build" >&2
+    exit 1
+  }
   history="$RUNNER_TEMP/changelog.json"
   gh release download "$tag" --pattern changelog.json --output "$history"
   digest=$(sha256sum "$history" | cut -d' ' -f1)
-  jq -e --arg sha "$sha" --arg digest "sha256:$digest" --args '
+  jq -e --arg sha "$sha" --arg digest "sha256:$digest" --argjson receipt "$receipt" --args '
     .isPrerelease and (.isDraft | not) and .targetCommitish == $sha and
+    $receipt.targetCommitish == $sha and
+    ([.assets[] | {name, digest, size}] | sort_by(.name)) == $receipt.assets and
     any(.assets[]; .name == "changelog.json" and .digest == $digest) and
     ([.assets[].name] | sort) == ($ARGS.positional | sort)
-  ' "${files[@]}" SHA256SUMS <<< "$release" >/dev/null
+  ' "${files[@]}" SHA256SUMS <<< "$release" >/dev/null || {
+    echo "Release $tag does not match the recorded dev build" >&2
+    exit 1
+  }
   write_notes "$history"
   gh release edit "$tag" --prerelease=false --latest --title "Goofs Factory Beta ${tag#v}" --notes-file "$notes"
   exit 0
@@ -83,4 +97,4 @@ done
 current
 gh release edit "$tag" --draft=false --prerelease --latest=false
 cd ..
-bash scripts/dev-feed.sh "$tag"
+bash scripts/dev-feed.sh "$tag" "$draft"

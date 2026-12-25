@@ -6,7 +6,20 @@ tag=${1:?}
 repo="repos/${GITHUB_REPOSITORY:?}"
 branch=desktop-updates
 [[ $(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName') == "$tag" ]]
-release=$(gh release view "$tag" --json isDraft,assets)
+release=$(gh release view "$tag" --json isDraft,targetCommitish,publishedAt,assets)
+# Recovery has no local draft. Only record assets that were in place when GitHub published it.
+receipt=$(jq -ce '
+  .publishedAt as $published |
+  select(all(.assets[]; .updatedAt and .updatedAt <= $published and
+    (.digest | test("^sha256:[0-9a-f]{64}$")) and .size > 0)) |
+  {targetCommitish, assets: ([.assets[] | {name, digest, size}] | sort_by(.name))}
+' <<< "$release")
+if [[ -n ${2:-} ]]; then
+  jq -e --argjson verified "$2" '
+    .targetCommitish == $verified.targetCommitish and
+    .assets == ([$verified.assets[] | {name, digest, size}] | sort_by(.name))
+  ' <<< "$receipt" >/dev/null
+fi
 feed="$RUNNER_TEMP/dev.json"
 gh release download "$tag" --pattern beta.json --output "$feed"
 digest=$(sha256sum "$feed" | cut -d' ' -f1)
@@ -27,7 +40,11 @@ if [[ -n "$head" ]]; then
   if [[ "$current" == "$(cat "$feed")" ]]; then exit 0; fi
   jq -e --argjson old "$current" '.sequence > $old.sequence' "$feed" >/dev/null
 fi
-tree=$(jq -n --rawfile feed "$feed" '{tree:[{path:"beta.json",mode:"100644",type:"blob",content:$feed}]}' |
+# Keep the asset record with the exact feed commit, including builds promoted after dev advances.
+tree=$(jq -n --rawfile feed "$feed" --arg receipt "$receipt" '{tree:[
+    {path:"beta.json",mode:"100644",type:"blob",content:$feed},
+    {path:"assets.json",mode:"100644",type:"blob",content:$receipt}
+  ]}' |
   gh api "$repo/git/trees" --input - --jq .sha)
 commit=$(jq -n --arg tree "$tree" --arg head "$head" --arg tag "$tag" \
   '{message:("chore(updates): publish " + $tag),tree:$tree,parents:[$head | select(length > 0)]}' |
