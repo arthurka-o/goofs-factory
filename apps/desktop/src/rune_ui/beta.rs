@@ -178,17 +178,14 @@ pub(super) fn view(state: &Ui, pal: &Pal, width: f32) -> El {
         );
     let (title, detail) = match twitch.beta {
         BetaStep::Checking | BetaStep::Ready => ("Checking beta access…", ""),
-        BetaStep::Connect => (
-            "Closed beta",
-            "Connect your streaming account. We verify your Twitch token and save your Twitch ID and login to track beta access and usage. Crash and error reports are on by default. Turn them off in Settings → General.",
-        ),
+        BetaStep::Connect => ("Closed beta", "Make games and effects your chat controls."),
         BetaStep::Browser => (
             "Finish signing in on Twitch",
             "Approve access in your browser. This window will continue automatically.",
         ),
         BetaStep::Device => (
             "Confirm on Twitch",
-            "Enter this code at twitch.tv/activate. This window will continue automatically.",
+            "Enter this device code at twitch.tv/activate. This window will continue automatically.",
         ),
         BetaStep::Invite => (
             "Enter your invite code",
@@ -212,6 +209,15 @@ pub(super) fn view(state: &Ui, pal: &Pal, width: f32) -> El {
     let mut actions = row().w_full().gap(8.).flex_wrap();
     match twitch.beta {
         BetaStep::Connect => {
+            body = body.child(
+                text(tr(
+                    "Sign in with Twitch, then enter your invite code if asked.",
+                ))
+                .font(UI)
+                .w_full()
+                .wrap()
+                .color(pal.text),
+            );
             actions = actions.child(
                 button_state(pal, tr("Connect Twitch"), state.is_pending("beta-connect")).on_press(
                     |s: &mut Ui| {
@@ -273,13 +279,16 @@ pub(super) fn view(state: &Ui, pal: &Pal, width: f32) -> El {
         }
         _ => {}
     }
-    if matches!(twitch.beta, BetaStep::Connect | BetaStep::Browser) {
+    if twitch.beta == BetaStep::Connect && twitch.beta_error.is_some() {
         actions = actions.child(
-            neutral_button_state(pal, tr("Use a code"), state.is_pending("beta-device")).on_press(
-                |s: &mut Ui| {
-                    s.dispatch("beta-device", Command::BetaDevice);
-                },
-            ),
+            neutral_button_state(
+                pal,
+                tr("Get Twitch device code"),
+                state.is_pending("beta-device"),
+            )
+            .on_press(|s: &mut Ui| {
+                s.dispatch("beta-device", Command::BetaDevice);
+            }),
         );
     }
     if let Some(error) = twitch.beta_error {
@@ -291,11 +300,12 @@ pub(super) fn view(state: &Ui, pal: &Pal, width: f32) -> El {
                 .color(pal.danger_fg),
         );
     }
+    body = body.child(actions);
     let mut panel = col()
         .w((width - 40.).clamp(240., 420.))
         .gap(16.)
         .child(header)
-        .child(body.child(actions));
+        .child(body);
     if let Some(update) = super::app::update_button(state, pal) {
         panel = panel.child(row().child(update));
     }

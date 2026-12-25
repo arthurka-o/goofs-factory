@@ -130,18 +130,35 @@ export default async function run() {
     };
     await start();
     assert((await desktop.rpc("ui.dragTitlebar")).drag, "dragging the sign-in titlebar requests a window move");
+    const gate = await text("Connect Twitch");
+    assert(gate.texts.includes("Sign in with Twitch, then enter your invite code if asked.") &&
+      !gate.elements.some(e => e.key === "beta.invite"), "sign in before entering an invite");
+    assert(!gate.texts.some(t => /device code|Twitch token|Crash and error reports/i.test(t)),
+      "the welcome card has one sign-in action and no account or reporting footer");
     await click("Русский");
     await text("Подключить Twitch");
     assert(await desktop.rpc("ui.copyText", { target: "Закрытая бета-версия" }), "select and copy Cyrillic prose");
     await desktop.close({ keepProfile: true });
     await start();
     const resumed = await text("Подключить Twitch");
-    assert(resumed.texts.includes("Войти по коду") && !resumed.texts.includes("Connect Twitch"), "the beta gate restores Russian after restart");
+    assert(!resumed.texts.includes("Получить код устройства") && resumed.texts.some(t => t.startsWith("Войдите через Twitch.") && t.includes("код приглашения")) && !resumed.texts.includes("Connect Twitch"), "the beta gate restores Russian after restart");
     await click("English");
-    await click("Connect Twitch");
-    await text("Finish signing in on Twitch");
-    await click("Use a code");
-    await text("ABCD-1234");
+    const recoverSignIn = async () => {
+      await click("Connect Twitch");
+      const waiting = await text("Finish signing in on Twitch");
+      assert(!waiting.texts.includes("Get Twitch device code"), "the browser handoff waits for Twitch");
+      const url = new URL(readFileSync(browser, "utf8"));
+      const denied = new URL(url.searchParams.get("redirect_uri"));
+      denied.searchParams.set("state", url.searchParams.get("state"));
+      denied.searchParams.set("error", "access_denied");
+      await fetch(denied);
+      await text("Browser sign-in failed. Try again or use a code.");
+      await click("Get Twitch device code");
+    };
+    await recoverSignIn();
+    const device = await text("ABCD-1234");
+    assert(device.texts.some(t => t.includes("device code at twitch.tv/activate")) &&
+      !device.elements.some(e => e.key === "beta.invite"), "the device code is for Twitch activation");
     assert(await desktop.rpc("ui.copyText", { target: "key:twitch.code" }), "drag and copy selects the complete device code");
     const copied = await desktop.rpc("ui.click", { target: "role:button:Copy code" });
     assert(copied.copiedDeviceCode && copied.texts.includes("Copied"), "one-click code copy");
@@ -226,7 +243,7 @@ export default async function run() {
     const signedOut = await text("Connect Twitch");
     assert(!signedOut.account.connected && !signedOut.twitchConnected && logouts === 1, "both sessions ended");
     nextFailure = 401;
-    await click("Use a code");
+    await recoverSignIn();
     await text("Your Twitch session is no longer valid. Connect again.");
     rmSync(browser, { force: true });
     await click("Connect Twitch");
