@@ -91,7 +91,6 @@ export default function Panel() {{
       <ui.column>
         <ui.text value={name_json} />
         <ui.stat label=\"Score\" bind=\"state.score\" />
-        <ui.button label=\"Reset\" action=\"action.reset\" />
       </ui.column>
     </ui.screen>
   );

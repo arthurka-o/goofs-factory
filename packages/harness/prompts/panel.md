@@ -43,6 +43,8 @@ Rules:
 - Back a tile button with a bundled image by passing a literal alias, for example
   image="sun" for assets/sun.png. Use PNG, JPEG or SVG files under assets/. Pass only
   a unique filename or stem. If two files share a stem, use the filename with its extension.
+- For the Reset example, declare `{ id: "reset", label: "Reset", kind: "button" }`
+  in controls.ts and handle `event.id === "reset"` in logic.ts. The `action.` prefix belongs to the panel.
 - Match input IDs to controls. Use explicit action IDs
   when several buttons send values to one control. Use distinct panel node IDs.
 - Bound controls read a state field. Handle the matching `control` event in logic and publish

@@ -1641,13 +1641,19 @@ async function caseManualBingoControl() {
           { tool: "write_file", path: "controls.ts", content: BINGO_CONTROLS.replace('id: "pick"', 'id: "other"') },
           { tool: "write_file", path: "logic.ts", content: BINGO_LOGIC },
           { tool: "write_file", path: "view.tsx", content: BINGO_VIEW },
-          { tool: "write_file", path: "panel.tsx", content: BINGO_PANEL },
+          { tool: "write_file", path: "panel.tsx", content: BINGO_PANEL.replace("action.reset", "action.clear") },
           { tool: "finish", summary: "test a mismatched control", caveats: [] },
         ],
       },
       {
         tool_calls: [
           { tool: "write_file", path: "controls.ts", content: BINGO_CONTROLS },
+          { tool: "finish", summary: "aligned the pick control", caveats: [] },
+        ],
+      },
+      {
+        tool_calls: [
+          { tool: "write_file", path: "panel.tsx", content: BINGO_PANEL },
           { tool: "finish", summary: "built the manual chat bingo picker", caveats: [] },
         ],
       },
@@ -1659,8 +1665,10 @@ async function caseManualBingoControl() {
       const done = await waitStage(desktop, started.id, "done");
       assert(done.result.verification.ok === true, "the staged verifier accepts the manual bingo build");
       const events = await desktop.rpc("creation.events", { jobId: started.id });
-      const firstCheck = events.events.find(event => event.kind === "verification").payload;
+      const [firstCheck, panelCheck] = events.events.filter(event => event.kind === "verification").map(event => event.payload);
       assert(!firstCheck.ok && firstCheck.failures.some(f => f.includes("runtime parity:") && f.includes("control pick")), "a simulator-only control cannot pass verification");
+      assert(!panelCheck.ok && panelCheck.testsOk && panelCheck.failures.some(f => f.includes("action.clear") && f.includes("control clear")),
+        "the verifier identifies an undeclared panel action even when no scenario presses it");
       assert(events.events.some((event) => event.kind === "verification" && event.payload.ok), "the real staged verifier ran and passed");
       const manifest = JSON.parse(readFileSync(join(profile, "workspace", "goofs", BINGO_GOOF_ID, "goof.json"), "utf8"));
       assert(manifest.name === "Chat Bingo", "the delivered manifest keeps the generated name");
