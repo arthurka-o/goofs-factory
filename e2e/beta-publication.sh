@@ -8,7 +8,32 @@ trap 'rm -rf "$RUNNER_TEMP"' EXIT
 cd "$RUNNER_TEMP"
 ln -s "$root/scripts" scripts
 mkdir assets
-cp "$root/e2e/fixtures/changelog.json" assets/
+node --input-type=module - "$root/e2e/fixtures/changelog.json" 2> warnings <<'JS' || { cat warnings >&2; exit 1; }
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { collect } from "./scripts/generate-release-notes.mjs";
+
+const fixture = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const history = fixture.slice(1);
+const prs = [53, 102, 103].map(pr => ({ pr }));
+const valid = { ...fixture[0], pr: 102 };
+const invalid = { ...valid, pr: 53, ru: { ...valid.ru, body: "я".repeat(301) } };
+const calls = [];
+const notes = await collect("0.3.7", history, prs, async batch => {
+  calls.push(batch.map(item => item.pr));
+  return calls.length === 1 ? [invalid, valid, { pr: 103, kind: "internal" }] : [invalid];
+});
+assert.deepEqual(calls, [[53, 102, 103], [53]]);
+assert.deepEqual(notes, fixture);
+writeFileSync("assets/changelog.json", JSON.stringify(notes, null, 2) + "\n");
+
+const recovered = await collect("0.3.7", history, prs, async batch => batch.length === 3
+  ? [invalid, valid, null, { pr: 999, kind: "new" }]
+  : [{ ...valid, pr: 53 }, { pr: 103, kind: "internal" }]);
+assert.deepEqual(recovered.map(row => row.id), ["pr-53", "pr-102", "pr-101"]);
+await assert.rejects(collect("0.3.7", [invalid], [], async () => []), /expected plain ru.body/);
+JS
+grep -q 'Omitting invalid bilingual summary for PR #53' warnings
 export GITHUB_REPOSITORY=sample/goofs GITHUB_SHA=abc123 PREVIOUS_BETA=v0.3.6 GOOFS_UPDATE_VERSION=0.3.7
 export GITHUB_OUTPUT="$RUNNER_TEMP/output"
 unset GOOFS_UPDATE_KEY
