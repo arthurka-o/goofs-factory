@@ -212,8 +212,8 @@ export async function reconstruct(inspection, executeCase) {
           currentId = submitted.creation.find((entry) => entry.mode === "revise" && entry.goofId === goofId)?.id;
         } else {
           await rpc("ui.setInput", { key: "dashboard.prompt", value: description });
-          await button("build", "Build it");
-          await rpc("ui.click", { target: "role:button:Build it" });
+          await button("build", "Send idea");
+          await rpc("ui.click", { target: "role:button:Send idea" });
           const submitted = await screen("submitted", (value) => (value.creation ?? []).some((entry) => entry.mode === "create"));
           currentId = submitted.creation.find((entry) => entry.mode === "create")?.id;
         }

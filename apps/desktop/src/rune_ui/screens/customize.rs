@@ -8,10 +8,10 @@ use serde_json::Value;
 
 use crate::rune_ui::model::CreationRow;
 use crate::rune_ui::screens::Screen;
-use crate::rune_ui::theme::{H1, MD, Pal, ROW_RADIUS, Tone, UI_SMALL};
+use crate::rune_ui::theme::{H1, H3, MD, Pal, ROW_RADIUS, Tone, UI_SMALL};
 use crate::rune_ui::widgets::{
-    badge, button, button_state, divider, neutral_button, neutral_button_state, prose, status_dot,
-    titled_card, waiting_dots,
+    Clickable, badge, button, button_state, card, divider, neutral_button, neutral_button_state,
+    prose, status_dot, titled_card, waiting_dots,
 };
 use crate::rune_ui::{Command, Ui};
 
@@ -19,9 +19,19 @@ const COL_W: f32 = 760.0;
 
 /// The interactive creation detail reused by the Workbench right pane.
 pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
-    let job = job.clone();
     let mut body = col().w_full().min_w(0.0).gap(10.0);
-    let (_, title) = job_titles(&job);
+    let (kind, title) = job_titles(job);
+    let show_name = matches!(job.stage, JobStage::AwaitingContract | JobStage::Done);
+    let title = if job.stage == JobStage::Brainstorming {
+        tr("Explore ideas")
+    } else if show_name {
+        job.name
+            .as_deref()
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or(kind)
+    } else {
+        title
+    };
     let mut header = col()
         .w_full()
         .min_w(0.0)
@@ -30,8 +40,11 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
             text(title)
                 .font(H1)
                 .color(pal.text)
+                .w_full()
+                .min_w(0.0)
+                .wrap()
                 .role("heading")
-                .level(1),
+                .level(2),
         )
         .child(
             text(job.description.clone())
@@ -41,20 +54,23 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
                 .min_w(0.0)
                 .wrap(),
         );
-    let mut meta = row()
-        .w_full()
-        .min_w(0.0)
-        .gap(6.0)
-        .items_center()
-        .flex_wrap()
-        .child(stage_badge(pal, job.stage));
-    if job.stage.is_terminal()
-        && let Some(goof_id) = job.goof_id.clone()
-    {
-        meta = meta
-            .child(button(pal, tr("Open goof")).on_press(move |s: &mut Ui| s.open_goof(&goof_id)));
+    if !show_name && job.stage != JobStage::Brainstorming {
+        let mut meta = row()
+            .w_full()
+            .min_w(0.0)
+            .gap(6.0)
+            .items_center()
+            .flex_wrap()
+            .child(stage_badge(pal, job.stage));
+        if job.stage.is_terminal()
+            && let Some(goof_id) = job.goof_id.clone()
+        {
+            meta = meta.child(
+                button(pal, tr("Open goof")).on_press(move |s: &mut Ui| s.open_goof(&goof_id)),
+            );
+        }
+        header = header.child(meta);
     }
-    header = header.child(meta);
     body = body.child(header);
 
     match job.stage {
@@ -67,7 +83,7 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
             ));
         }
         JobStage::Brainstorming => {
-            body = body.child(brainstorm_card(state, pal, &job));
+            body = body.child(brainstorm_card(state, pal, job));
         }
         JobStage::Accepting => {
             body = body.child(waiting_card(
@@ -90,13 +106,13 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
             ));
         }
         JobStage::AwaitingContract => {
-            body = body.child(contract_card(state, pal, &job));
+            body = body.child(contract_card(state, pal, job));
         }
         JobStage::Blocked => {
-            body = body.child(outcome_card(state, pal, &job));
+            body = body.child(outcome_card(state, pal, job));
         }
         JobStage::Answered => {
-            body = body.child(answer(pal, &job)).child(
+            body = body.child(answer(pal, job)).child(
                 row().child(
                     neutral_button(pal, tr("Back to Dashboard"))
                         .on_press(|s: &mut Ui| s.goto(Screen::Dashboard)),
@@ -104,13 +120,13 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
             );
         }
         JobStage::Done => {
-            body = body.child(delivered_card(pal, &job));
+            body = body.child(delivered_card(pal, job));
         }
         JobStage::Failed => {
-            body = body.child(failed_card(state, pal, &job));
+            body = body.child(failed_card(state, pal, job));
         }
         JobStage::Interrupted => {
-            body = body.child(interrupted_card(state, pal, &job));
+            body = body.child(interrupted_card(state, pal, job));
         }
         JobStage::Cancelled => {
             body = body.child(
@@ -169,6 +185,22 @@ fn review_chat(pal: &Pal, job: &CreationRow) -> Vec<El> {
             if body.trim().is_empty() || (i == 0 && role == "user" && body == job.description) {
                 continue;
             }
+            if i + 1 == review.len()
+                && role == "assistant"
+                && (job.stage == JobStage::Brainstorming || message["choices"].is_array())
+            {
+                out.push(
+                    text(body)
+                        .font(H3)
+                        .color(pal.text)
+                        .w_full()
+                        .min_w(0.)
+                        .wrap()
+                        .role("heading")
+                        .level(3),
+                );
+                continue;
+            }
             let (label, tone) = if role == "user" {
                 (tr("You"), Tone::Info)
             } else {
@@ -183,7 +215,7 @@ fn review_chat(pal: &Pal, job: &CreationRow) -> Vec<El> {
                     .radius(ROW_RADIUS)
                     .fill(pal.layer2)
                     .border(1.0, pal.border_muted)
-                    .child(badge(pal, label, tone))
+                    .child(row().child(badge(pal, label, tone)))
                     .child(
                         text(body.to_string())
                             .font(UI_SMALL)
@@ -201,122 +233,178 @@ fn review_chat(pal: &Pal, job: &CreationRow) -> Vec<El> {
 /// The reply field and its action for a creation chat.
 fn feedback_box(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let brainstorming = job.stage == JobStage::Brainstorming;
-    let (action_label, placeholder, input_label) = if brainstorming {
-        (
-            tr("Send reply"),
-            tr("Pick a direction, change it or ask for more ideas"),
-            tr("Reply to the ideas"),
-        )
+    let choices = job
+        .result
+        .get("review")
+        .and_then(Value::as_array)
+        .and_then(|turns| turns.last())
+        .filter(|turn| turn["role"] == "assistant")
+        .and_then(|turn| turn["choices"].as_array());
+    let (placeholder, input_label) = if choices.is_some() {
+        (tr("Or type your own answer"), tr("Your answer"))
+    } else if brainstorming {
+        (tr("Type your reply"), tr("Your answer"))
     } else {
         (
-            tr("Update goof"),
-            tr("Tell me what else it should do, or what to change"),
+            tr("Describe any changes (optional)"),
             tr("Tell me what to add or change"),
         )
     };
-    let feedback_key = format!("creation.feedback.{}", job.id);
-    let feedback_edit_key = feedback_key.clone();
-    let feedback_id = job.id.clone();
-    let feedback_pending = state.is_pending(&format!("creation-feedback:{}", job.id));
+    let key = format!("creation.feedback.{}", job.id);
+    let input = state.input(&key);
+    let draft = !input.text.trim().is_empty();
+    let edit_key = key.clone();
+    let mut out = col().w_full().min_w(0.0).gap(8.0);
+    if let Some(choices) = choices {
+        let custom = draft && !choices.iter().any(|choice| choice == &input.text);
+        for (index, choice) in choices.iter().filter_map(Value::as_str).enumerate() {
+            let selected = input.text == choice;
+            let answer = choice.to_string();
+            let field = key.clone();
+            out = out.child(
+                row()
+                    .w_full()
+                    .min_w(0.)
+                    .px(10.)
+                    .py(7.)
+                    .radius(ROW_RADIUS)
+                    .fill(if selected {
+                        pal.info_bg
+                    } else {
+                        pal.button_neutral
+                    })
+                    .border(
+                        1.,
+                        if selected {
+                            pal.accent
+                        } else {
+                            pal.border_base
+                        },
+                    )
+                    .hover(pal.hover)
+                    .clickable(pal, choice)
+                    .key(format!("{key}.choice.{index}"))
+                    .checked(selected)
+                    .disabled(custom)
+                    .child(
+                        text(choice)
+                            .font(MD)
+                            .color(if custom { pal.text_muted } else { pal.text })
+                            .w_full()
+                            .min_w(0.)
+                            .wrap(),
+                    )
+                    .on_press(move |s: &mut Ui| {
+                        s.inputs
+                            .insert(field.clone(), rune::TextEdit::new(answer.clone()));
+                    }),
+            );
+        }
+    }
+    out = out.child(
+        crate::rune_ui::widgets::text_area(input, 56.0)
+            .key(key.clone())
+            .w_full()
+            .min_w(0.0)
+            .px(8.0)
+            .py(6.0)
+            .radius(ROW_RADIUS)
+            .fill(pal.bg_base)
+            .border(1.0, pal.border_base)
+            .color(pal.text)
+            .placeholder(placeholder, pal.text_faint)
+            .role("textbox")
+            .label(input_label)
+            .focus_ring(2.0, 1.0, pal.border_focus)
+            .on_edit(move |s: &mut Ui| s.input_mut(&edit_key)),
+    );
     let cancel_id = job.id.clone();
     let cancel_pending = state.is_pending(&format!("creation-cancel:{}", job.id));
-    let mut actions = row()
+    let actions = row()
         .w_full()
         .min_w(0.0)
         .gap(8.0)
         .items_center()
         .flex_wrap()
-        .child(el().grow(1.0));
-    if brainstorming {
-        actions = actions.child(
+        .child(el().grow(1.0))
+        .child(
             neutral_button_state(pal, tr("Cancel"), cancel_pending)
                 .on_press(move |s: &mut Ui| s.creation_cancel(&cancel_id)),
         );
-    }
-    col()
-        .w_full()
-        .min_w(0.0)
-        .gap(6.0)
-        .child(
-            crate::rune_ui::widgets::text_area(state.input(&feedback_key), 56.0)
-                .key(feedback_key.clone())
-                .w_full()
-                .min_w(0.0)
-                .px(8.0)
-                .py(6.0)
-                .radius(ROW_RADIUS)
-                .fill(pal.bg_base)
-                .border(1.0, pal.border_base)
-                .color(pal.text)
-                .placeholder(placeholder, pal.text_faint)
-                .role("textbox")
-                .label(input_label)
-                .focus_ring(2.0, 1.0, pal.border_focus)
-                .on_edit(move |s: &mut Ui| s.input_mut(&feedback_edit_key)),
-        )
-        .child(actions.child(
-            neutral_button_state(pal, action_label, feedback_pending).on_press(
-                move |s: &mut Ui| {
-                    s.creation_feedback(&feedback_id);
-                },
-            ),
-        ))
-}
-
-/// The idea chat of a new goof before any contract exists.
-fn brainstorm_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
-    let mut out = titled_card(
-        pal,
-        tr("Explore ideas"),
-        Some(tr(
-            "Talk it through with me. Nothing is built until you approve a plan.",
-        )),
-    );
-    for message in review_chat(pal, job) {
-        out = out.child(message);
-    }
-    out.child(divider(pal)).child(feedback_box(state, pal, job))
-}
-
-/// The plain-language review of one creation or revision contract.
-pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
-    let job_id = job.id.clone();
-    let revision = job.mode == "revise";
-    let mut out = titled_card(
-        pal,
-        if revision {
-            tr("Check the change")
+    let id = job.id.clone();
+    let feedback = format!("creation-feedback:{id}");
+    let submit = if brainstorming {
+        let pending = state.is_pending(&feedback);
+        let send = if draft {
+            button_state(pal, tr("Send reply"), pending)
         } else {
-            tr("Check what your goof will do")
-        },
-        Some(if revision {
-            tr("Tell me in your own words if anything should change, then approve the change.")
-        } else {
-            tr(
-                "This is what your goof will do. Add or change anything in your own words, then approve to build.",
-            )
-        }),
-    );
-    for message in review_chat(pal, job) {
-        out = out.child(message);
-    }
-    out = out.child(divider(pal));
-    if let Some(visible) = job.viewer_overlay {
-        let label = if visible {
-            tr(
-                "This goof draws an overlay. After starting it, choose an OBS source in Studio or position it manually. Goof tests check behaviour, not OBS placement.",
-            )
-        } else {
-            tr("Nothing will appear over the stream.")
+            neutral_button_state(pal, tr("Send reply"), pending)
         };
+        send.disabled(!draft || pending)
+            .on_press(move |s: &mut Ui| s.creation_feedback(&id))
+    } else if draft {
         out = out.child(
-            text(label)
+            text(tr("Send your edits or clear the draft before approving."))
                 .font(UI_SMALL)
                 .color(pal.text_muted)
                 .w_full()
                 .wrap(),
         );
+        button_state(pal, tr("Update goof"), state.is_pending(&feedback))
+            .key(feedback)
+            .on_press(move |s: &mut Ui| s.creation_feedback(&id))
+    } else if state
+        .pending
+        .get(&feedback)
+        .is_some_and(|action| !action.settled)
+    {
+        // Sending clears the input before the revised contract arrives.
+        text(tr("Working…")).font(UI_SMALL).color(pal.text_muted)
+    } else {
+        let label = if job.mode == "revise" {
+            tr("Approve change")
+        } else {
+            tr("Approve & build")
+        };
+        let approve = format!("creation-approve:{id}");
+        button_state(pal, label, state.is_pending(&approve))
+            .key(approve)
+            .on_press(move |s: &mut Ui| {
+                if s.input(&key).text.trim().is_empty() {
+                    s.creation_approve(&id);
+                }
+            })
+    };
+    out.child(actions.child(submit))
+}
+
+/// The idea chat of a new goof before any contract exists.
+fn brainstorm_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
+    let mut out = card(pal);
+    for message in review_chat(pal, job) {
+        out = out.child(message);
     }
+    out.child(feedback_box(state, pal, job))
+}
+
+/// The plain-language review of one creation or revision contract.
+pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
+    let revision = job.mode == "revise";
+    let heading = if revision {
+        tr("Check the change")
+    } else {
+        tr("Check what your goof will do")
+    };
+    let mut out = card(pal).child(
+        text(heading)
+            .font(H3)
+            .color(pal.text)
+            .w_full()
+            .min_w(0.0)
+            .wrap()
+            .role("heading")
+            .level(3),
+    );
     let mut any = false;
     for item in job.active_items() {
         any = true;
@@ -351,92 +439,27 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
             Tone::Muted,
         ));
     }
-    let removed: Vec<_> = job
-        .items
-        .iter()
-        .filter(|item| item.status == "removed")
-        .collect();
-    if !removed.is_empty() {
+    if let Some(visible) = job.viewer_overlay {
+        let label = if visible {
+            tr(
+                "This goof adds an overlay for viewers. After starting it, choose an OBS source in Studio or position it manually. Goof tests skip OBS placement, so check it in OBS.",
+            )
+        } else {
+            tr("Viewers won’t see an overlay.")
+        };
+        out = out.child(prose(pal, label).w_full().min_w(0.0));
+    }
+    for item in job.items.iter().filter(|item| item.status == "removed") {
+        out = out.child(warning(pal, &message("Removed: {}", &[&item.text])));
+    }
+    let chat = review_chat(pal, job);
+    if !chat.is_empty() {
         out = out.child(divider(pal));
-        for item in removed {
-            out = out.child(status_dot(
-                pal,
-                &message("Removed: {}", &[&item.text]),
-                Tone::Muted,
-            ));
+        for message in chat {
+            out = out.child(message);
         }
     }
-    if !revision
-        && !job.active_items().any(|item| item.outward)
-        && job
-            .active_items()
-            .any(|item| item.text.to_lowercase().contains("chat"))
-    {
-        out = out.child(divider(pal)).child(prose(
-            pal,
-            tr("Check how viewers join. Keep the rule above, or edit it below before approving."),
-        ));
-        let mut choices = row().w_full().gap(8.0).flex_wrap();
-        let options = [
-            (tr("Every message"), tr("Trigger on every chat message.")),
-            (
-                tr("Use a command"),
-                tr("Trigger only when someone types !go in chat."),
-            ),
-        ];
-        for (label, rule) in options {
-            let key = format!("creation.feedback.{}", job.id);
-            choices = choices.child(neutral_button(pal, label).on_press(move |s: &mut Ui| {
-                let draft = s.input_text(&key);
-                let text = if draft.trim().is_empty() || options.iter().any(|(_, v)| *v == draft) {
-                    rule.to_string()
-                } else {
-                    format!("{draft}\n{rule}")
-                };
-                s.inputs.insert(key.clone(), rune::TextEdit::new(text));
-            }));
-        }
-        out = out.child(choices);
-    }
-    out = out.child(divider(pal)).child(feedback_box(state, pal, job));
-
-    let approve_id = job_id.clone();
-    let cancel_id = job_id.clone();
-    let approve_pending = state.is_pending(&format!("creation-approve:{}", job.id));
-    let cancel_pending = state.is_pending(&format!("creation-cancel:{}", job.id));
-    let approve_label = if revision {
-        tr("Approve change")
-    } else {
-        tr("Approve & build")
-    };
-    let draft = !state
-        .input_text(&format!("creation.feedback.{}", job.id))
-        .trim()
-        .is_empty();
-    let mut actions = row()
-        .w_full()
-        .min_w(0.0)
-        .gap(8.0)
-        .items_center()
-        .flex_wrap()
-        .child(el().grow(1.0))
-        .child(
-            neutral_button_state(pal, tr("Cancel"), cancel_pending).on_press(move |s: &mut Ui| {
-                s.creation_cancel(&cancel_id);
-            }),
-        );
-    if draft {
-        out = out.child(prose(
-            pal,
-            tr("Send your edits or clear the draft before approving."),
-        ));
-    } else {
-        actions = actions.child(
-            button_state(pal, approve_label, approve_pending)
-                .on_press(move |s: &mut Ui| s.creation_approve(&approve_id)),
-        );
-    }
-    out.child(divider(pal)).child(actions)
+    out.child(feedback_box(state, pal, job))
 }
 
 pub(super) fn answer(pal: &Pal, job: &CreationRow) -> El {
@@ -451,13 +474,20 @@ pub(super) fn answer(pal: &Pal, job: &CreationRow) -> El {
     out
 }
 
+fn warning(pal: &Pal, message: &str) -> El {
+    prose(pal, message)
+        .color(Tone::Warning.fg(pal))
+        .w_full()
+        .min_w(0.0)
+}
+
 fn delivered_card(pal: &Pal, job: &CreationRow) -> El {
     let hint = if job.viewer_overlay == Some(true) {
         tr(
-            "Installed. Rehearse privately in Studio, then start the goof and check Overlay placement.",
+            "Installed. Choose Rehearse in Studio to try it privately. Check OBS placement after you start the goof.",
         )
     } else {
-        tr("Installed. Open Studio to rehearse privately or start the goof.")
+        tr("Installed. Choose Rehearse in Studio to try it privately.")
     };
     let mut out = titled_card(pal, tr("Your goof is ready"), Some(hint));
     if let Some(summary) = job.result_text("summary")
@@ -468,7 +498,7 @@ fn delivered_card(pal: &Pal, job: &CreationRow) -> El {
     if let Some(caveats) = job.result.get("caveats").and_then(Value::as_array) {
         for caveat in caveats.iter().filter_map(Value::as_str) {
             if !caveat.trim().is_empty() {
-                out = out.child(status_dot(pal, caveat, Tone::Warning));
+                out = out.child(warning(pal, caveat));
             }
         }
     }

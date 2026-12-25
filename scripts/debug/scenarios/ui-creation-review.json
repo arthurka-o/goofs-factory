@@ -14,7 +14,7 @@
     },
     {
       "op": "click",
-      "target": "Build it"
+      "target": "Send idea"
     },
     {
       "op": "waitFor",

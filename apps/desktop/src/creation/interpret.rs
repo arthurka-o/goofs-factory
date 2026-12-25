@@ -47,6 +47,13 @@ pub struct InterpretAnswer {
     /// Two creative directions or a follow-up for a new goof.
     #[serde(default)]
     pub reply: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_choices",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    #[schemars(skip)]
+    pub choices: Vec<String>,
     /// Short Title Case goof name for contract.
     #[serde(default)]
     pub name: String,
@@ -73,7 +80,10 @@ pub struct InterpretAnswer {
 /// The normalized outcome the creation service acts on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InterpretOutcome {
-    Brainstorm(String),
+    Brainstorm {
+        reply: String,
+        choices: Vec<String>,
+    },
     Contract {
         name: Option<String>,
         items: Vec<NewContractItem>,
@@ -124,6 +134,13 @@ pub struct RevisionAnswer {
     /// Short plain-language reply for answer or delta.
     #[serde(default, alias = "answer", alias = "text")]
     pub reply: String,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_choices",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    #[schemars(skip)]
+    pub choices: Vec<String>,
     /// Why narrow or blocked.
     #[serde(default)]
     pub reason: String,
@@ -152,6 +169,32 @@ pub struct RevisionAnswer {
     #[serde(default, deserialize_with = "deserialize_additions")]
     #[schemars(with = "Vec<NewContractItem>")]
     pub additions: Vec<NewContractItem>,
+}
+
+const MAX_CHOICES: usize = 4;
+const MAX_CHOICE_CHARS: usize = 80;
+
+// An unusable list still leaves a question the streamer can answer in their own words.
+fn deserialize_choices<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let raw = serde_json::Value::deserialize(d)?;
+    let mut choices = Vec::new();
+    if let Some(items) = raw.as_array() {
+        for text in items
+            .iter()
+            .take(MAX_CHOICES)
+            .filter_map(serde_json::Value::as_str)
+        {
+            let text = text.trim();
+            if !text.is_empty()
+                && text.chars().count() <= MAX_CHOICE_CHARS
+                && !text.chars().any(char::is_control)
+                && !choices.contains(&text)
+            {
+                choices.push(text);
+            }
+        }
+    }
+    Ok(choices.into_iter().map(str::to_owned).collect())
 }
 
 fn deserialize_removals<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
@@ -270,6 +313,12 @@ pub fn answer_schema(kind: AnswerKind) -> serde_json::Value {
     if matches!(kind, AnswerKind::Create) {
         schema["properties"]["reply"]["maxLength"] = 1000.into();
     }
+    if matches!(kind, AnswerKind::Create | AnswerKind::Review) {
+        schema["properties"]["choices"] = serde_json::json!({
+            "type": "array", "minItems": 2, "maxItems": MAX_CHOICES, "uniqueItems": true,
+            "items": {"type": "string", "minLength": 1, "maxLength": MAX_CHOICE_CHARS}
+        });
+    }
     schema["properties"]["outcome"]["enum"] = serde_json::json!(outcomes);
     schema["properties"]["name"]["maxLength"] = MAX_GENERATED_NAME_CHARS.into();
     if let Some(items) = schema.pointer_mut("/properties/items") {
@@ -302,7 +351,10 @@ pub fn normalize(mut answer: InterpretAnswer) -> GoofResult<InterpretOutcome> {
                     "a brainstorm requires a short reply and no contract items",
                 ));
             }
-            Ok(InterpretOutcome::Brainstorm(reply))
+            Ok(InterpretOutcome::Brainstorm {
+                reply,
+                choices: answer.choices,
+            })
         }
         "contract" | "build" => Ok(InterpretOutcome::Contract {
             name,

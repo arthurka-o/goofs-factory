@@ -14,6 +14,30 @@ use crate::rune_ui::widgets::{
 };
 use crate::rune_ui::{Command, Layout, Screen, Ui};
 
+pub(super) fn card_data(goof: &GoofRow, running: bool) -> CardData {
+    let (label, tone) = if goof.generated_error.is_some() {
+        (tr("Error"), Tone::Danger)
+    } else if goof.stale {
+        (tr("Needs rebuild"), Tone::Warning)
+    } else if running {
+        (tr("Running"), Tone::Success)
+    } else if goof.lineage.is_some() {
+        (tr("Forked"), Tone::Muted)
+    } else if goof.origin == "curated" {
+        (tr("Bundled"), Tone::Muted)
+    } else {
+        (tr("Created"), Tone::Muted)
+    };
+    CardData {
+        id: goof.id.clone(),
+        name: goof.name.clone(),
+        description: cards::snippet(goof.display_description(), 78),
+        version: goof.version.clone(),
+        label: label.to_string(),
+        tone,
+    }
+}
+
 /// The library of the workspace.
 pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
     let inner_w = cards::content_width(layout);
@@ -210,31 +234,8 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                     let running = instance
                         .map(|instance| instance.status == "running")
                         .unwrap_or(false);
-                    let (label, tone) = if goof.generated_error.is_some() {
-                        (tr("Error").to_string(), Tone::Danger)
-                    } else if goof.stale {
-                        (tr("Needs rebuild").to_string(), Tone::Warning)
-                    } else if running {
-                        (tr("Running").to_string(), Tone::Success)
-                    } else if goof.lineage.is_some() {
-                        (tr("Forked").to_string(), Tone::Muted)
-                    } else {
-                        (tr("Created").to_string(), Tone::Muted)
-                    };
-                    let card = cards::goof_card(
-                        pal,
-                        card_w,
-                        "library",
-                        index,
-                        &CardData {
-                            id: goof.id.clone(),
-                            name: goof.name.clone(),
-                            description: cards::snippet(goof.display_description(), 78),
-                            version: goof.version.clone(),
-                            label,
-                            tone,
-                        },
-                    );
+                    let card =
+                        cards::goof_card(pal, card_w, "library", index, &card_data(goof, running));
                     if state.library_manage {
                         tiles.push(
                             col()

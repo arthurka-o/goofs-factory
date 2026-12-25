@@ -1,13 +1,12 @@
 //! The dashboard: the workspace landing page.
 
 use crate::rune_ui::i18n::{message, tr};
-use crate::rune_ui::widgets::text;
+use crate::rune_ui::widgets::{button_state, neutral_button, text, text_area};
 use rune::{El, Icon, Key, TextStyle, col, el, row};
 
 use crate::rune_ui::cards::{self, CONTENT_MAX_W, CardData, GRID_GAP, PAGE_PAD_X};
 use crate::rune_ui::model::MAX_GOOFS;
 use crate::rune_ui::theme::{Pal, ROW_RADIUS, Tone};
-use crate::rune_ui::widgets::{Clickable, IconName, icon_color};
 use crate::rune_ui::{Layout, Ui};
 
 const HERO_TITLE: TextStyle = TextStyle::new(22.0, 650.0).lh(28.0).tracking(-0.5);
@@ -22,29 +21,15 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
 
     let empty = state.dashboard_prompt.text.trim().is_empty();
     let pending = state.is_pending("creation-start");
-    let submit_ink = if empty || pending {
-        pal.text_faint
+    let submit = if empty && !pending {
+        neutral_button(pal, tr("Send idea"))
     } else {
-        pal.text_contrast
-    };
-    let submit_bg = if empty || pending {
-        pal.layer3
-    } else {
-        pal.accent
-    };
-    let submit = col()
-        .key("dashboard-build")
-        .w(30.0)
-        .h(30.0)
-        .items_center()
-        .py(7.0)
-        .radius(15.0)
-        .fill(submit_bg)
-        .hover(pal.hover)
-        .press(pal.pressed)
-        .clickable(pal, tr("Build it"))
-        .child(icon_color(IconName::ArrowUp, 16.0, submit_ink))
-        .on_press(|s: &mut Ui| s.build_goof());
+        button_state(pal, tr("Send idea"), pending)
+    }
+    .key("dashboard-build")
+    .description(tr("Send your idea to the Workbench for review."))
+    .disabled(empty || pending)
+    .on_press(|s: &mut Ui| s.build_goof());
     let prompt = col()
         .w_full()
         .min_w(0.0)
@@ -54,7 +39,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         .fill(pal.layer1)
         .border(1.0, pal.border_base)
         .child(
-            crate::rune_ui::widgets::text_area(&state.dashboard_prompt, 74.0)
+            text_area(&state.dashboard_prompt, 74.0)
                 .key("dashboard.prompt")
                 .w_full()
                 .min_w(0.0)
@@ -66,8 +51,8 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                 .border(1.0, pal.layer1)
                 .color(pal.text)
                 .placeholder(
-                    tr("What viewers type, what appears on stream, what it sounds like"),
-                    pal.text_faint,
+                    tr("When someone types !boom in chat, launch fireworks."),
+                    pal.text_muted,
                 )
                 .role("textbox")
                 .label(tr("Describe the goof you want"))
@@ -96,7 +81,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         .min_w(0.0)
         .gap(8.0)
         .child(
-            text(tr("Hello! Ask me to create something for you"))
+            text(tr("What should happen on stream?"))
                 .font(HERO_TITLE)
                 .color(pal.text)
                 .min_w(0.0)
@@ -124,6 +109,13 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
             .child(greeting.grow(1.0).min_w(0.0))
     };
 
+    let running = |id: &str| {
+        state
+            .snapshot
+            .instances
+            .iter()
+            .any(|i| i.goof_id == id && i.status == "running")
+    };
     let your_cards: Vec<El> = state
         .snapshot
         .goofs
@@ -132,64 +124,37 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         .take(MAX_GOOFS)
         .enumerate()
         .map(|(index, goof)| {
-            let running = state
-                .snapshot
-                .instances
-                .iter()
-                .any(|instance| instance.goof_id == goof.id && instance.status == "running");
-            let label = if running {
-                tr("Running").to_string()
-            } else if goof.lineage.is_some() {
-                tr("Forked").to_string()
-            } else {
-                tr("Created").to_string()
-            };
             cards::goof_card(
                 pal,
                 card_w,
                 "your",
                 index,
-                &CardData {
-                    id: goof.id.clone(),
-                    name: goof.name.clone(),
-                    description: cards::snippet(goof.display_description(), 78),
-                    version: goof.version.clone(),
-                    label,
-                    tone: if running { Tone::Success } else { Tone::Muted },
-                },
+                &super::library::card_data(goof, running(&goof.id)),
             )
         })
         .collect();
 
     let mut feed_cards: Vec<El> = Vec::new();
-    let mut feed_ids: Vec<String> = Vec::new();
-    for (index, goof) in state
-        .snapshot
-        .recommended
-        .iter()
-        .take(MAX_GOOFS)
-        .enumerate()
-    {
-        feed_ids.push(goof.id.clone());
+    let examples = &state.snapshot.recommended;
+    let mut private_examples = true;
+    for (index, goof) in examples.iter().take(MAX_GOOFS).enumerate() {
+        let live = running(&goof.id);
+        if live {
+            private_examples = false;
+        }
         feed_cards.push(cards::goof_card(
             pal,
             card_w,
             "feed",
             index,
-            &CardData {
-                id: goof.id.clone(),
-                name: goof.name.clone(),
-                description: cards::snippet(goof.display_description(), 78),
-                version: goof.version.clone(),
-                label: tr("Curated").to_string(),
-                tone: Tone::Muted,
-            },
+            &super::library::card_data(goof, live),
         ));
     }
     for item in &state.snapshot.curated {
-        if feed_ids.iter().any(|id| id == &item.id) || feed_cards.len() >= MAX_GOOFS {
+        if feed_cards.len() >= MAX_GOOFS || examples.iter().any(|goof| goof.id == item.id) {
             continue;
         }
+        private_examples = false;
         let index = feed_cards.len();
         let label = if item.channel.is_empty() || item.channel == "curated" {
             tr("Library").to_string()
@@ -212,45 +177,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         ));
     }
 
-    let mut your_grid = row()
-        .key("your-goofs-grid")
-        .w_full()
-        .min_w(0.0)
-        .gap(GRID_GAP)
-        .flex_wrap()
-        .items_start();
-    if your_cards.is_empty() {
-        your_grid = your_grid.child(cards::empty_hint(
-            pal,
-            tr("Nothing yet. Describe a goof above and it appears here."),
-        ));
-    } else {
-        your_grid = your_grid.children(your_cards);
-    }
-
-    let mut feed_grid = row()
-        .key("feed-goofs-grid")
-        .w_full()
-        .min_w(0.0)
-        .gap(GRID_GAP)
-        .flex_wrap()
-        .items_start();
-    if feed_cards.is_empty() {
-        feed_grid = feed_grid.child(cards::empty_hint(
-            pal,
-            tr("Curated goofs from the library will show up here."),
-        ));
-    } else {
-        feed_grid = feed_grid.children(feed_cards);
-    }
-
-    let your_count = state
-        .snapshot
-        .goofs
-        .iter()
-        .filter(|goof| goof.origin == "workspace")
-        .count();
-    let scroll = col()
+    let mut scroll = col()
         .key("dashboard-scroll")
         .w_full()
         .max_w(CONTENT_MAX_W)
@@ -262,33 +189,43 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         .pb(24.0)
         .gap(22.0)
         .scroll(rune::ScrollSpec::default())
-        .child(hero)
-        .child(
+        .child(hero);
+    let your_count = your_cards.len();
+    let feed_title = if private_examples {
+        tr("Try an example in private")
+    } else {
+        tr("Goofs for you")
+    };
+    for (key, title, meta, tiles) in [
+        (
+            "your",
+            tr("Your goofs"),
+            (your_count > 1).then(|| message("{your_count} goofs", &[&your_count])),
+            your_cards,
+        ),
+        ("feed", feed_title, None, feed_cards),
+    ] {
+        if tiles.is_empty() {
+            continue;
+        }
+        let grid = row()
+            .key(format!("{key}-goofs-grid"))
+            .w_full()
+            .min_w(0.0)
+            .gap(GRID_GAP)
+            .flex_wrap()
+            .items_start()
+            .children(tiles);
+        scroll = scroll.child(
             col()
-                .key("your-goofs-section")
+                .key(format!("{key}-goofs-section"))
                 .w_full()
                 .min_w(0.0)
                 .gap(10.0)
-                .child(cards::section_header(
-                    pal,
-                    tr("Your goofs"),
-                    if your_count > 0 {
-                        Some(message("{your_count} goofs", &[&your_count]))
-                    } else {
-                        None
-                    },
-                ))
-                .child(your_grid),
-        )
-        .child(
-            col()
-                .key("feed-goofs-section")
-                .w_full()
-                .min_w(0.0)
-                .gap(10.0)
-                .child(cards::section_header(pal, tr("Goofs for you"), None))
-                .child(feed_grid),
+                .child(cards::section_header(pal, title, meta))
+                .child(grid),
         );
+    }
 
     col()
         .w_full()

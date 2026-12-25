@@ -8,7 +8,8 @@ const GUESS = "Viewers guess the next number and the closest guess wins";
 const FIRST_REPLY = "Two directions: " + SHARED + ". Or " + GUESS + ". Which one?";
 const PICK = "the first one, but can we reward returning chatters somehow?";
 const SECOND_REPLY = "Returning chatters could earn double points, or only their messages could count. Which feels fair?";
-const DECISION = "only count returning chatters, keep the total private";
+const DECISION = "Only count returning chatters";
+const ALTERNATIVE = "Give returning chatters double points";
 const ITEMS = [
   { text: "Each chat message from a returning chatter adds one point to the shared counter.", outward: false },
   { text: "The shared counter stays visible in the streamer panel.", outward: false },
@@ -19,8 +20,8 @@ export default async function run() {
   const env = writeScripts(profile, {
     interpret: [
       { outcome: "brainstorm", reply: FIRST_REPLY },
-      { outcome: "brainstorm", reply: SECOND_REPLY, expectPrompt: [SHARED, PICK] },
-      { outcome: "contract", name: "Chat Counter", items: ITEMS, expectPrompt: [SHARED, PICK, SECOND_REPLY, DECISION] },
+      { outcome: "brainstorm", reply: SECOND_REPLY, choices: [ALTERNATIVE, DECISION], expectPrompt: [SHARED, PICK] },
+      { outcome: "contract", name: "Chat Counter", items: ITEMS, expectPrompt: [SHARED, PICK, SECOND_REPLY, ALTERNATIVE, DECISION] },
     ],
   });
   const desktop = await startDesktop({ profile, env });
@@ -41,7 +42,7 @@ export default async function run() {
       (await desktop.rpc("creation.events", { jobId: id })).events.map((event) => event.kind);
 
     await desktop.rpc("ui.setInput", { key: "dashboard.prompt", value: PROMPT });
-    await desktop.rpc("ui.click", { target: "Build it" });
+    await desktop.rpc("ui.click", { target: "Send idea" });
     const pitched = await waitUi(
       (snap) =>
         snap.screen === "Workbench" &&
@@ -67,19 +68,28 @@ export default async function run() {
       "the second pitch answers the reply"
     );
     assert(hasText(refined, SHARED), "the follow-up keeps the chosen idea");
-    await desktop.rpc("ui.setInput", { key: feedbackKey, value: DECISION });
+    assert(hasButton(refined, ALTERNATIVE) && hasButton(refined, DECISION), "answers come from the current question");
+    const custom = await desktop.rpc("ui.setInput", { key: feedbackKey, value: "Double points on Fridays" });
+    assert(custom.elements.some(e => e.role === "button" && e.name === DECISION && e.disabled),
+      "a preset cannot overwrite a custom answer");
+    await desktop.rpc("ui.setInput", { key: feedbackKey, value: "" });
+    await desktop.rpc("ui.click", { target: "role:button:" + ALTERNATIVE });
+    await desktop.rpc("ui.click", { target: "role:button:" + DECISION });
+    const selecting = await desktop.rpc("creation.get", { jobId });
+    assertEqual(selecting.result.review.length, 4, "picking an answer prepares a reply without submitting it");
+    assert(!selecting.contract, "an answer never approves a build");
     await desktop.rpc("ui.click", { target: "Send reply" });
     const review = await waitUi(
       (snap) => jobRow(snap, jobId)?.stage === "awaiting_contract" && hasText(snap, "Check what your goof will do"),
       "the chosen direction becomes a contract"
     );
     assert(hasButton(review, "Approve & build"), "the contract still asks for approval");
-    assert(hasButton(review, "Every message") && hasButton(review, "Use a command"), "review offers participation choices");
-    await desktop.rpc("ui.click", { target: "role:button:Use a command" });
-    const draft = await waitUi(s => hasText(s, "Send your edits"), "edit the trigger before approval");
-    assert(!hasButton(draft, "Approve & build"), "a draft cannot approve the previous trigger");
+    assert(![ALTERNATIVE, DECISION, "Every message", "Use a command"].some(label => hasButton(review, label)),
+      "finished questions and generic chat triggers stay out of the contract");
+    const draft = await desktop.rpc("ui.setInput", { key: feedbackKey, value: "Make the total private." });
+    assert(hasButton(draft, "Update goof") && !hasButton(draft, "Approve & build"), "an edit blocks approval");
     await desktop.rpc("ui.setInput", { key: feedbackKey, value: "" });
-    await waitUi(s => hasButton(s, "Approve & build"), "discarding the draft preserves the chosen rule");
+    await waitUi(s => hasButton(s, "Approve & build") && !hasButton(s, "Update goof"), "discarding the draft restores approval alone");
 
     const planned = await desktop.rpc("creation.get", { jobId });
     assertEqual(planned.result.review.map(m => m.text), [PROMPT, FIRST_REPLY, PICK, SECOND_REPLY, DECISION],

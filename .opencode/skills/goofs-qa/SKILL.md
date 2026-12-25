@@ -52,7 +52,7 @@ on a disposable Linux display with loopback-only networking, a private HOME and 
 1. Use `ensureDesktopBuilt` and `linkProfileResources` from `e2e/lib/desktop.mjs` with a fresh
    profile. Supply `scoreBuildScripts(profile, 15000)` from `e2e/flows/creation-flow.mjs` as
    the child environment overrides. Launch the binary with `--test-mode --profile DIR --port 0 --print-url`.
-2. Enter “chats raise the score”, click Build it, then Approve & build. Record the PID,
+2. Enter “chats raise the score”, click Send idea, then Approve & build. Record the PID,
    port and job ID. Close the window while building. Verify the process stays alive and
    the same job records one delivery while hidden.
 3. Relaunch with the same arguments. Expect the second process to exit without a ready line

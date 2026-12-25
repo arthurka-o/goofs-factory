@@ -94,19 +94,22 @@ export default async function run() {
     );
 
     const idea = await desktop.rpc("creation.start", { description: "Give me some ideas" });
-    const pitch = (reply, items = []) => desktop.rpc("creation.applyInterpret", {
-      jobId: idea.id, answer: { outcome: "brainstorm", reply, items },
+    const pitch = (reply, items = [], choices = []) => desktop.rpc("creation.applyInterpret", {
+      jobId: idea.id, answer: { outcome: "brainstorm", reply, items, choices },
     });
     await expectRpcError(pitch(" "), "invalid_interpret");
     await expectRpcError(pitch("x".repeat(1001)), "invalid_interpret");
     await expectRpcError(pitch("Pick one", [{ text: "Send a message." }]), "invalid_interpret");
-    const ideas = await pitch("Should chat play a game or help manage questions?");
+    const ideas = await pitch("Should chat play a game or help manage questions?", [],
+      [" Game ", "Game", "Manage questions", "x".repeat(81)]);
+    assertEqual(ideas.result.review.at(-1).choices, ["Game", "Manage questions"], "answer labels are short and distinct");
     assert(ideas.stage === "brainstorming" && !ideas.contract, "a pitch grants no behaviour");
     const choice = "The second one, a private question queue.";
     let conversation = ideas;
     for (let turn = 1; turn <= 14; turn++) {
       await desktop.rpc("creation.feedback", { jobId: idea.id, message: turn === 1 ? choice : "Variation " + turn });
-      conversation = await pitch("Option " + turn);
+      conversation = await pitch("Option " + turn, [], [null, { label: "ignored" }, "One option"]);
+      assert(!conversation.result.review.at(-1).choices, "an unusable choice list falls back to a written reply");
     }
     const history = conversation.result.review.map(m => m.text);
     assertEqual(history.length, 24, "long brainstorms keep a bounded context");
