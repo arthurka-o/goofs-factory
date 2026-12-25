@@ -130,18 +130,25 @@ export default async function run() {
     };
     await start();
     assert((await desktop.rpc("ui.dragTitlebar")).drag, "dragging the sign-in titlebar requests a window move");
+    const gate = await text("Connect Twitch");
+    assert(gate.texts.includes("Get Twitch device code") && gate.texts.includes("Sign in with Twitch, then enter your invite code if asked.") &&
+      !gate.elements.some(e => e.key === "beta.invite"), "Twitch sign-in comes before invite redemption");
+    assert(gate.texts.some(t => t.includes("Twitch token") && t.includes("ID and login") && t.includes("beta access and usage")) &&
+      gate.texts.some(t => t.includes("on by default") && t.includes("Settings → General")), "account and reporting disclosures precede sign-in");
     await click("Русский");
     await text("Подключить Twitch");
     assert(await desktop.rpc("ui.copyText", { target: "Закрытая бета-версия" }), "select and copy Cyrillic prose");
     await desktop.close({ keepProfile: true });
     await start();
     const resumed = await text("Подключить Twitch");
-    assert(resumed.texts.includes("Войти по коду") && !resumed.texts.includes("Connect Twitch"), "the beta gate restores Russian after restart");
+    assert(resumed.texts.includes("Получить код устройства") && resumed.texts.some(t => t.startsWith("Войдите через Twitch.") && t.includes("код приглашения")) && !resumed.texts.includes("Connect Twitch"), "the beta gate restores Russian after restart");
     await click("English");
     await click("Connect Twitch");
     await text("Finish signing in on Twitch");
-    await click("Use a code");
-    await text("ABCD-1234");
+    await click("Get Twitch device code");
+    const device = await text("ABCD-1234");
+    assert(device.texts.some(t => t.includes("device code at twitch.tv/activate")) &&
+      !device.elements.some(e => e.key === "beta.invite"), "the device code is for Twitch activation");
     assert(await desktop.rpc("ui.copyText", { target: "key:twitch.code" }), "drag and copy selects the complete device code");
     const copied = await desktop.rpc("ui.click", { target: "role:button:Copy code" });
     assert(copied.copiedDeviceCode && copied.texts.includes("Copied"), "one-click code copy");
@@ -226,7 +233,7 @@ export default async function run() {
     const signedOut = await text("Connect Twitch");
     assert(!signedOut.account.connected && !signedOut.twitchConnected && logouts === 1, "both sessions ended");
     nextFailure = 401;
-    await click("Use a code");
+    await click("Get Twitch device code");
     await text("Your Twitch session is no longer valid. Connect again.");
     rmSync(browser, { force: true });
     await click("Connect Twitch");
