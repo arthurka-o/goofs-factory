@@ -66,7 +66,6 @@ pub enum Command {
     Assign(String, String, String, Value),
     Refresh,
     Focus {
-        session_id: Option<String>,
         goof_id: Option<String>,
         instance_id: Option<String>,
         creation_id: Option<String>,
@@ -899,7 +898,6 @@ impl Worker {
                 Vec::new()
             }
             Command::Focus {
-                session_id,
                 goof_id,
                 instance_id,
                 creation_id,
@@ -918,7 +916,6 @@ impl Worker {
                     self.rehearsal = None;
                 }
                 self.focus = Focus {
-                    session_id,
                     goof_id,
                     instance_id,
                     creation_id,

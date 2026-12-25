@@ -49,8 +49,6 @@ const WINDOW: (f32, f32) = (1280.0, 800.0);
 pub const NARROW_WIDTH: f32 = 760.0;
 /// Breakpoint below which pages drop fixed side columns and stack their content.
 pub const COMPACT_WIDTH: f32 = 1040.0;
-/// Breakpoint at which the three-column Customize layout fits comfortably.
-pub const WIDE_WIDTH: f32 = 1240.0;
 /// The toast title shown when the managed account needs a fresh sign-in.
 const SIGN_IN_TITLE: &str = "Sign in to your Goofs Factory account";
 
@@ -82,11 +80,6 @@ impl Layout {
         self.width < COMPACT_WIDTH
     }
 
-    /// Whether the full three-column Customize layout fits.
-    pub fn wide(self) -> bool {
-        self.width >= WIDE_WIDTH
-    }
-
     /// Whether the left sidebar is shown.
     pub fn shows_sidebar(self) -> bool {
         !self.narrow() && !self.collapsed
@@ -99,26 +92,6 @@ impl Layout {
         } else {
             theme::SIDEBAR_W
         }
-    }
-
-    /// Width of the session list column while it is shown.
-    pub fn sessions_width(self) -> f32 {
-        if self.wide() { 240.0 } else { 200.0 }
-    }
-
-    /// Whether the session list is a column rather than a chip strip.
-    pub fn shows_sessions_column(self) -> bool {
-        !self.narrow()
-    }
-
-    /// Whether the approvals side pane is a column rather than a footer sheet.
-    pub fn shows_side_pane(self) -> bool {
-        self.wide()
-    }
-
-    /// Width of the approvals side pane while it is a column.
-    pub fn side_pane_width(self) -> f32 {
-        320.0
     }
 }
 
@@ -206,7 +179,7 @@ pub struct Ui {
     pub palette_query: TextEdit,
     /// The selected row of the command palette.
     pub palette_selected: usize,
-    /// The composer of the agent session.
+    /// The Studio change request composer.
     pub composer: TextEdit,
     /// The create-a-goof prompt of the Dashboard.
     pub dashboard_prompt: TextEdit,
@@ -249,12 +222,6 @@ pub struct Ui {
     pub tts_sort: model::TtsSort,
     /// Whether the sidebar integrations popup is open.
     pub integrations_open: bool,
-    /// Whether the Customize approvals side pane is shown.
-    pub side_pane: bool,
-    /// The title field of the focused session.
-    pub rename_title: TextEdit,
-    /// The session the title field was seeded from.
-    pub rename_for: Option<String>,
     /// The goof whose rename field is open.
     pub renaming_goof: Option<String>,
     /// The history entry selected on the Workbench.
@@ -343,9 +310,6 @@ impl Ui {
             tts_catalog_open: false,
             tts_sort: model::TtsSort::Resources,
             integrations_open: false,
-            side_pane: true,
-            rename_title: TextEdit::default(),
-            rename_for: None,
             renaming_goof: None,
             workbench_selected: None,
             image_cache: None,
@@ -630,10 +594,8 @@ impl Ui {
         self.focus.instance_id = None;
         let creation_id = self.creation_for_goof(goof_id);
         self.focus.goof_id = Some(goof_id.to_string());
-        self.focus.session_id = None;
         self.focus.creation_id = creation_id.clone();
         self.send(Command::Focus {
-            session_id: None,
             goof_id: Some(goof_id.to_string()),
             instance_id: self.focus.instance_id.clone(),
             creation_id,
@@ -689,12 +651,10 @@ impl Ui {
         self.workspace = Workspace::Live;
         self.cancel_goof_rename();
         let creation_id = self.creation_for_goof(goof_id);
-        self.focus.session_id = None;
         self.focus.instance_id = Some(instance_id.to_string());
         self.focus.goof_id = Some(goof_id.to_string());
         self.focus.creation_id = creation_id.clone();
         self.send(Command::Focus {
-            session_id: None,
             goof_id: Some(goof_id.to_string()),
             instance_id: Some(instance_id.to_string()),
             creation_id,
@@ -821,43 +781,6 @@ impl Ui {
     /// Selects one creation job in the Workbench history.
     pub fn workbench_select_job(&mut self, job_id: &str) {
         self.workbench_selected = Some(format!("creation:{job_id}"));
-    }
-
-    /// Selects one agent session in the Workbench and loads its messages.
-    pub fn workbench_select_session(&mut self, session_id: &str) {
-        self.workbench_selected = Some(format!("session:{session_id}"));
-        let session = self
-            .snapshot
-            .sessions
-            .iter()
-            .find(|session| session.id == session_id)
-            .cloned();
-        let goof_id = session.and_then(|session| session.goof_id);
-        let creation_id = goof_id.as_deref().and_then(|id| self.creation_for_goof(id));
-        self.focus.session_id = Some(session_id.to_string());
-        self.focus.goof_id = goof_id.clone();
-        self.focus.creation_id = creation_id.clone();
-        self.send(Command::Focus {
-            session_id: Some(session_id.to_string()),
-            goof_id,
-            instance_id: self.focus.instance_id.clone(),
-            creation_id,
-        });
-    }
-
-    /// Focuses one session and opens the screen it belongs to.
-    pub fn open_session(&mut self, session_id: &str) {
-        if let Some(session) = self
-            .snapshot
-            .sessions
-            .iter()
-            .find(|session| session.id == session_id)
-            && let Some(goof_id) = session.goof_id.clone()
-        {
-            self.open_goof(&goof_id);
-            return;
-        }
-        self.goto(Screen::Dashboard);
     }
 
     /// Stores the appearance and tells the worker to persist it.
@@ -1031,7 +954,6 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                 state.snapshot = *snapshot;
                 changelog::check(state);
                 state.focus = state.snapshot.focus.clone();
-                sync_rename_field(state);
                 seed_fields(state);
                 sync_preview_images(state);
                 changed = true;
@@ -1167,7 +1089,7 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
     changed
 }
 
-/// The session title derived from a create-a-goof prompt.
+/// The draft title derived from a create-a-goof prompt.
 fn prompt_title(prompt: &str) -> String {
     let line = prompt.lines().next().unwrap_or("").trim();
     let mut title: String = line.chars().take(48).collect();
@@ -1178,26 +1100,6 @@ fn prompt_title(prompt: &str) -> String {
         "New goof".to_string()
     } else {
         title
-    }
-}
-
-/// Keeps the rename field in step with the focused session.
-fn sync_rename_field(state: &mut Ui) {
-    let focused = state.focus.session_id.as_deref().and_then(|id| {
-        state
-            .snapshot
-            .sessions
-            .iter()
-            .find(|session| session.id == id)
-    });
-    let Some(session) = focused else {
-        state.rename_for = None;
-        state.rename_title = TextEdit::default();
-        return;
-    };
-    if state.rename_for.as_deref() != Some(session.id.as_str()) {
-        state.rename_title = TextEdit::new(session.title.clone());
-        state.rename_for = Some(session.id.clone());
     }
 }
 

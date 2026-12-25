@@ -24,11 +24,9 @@ use super::panel_host::{self, PanelEntry};
 pub const MAX_GOOFS: usize = 200;
 /// Most instances the library lists.
 pub const MAX_INSTANCES: usize = 64;
-/// Most sessions the customize screen lists.
+/// Most recent sessions checked for pending approvals.
 pub const MAX_SESSIONS: usize = 64;
-/// Most messages of one session.
-pub const MAX_MESSAGES: usize = 200;
-/// Most approvals the customize screen lists.
+/// Most approval records checked for alerts.
 pub const MAX_APPROVALS: usize = 64;
 /// Most workspace snapshots of one session.
 pub const MAX_SNAPSHOTS: usize = 32;
@@ -135,7 +133,6 @@ impl CoreCtx {
 /// What the window is looking at; the worker loads only the rows it needs.
 #[derive(Debug, Clone, Default)]
 pub struct Focus {
-    pub session_id: Option<String>,
     pub goof_id: Option<String>,
     pub instance_id: Option<String>,
     pub creation_id: Option<String>,
@@ -270,26 +267,10 @@ impl CreationRow {
     }
 }
 
-/// One agent session.
-#[derive(Debug, Clone, Default)]
-pub struct SessionRow {
+/// Links pending approvals to their goofs.
+pub(super) struct SessionRow {
     pub id: String,
-    pub kind: String,
-    pub title: String,
-    pub status: String,
-    pub model: Option<String>,
     pub goof_id: Option<String>,
-    pub created_at: i64,
-    pub updated_at: i64,
-}
-
-/// One message of the focused session.
-#[derive(Debug, Clone, Default)]
-pub struct MessageRow {
-    pub id: String,
-    pub role: String,
-    pub content: String,
-    pub created_at: i64,
 }
 
 /// One approval decision, pending or taken.
@@ -299,25 +280,20 @@ pub struct ApprovalRow {
     pub session_id: Option<String>,
     pub action: String,
     pub resource: String,
-    pub effect: String,
     pub decision: String,
     pub decided_at: i64,
     pub reason: Option<String>,
     pub codemode_id: Option<String>,
 }
 
-/// One workspace snapshot of the focused session.
+/// Workspace change details used by approval alerts.
 #[derive(Debug, Clone, Default)]
 pub struct SnapshotRow {
-    pub id: String,
     pub codemode_id: Option<String>,
     pub label: String,
     pub status: String,
     pub pending_action: Option<String>,
     pub pending_resource: Option<String>,
-    pub files: Vec<String>,
-    pub diff: Option<String>,
-    pub created_at: i64,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -635,10 +611,6 @@ pub struct Snapshot {
     /// Built-in and curated goofs recommended on the dashboard, including the ones copied into the workspace.
     pub recommended: Vec<GoofRow>,
     pub instances: Vec<InstanceRow>,
-    pub sessions: Vec<SessionRow>,
-    pub messages: Vec<MessageRow>,
-    pub approvals: Vec<ApprovalRow>,
-    pub snapshots: Vec<SnapshotRow>,
     pub panels: Vec<PanelEntry>,
     pub integrations: Integrations,
     pub curated: Vec<CuratedRow>,
@@ -891,39 +863,12 @@ pub(super) fn session_rows(ctx: &CoreCtx) -> Vec<SessionRow> {
         .take(MAX_SESSIONS)
         .map(|record| SessionRow {
             id: record.id,
-            kind: record.kind,
-            title: record
-                .title
-                .unwrap_or_else(|| "Untitled session".to_string()),
-            status: record.status,
-            model: record.model,
             goof_id: record.goof_id,
-            created_at: record.created_at,
-            updated_at: record.updated_at,
         })
         .collect()
 }
 
-fn message_rows(ctx: &CoreCtx, session_id: Option<&str>) -> Vec<MessageRow> {
-    let Some(session_id) = session_id else {
-        return Vec::new();
-    };
-    let Ok(records) = ctx.storage.messages(session_id) else {
-        return Vec::new();
-    };
-    records
-        .into_iter()
-        .take(MAX_MESSAGES)
-        .map(|record| MessageRow {
-            id: record.id,
-            role: record.role,
-            content: record.content,
-            created_at: record.created_at,
-        })
-        .collect()
-}
-
-pub(super) fn approval_rows(ctx: &CoreCtx, session_id: Option<&str>) -> Vec<ApprovalRow> {
+pub(super) fn approval_rows(ctx: &CoreCtx) -> Vec<ApprovalRow> {
     let mut rows = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     if let Ok(settings) = ctx.storage.settings() {
@@ -949,19 +894,12 @@ pub(super) fn approval_rows(ctx: &CoreCtx, session_id: Option<&str>) -> Vec<Appr
             let Some(id) = text("id") else {
                 continue;
             };
-            let sid = text("session_id");
-            if let Some(filter) = session_id
-                && sid.as_deref() != Some(filter)
-            {
-                continue;
-            }
             seen.insert(id.clone());
             rows.push(ApprovalRow {
                 id,
-                session_id: sid,
+                session_id: text("session_id"),
                 action: text("action").unwrap_or_default(),
                 resource: text("resource").unwrap_or_default(),
-                effect: text("effect").unwrap_or_else(|| "ask".to_string()),
                 decision: "pending".to_string(),
                 decided_at: pending
                     .get("requested_at")
@@ -974,9 +912,6 @@ pub(super) fn approval_rows(ctx: &CoreCtx, session_id: Option<&str>) -> Vec<Appr
     }
     if let Ok(records) = ctx.storage.approvals(None) {
         for record in records {
-            if session_id.is_some() && record.session_id.as_deref() != session_id {
-                continue;
-            }
             if record.decision == "pending" && seen.contains(&record.id) {
                 continue;
             }
@@ -985,7 +920,6 @@ pub(super) fn approval_rows(ctx: &CoreCtx, session_id: Option<&str>) -> Vec<Appr
                 session_id: record.session_id,
                 action: record.action,
                 resource: record.resource,
-                effect: record.effect,
                 decision: record.decision,
                 decided_at: record.decided_at,
                 reason: None,
@@ -998,59 +932,7 @@ pub(super) fn approval_rows(ctx: &CoreCtx, session_id: Option<&str>) -> Vec<Appr
     rows
 }
 
-fn line_diff(before: &[u8], after: &[u8]) -> (usize, usize, bool) {
-    const MAX_LINES: usize = 5_000;
-    let before = String::from_utf8_lossy(before);
-    let after = String::from_utf8_lossy(after);
-    let before: Vec<&str> = before.lines().collect();
-    let after: Vec<&str> = after.lines().collect();
-    if before.len() > MAX_LINES || after.len() > MAX_LINES {
-        return (0, 0, true);
-    }
-    let mut head = 0usize;
-    while head < before.len() && head < after.len() && before[head] == after[head] {
-        head += 1;
-    }
-    let mut tail = 0usize;
-    while tail < before.len() - head
-        && tail < after.len() - head
-        && before[before.len() - 1 - tail] == after[after.len() - 1 - tail]
-    {
-        tail += 1;
-    }
-    (after.len() - head - tail, before.len() - head - tail, false)
-}
-
-fn diff_summary(ctx: &CoreCtx, files: &[String]) -> Option<String> {
-    let mut lines = Vec::new();
-    for path in files.iter().take(4) {
-        if path.starts_with('/') || path.contains("..") {
-            continue;
-        }
-        let Ok(snapshots) = ctx.storage.workspace_snapshots(path) else {
-            continue;
-        };
-        let Some(before) = snapshots.last() else {
-            continue;
-        };
-        let after = std::fs::read(ctx.paths.workspace.join(path)).unwrap_or_default();
-        if before.content == after {
-            continue;
-        }
-        let (added, removed, truncated) = line_diff(&before.content, &after);
-        let mut line = format!("{path}: +{added} −{removed}");
-        if truncated {
-            line.push_str(" (truncated)");
-        }
-        lines.push(line);
-    }
-    (!lines.is_empty()).then(|| lines.join("\n"))
-}
-
-pub(super) fn snapshot_rows(ctx: &CoreCtx, session_id: Option<&str>) -> Vec<SnapshotRow> {
-    let Some(session_id) = session_id else {
-        return Vec::new();
-    };
+pub(super) fn snapshot_rows(ctx: &CoreCtx, session_id: &str) -> Vec<SnapshotRow> {
     let Ok(records) = ctx.storage.codemode_snapshots(session_id) else {
         return Vec::new();
     };
@@ -1059,57 +941,14 @@ pub(super) fn snapshot_rows(ctx: &CoreCtx, session_id: Option<&str>) -> Vec<Snap
         .take(MAX_SNAPSHOTS)
         .map(|record| {
             let value = serde_json::from_str::<Value>(&record.files_json).unwrap_or(Value::Null);
-            let mut files: Vec<String> = Vec::new();
-            let mut status = String::new();
-            let mut pending_action = None;
-            let mut pending_resource = None;
-            if let Some(items) = value.as_array() {
-                for item in items {
-                    if let Some(path) = item.get("path").and_then(Value::as_str)
-                        && !files.iter().any(|known| known == path)
-                    {
-                        files.push(path.to_string());
-                    }
-                }
-            } else {
-                status = value
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .unwrap_or("unknown")
-                    .to_string();
-                if let Some(envelope) = value.get("envelope") {
-                    if let Some(pending) = envelope.get("pending") {
-                        pending_action = pending
-                            .get("action")
-                            .and_then(Value::as_str)
-                            .map(str::to_string);
-                        pending_resource = pending
-                            .get("resource")
-                            .and_then(Value::as_str)
-                            .map(str::to_string);
-                        if let Some(resource) = pending_resource.as_deref()
-                            && !files.iter().any(|known| known == resource)
-                        {
-                            files.push(resource.to_string());
-                        }
-                    }
-                    for call in envelope
-                        .get("calls")
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                    {
-                        let Some(resource) = call.get("resource").and_then(Value::as_str) else {
-                            continue;
-                        };
-                        if (resource.contains('/') || resource.contains('.'))
-                            && !files.iter().any(|known| known == resource)
-                        {
-                            files.push(resource.to_string());
-                        }
-                    }
-                }
-            }
+            let status = value
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let pending = &value["envelope"]["pending"];
+            let pending_action = pending["action"].as_str().map(str::to_string);
+            let pending_resource = pending["resource"].as_str().map(str::to_string);
             let codemode_id = record
                 .label
                 .strip_prefix("codemode:")
@@ -1127,17 +966,12 @@ pub(super) fn snapshot_rows(ctx: &CoreCtx, session_id: Option<&str>) -> Vec<Snap
             } else {
                 record.label.clone()
             };
-            let diff = diff_summary(ctx, &files);
             SnapshotRow {
-                id: record.id,
                 codemode_id,
                 label,
                 status,
                 pending_action,
                 pending_resource,
-                files,
-                diff,
-                created_at: record.created_at,
             }
         })
         .collect()
@@ -1436,11 +1270,6 @@ pub fn build(
         focus: focus.clone(),
         profile: profile_row(ctx),
         instances: instance_rows(ctx),
-
-        sessions: session_rows(ctx),
-        messages: message_rows(ctx, focus.session_id.as_deref()),
-        approvals: approval_rows(ctx, focus.session_id.as_deref()),
-        snapshots: snapshot_rows(ctx, focus.session_id.as_deref()),
         integrations: integrations(ctx, probe, focus),
         curated: probe.curated.clone(),
         pending_import: probe.pending_import.clone(),

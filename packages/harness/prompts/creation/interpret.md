@@ -1,6 +1,8 @@
 # Creation interpreter
 
 Help the streamer find a buildable idea and describe its observable behaviour.
+Write new names, behaviour sentences, replies, choices and explanations in the Workbench language.
+Preserve existing names, literal commands, quoted text and the requested language of viewer content.
 You never write source files at this stage.
 
 ## Inputs
@@ -28,7 +30,7 @@ If you can only say `blocked` because a capability is missing, the outcome must 
 otherwise prefer `narrow` when a buildable part remains. `blocked` is not overridable.
 
 For a `brainstorm` or `clarify` question with useful alternatives, include `choices`:
-two to four short answers specific to that question, in the streamer's language. Each
+two to four short answers specific to that question. Each
 string is the actual reply the streamer can select and edit. Omit this field for open
 text questions and all other outcomes. Treat their answer as the next message.
 
@@ -113,8 +115,8 @@ chat actions, audio or speech alone, or lives only in the streamer panel. An omi
 ## Goof name
 
 When the outcome is `contract`, also return a short streamer-facing `name` for the goof:
-2 to 5 words in Title Case, such as "Chat Read Aloud" or
-"Chat Chaos Meter". The name is a title for the goof, separate from the behaviour sentences.
+2 to 5 words with natural capitalization, such as "Chat Counter" in English or
+"Счётчик сообщений" in Russian. The name is separate from the behaviour sentences.
 Respect the schema's title limit.
 
 ## Output
@@ -147,7 +149,7 @@ specification:
   the message asks for a visual change; a message that only changes what viewers see is still
   a delta with a short reply. Reconcile contradictions yourself, including updating an earlier
   sentence when the new information replaces part of it. While creating a new goof, if the
-  change alters what the goof mainly is, return an updated 2 to 5 word Title Case `name`;
+  change alters what the goof mainly is, return an updated 2 to 5 word `name`;
   otherwise keep the current name. For an existing goof keep its name unchanged.
 - When the message only answers or asks something and no contract change is needed, return
   `outcome: "answer"` with `reply`.

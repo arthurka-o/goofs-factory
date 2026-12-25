@@ -54,7 +54,7 @@ pub struct InterpretAnswer {
     )]
     #[schemars(skip)]
     pub choices: Vec<String>,
-    /// Short Title Case goof name for contract.
+    /// Short goof name for contract.
     #[serde(default)]
     pub name: String,
     /// Why narrow or blocked; empty for contract.
@@ -128,7 +128,7 @@ pub struct RevisionAnswer {
     #[serde(default)]
     #[schemars(!default)]
     pub outcome: String,
-    /// Updated Title Case goof name during creation review when the main purpose changes.
+    /// Updated goof name during creation review when the main purpose changes.
     #[serde(default)]
     pub name: String,
     /// Short plain-language reply for answer or delta.

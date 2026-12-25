@@ -1360,7 +1360,15 @@ impl CreationService {
         let mut retries = 0u32;
         let mut continuations = 0u32;
         let mut attempt_number = 0u32;
-        let mut current_prompt = prompt;
+        let mut current_prompt = if kind == CreationModelKind::Acceptance {
+            prompt
+        } else {
+            let language = match self.storage().setting(crate::core::UI_LANGUAGE)?.as_deref() {
+                Some("ru") => "Russian",
+                _ => "English",
+            };
+            format!("Workbench language: {language}.\n\n{prompt}")
+        };
         loop {
             let meter = self.load_meter(job_id)?;
             if meter.calls >= MAX_JOB_CALLS || meter.units >= MAX_JOB_UNITS {
@@ -2836,7 +2844,7 @@ fn review_prompt(
         serde_json::to_string_pretty(&bindings_metadata()).unwrap_or_default(),
         serde_json::to_string_pretty(tts).unwrap_or_default(),
         if allow_name {
-            "If the change alters what the new goof mainly is, include an updated 2 to 5 word Title Case name; otherwise keep the current name."
+            "If the change alters what the new goof mainly is, include an updated 2 to 5 word name; otherwise keep the current name."
         } else {
             "This is an existing goof. Do not change its name."
         }

@@ -1288,7 +1288,9 @@ async function caseTargetRevision() {
       const view = await history("answer in History: " + language, texts =>
         texts.includes(label) && texts.includes(answered.result.reply) && texts.includes(title));
       assert(view.texts.includes(language === "ru" ? "НЕДАВНИЕ ЗАДАЧИ" : "RECENT WORK") &&
-        view.texts.includes(language === "ru" ? "СЕАНСЫ АГЕНТА" : "AGENT SESSIONS"), "populated history has both headings: " + language);
+        !view.texts.some(t => /^(AGENT SESSIONS|СЕАНСЫ АГЕНТА|TRANSCRIPT|СТЕНОГРАММА)$/.test(t)) &&
+        !view.elements.some(e => /^(Open session:|Открыть сеанс:)/.test(e.name)),
+        "history shows recent work without agent sessions: " + language);
       assert(view.elements.some(e => e.role === "button" && e.name === (language === "ru" ? "Открыть гуф" : "Open goof")),
         "an answer keeps the previous version reachable: " + language);
       assert(!view.texts.some(t => /^(Installed\.|Установлено\.|Your goof is ready|Ваш гуф готов)/.test(t)),
@@ -1785,11 +1787,52 @@ async function caseCreationNarrowLayout() {
   );
 }
 
+async function caseRussianDelivery() {
+  const name = "Счётчик сообщений";
+  const behavior = "Когда зритель пишет в чат, счётчик на экране увеличивается на один.";
+  const contract = contractAnswer([{ text: behavior, outward: false }], name);
+  const summary = "Send a message to see the counter increase.";
+  const caveat = "The overlay preview is a static capture.";
+  await withDesktop(
+    {
+      interpret: [{ ...contract, viewerOverlay: true, expectPrompt: ["Workbench language: Russian."] }],
+      acceptance: [{ source: TWO_CHAT_TEST }],
+    },
+    [{ tool_calls: [
+      { tool: "write_file", path: "logic.ts", content: FIXED_LOGIC },
+      { tool: "write_file", path: "view.tsx", content: 'export default function View({ state }: { state: { score: number } }) { return <div style={{ color: "#ffffff" }}>Чат {state.score}</div>; }' },
+      { tool: "finish", summary, caveats: [caveat] },
+    ] }],
+    async desktop => {
+      await desktop.rpc("settings.set", { key: "ui.language", value: "ru" });
+      const { id } = await desktop.rpc("creation.start", { description: "Хочу счётчик сообщений на экране." });
+      await waitStage(desktop, id, "awaiting_contract");
+      await desktop.rpc("ui.start");
+      await desktop.rpc("ui.resize", { width: 1280, height: 800 });
+      await desktop.rpc("ui.click", { target: "Мастерская" });
+      const screen = label => waitFor(async () => {
+        const { texts } = await desktop.rpc("ui.snapshot", { waitMs: 80 });
+        return texts.includes(label) ? texts : null;
+      }, { timeout: 10000, label });
+      const review = await screen("Одобрить и собрать");
+      assert(review.includes("Этот гуф добавляет оверлей для зрителей. После запуска выберите источник OBS в Студии или разместите оверлей вручную."),
+        "review only explains how to position the overlay");
+      await desktop.rpc("ui.click", { target: "Одобрить и собрать" });
+      const done = await waitStage(desktop, id, "done", 60000);
+      assert(done.result.summary === summary && done.result.caveats.includes(caveat), "diagnostics keep the builder notes");
+      const delivered = await screen("Ваш гуф готов");
+      assert(delivered.includes(name) && delivered.includes(behavior) && delivered.includes("Открыть гуф"),
+        "delivery keeps the approved Russian wording and the way into Studio");
+      assert(!delivered.includes(summary) && !delivered.includes(caveat), "delivery omits technical notes");
+    }
+  );
+}
+
 async function caseCreationUi() {
   await withDesktop(
     {
       interpret: [
-        { ...contractAnswer(), delayMs: 2500 },
+        { ...contractAnswer(), delayMs: 2500, expectPrompt: ["Workbench language: English."] },
         {
           outcome: "delta",
           name: "Wrong Rename",
@@ -1864,7 +1907,7 @@ async function caseCreationUi() {
       await desktop.rpc("ui.click", { target: "Workbench" });
       const empty = await waitUi(s => s.screen === "Workbench" && s.texts.includes("Describe your idea on the Dashboard, then review and approve it here."), "empty Workbench");
       assertEqual(buttons(empty, "New goof").length, 1, "empty Workbench offers one way to start");
-      assert(!empty.texts.includes("RECENT WORK") && !empty.texts.includes("AGENT SESSIONS"), "empty history stays hidden");
+      assert(!empty.texts.includes("RECENT WORK"), "empty history stays hidden");
       await desktop.rpc("ui.click", { target: "role:button:New goof" });
       await waitUi(s => s.screen === "Dashboard", "New goof opens the Dashboard composer");
       await desktop.rpc("ui.setInput", { key: "dashboard.prompt", value: "chats raise the score" });
@@ -1889,7 +1932,7 @@ async function caseCreationUi() {
       const job = review.creation.find((item) => item.mode === "create");
       assert(job.items.length === 1 && job.items[0].text === PROMPT_ITEM, "the creation UI shows the interpreted behaviour");
       assert(review.texts.includes("Check what your goof will do") && review.texts.includes(PROMPT_ITEM), "review shows the proposed behavior");
-      assert(!review.texts.includes("Creating your goof") && !review.texts.includes("AGENT SESSIONS"), "review hides build progress and empty sessions");
+      assert(!review.texts.includes("Creating your goof"), "review hides build progress");
       assert(buttons(review, "Approve & build").length === 1 && !buttons(review, "Update goof").length, "an untouched review offers only approval as its submit action");
       assert(job.viewerOverlay === false && review.texts.includes("Viewers won’t see an overlay."), "review explains a nonvisual goof before approval");
       assert(!review.texts.includes("Continue review"), "review reuses the Workbench detail instead of a separate screen");
@@ -1957,6 +2000,8 @@ async function caseCreationUi() {
       const doneJob = done.creation.find((item) => item.id === job.id);
       assert(doneJob.items[0].text === "When someone chats or cheers, the goof raises its score.", "approving builds the updated contract");
       assert(done.texts.includes("Your goof is ready"), "the creation UI shows the delivered goof");
+      assert(done.texts.includes(doneJob.items[0].text) && !done.texts.includes("built the counter"),
+        "delivery shows the approved behaviour rather than the builder's notes");
       assertEqual(buttons(done, "Open goof").length, 1, "delivery offers a single route into Studio");
       assert(buttons(done, "Back to Dashboard").length === 1, "delivery keeps the return path");
       const namedManifest = JSON.parse(readFileSync(join(desktop.profile, "workspace", "goofs", "chats-raise-the-score", "goof.json"), "utf8"));
@@ -2225,4 +2270,5 @@ export default async function run() {
   await caseManualBingoControl();
   await caseCreationNarrowLayout();
   await caseCreationUi();
+  await caseRussianDelivery();
 }

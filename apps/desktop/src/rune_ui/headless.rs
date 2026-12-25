@@ -193,8 +193,6 @@ pub fn start(
                                 state.composer.text = value;
                             } else if key == "dashboard.prompt" || key == "dashboard_prompt" {
                                 state.dashboard_prompt.text = value;
-                            } else if key == "customize.rename" {
-                                state.rename_title.text = value;
                             } else if key == "palette" || key == "palette.query" {
                                 state.palette_query.text = value;
                                 state.palette_selected = 0;
@@ -554,11 +552,7 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
                 "downloadUrl": model.download_url,
             })).collect::<Vec<_>>(),
         },
-        "sidePane": ui.side_pane,
-        "sessionSearch": ui.input_text("customize.sessionSearch"),
-        "renameTitle": ui.rename_title.text,
         "focus": {
-            "sessionId": ui.focus.session_id,
             "goofId": ui.focus.goof_id,
             "instanceId": ui.focus.instance_id,
             "creationId": ui.focus.creation_id,
@@ -632,12 +626,6 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
             "description": alert.description,
             "actions": alert.actions.iter().map(|action| action.label()).collect::<Vec<_>>(),
             "links": alert.links.iter().map(|link| link.label()).collect::<Vec<_>>(),
-        })).collect::<Vec<_>>(),
-        "sessions": ui.snapshot.sessions.iter().map(|session| json!({
-            "id": session.id,
-            "title": session.title,
-            "kind": session.kind,
-            "status": session.status,
         })).collect::<Vec<_>>(),
         "creation": creation_rows,
         "account": {

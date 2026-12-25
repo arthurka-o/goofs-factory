@@ -18,6 +18,7 @@ use crate::storage::{Storage, now_ms};
 pub const SERVICE_FILE_NAME: &str = "service.json";
 /// Name of the database file inside a profile.
 pub const DATABASE_FILE_NAME: &str = "goofs.db";
+pub const UI_LANGUAGE: &str = "ui.language";
 /// Range the loopback port is drawn from.
 pub const PORT_RANGE: (u16, u16) = (41000, 41999);
 

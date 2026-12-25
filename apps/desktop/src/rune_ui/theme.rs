@@ -23,14 +23,6 @@ pub const ROW_RADIUS: f32 = 6.0;
 pub const DIALOG_RADIUS: f32 = 12.0;
 pub const COMPOSER_RADIUS: f32 = 10.0;
 pub const RAIL_W: f32 = 256.0;
-/// Width of the session text column.
-pub const SESSION_W: f32 = 696.0;
-pub const SESSION_SIDE: f32 = 24.0;
-/// Width of the composer dock, twelve points wider on each side than the text column.
-pub const DOCK_W: f32 = 720.0;
-pub const DOCK_INSET: f32 = 12.0;
-pub const SIDE_PANE_MIN_W: f32 = 320.0;
-pub const BUBBLE_MAX_W: f32 = 570.5;
 pub const GRID_MAX_W: f32 = 1056.0;
 pub const PALETTE_W: f32 = 680.0;
 pub const PALETTE_H: f32 = 600.0;
