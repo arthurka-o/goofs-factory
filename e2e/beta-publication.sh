@@ -47,9 +47,17 @@ git() {
   case "$1" in
     merge-base) return 0 ;;
     rev-parse) if [[ $2 == v0.3.6* ]]; then echo old; else echo abc123; fi ;;
-    rev-list) echo 4 ;;
+    rev-list)
+      if [[ $3 == --count ]]; then echo 4; return; fi
+      [[ $5 == refs/remotes/origin/desktop-updates ]] || return 1
+      if grep -q "${4#--grep=}" "$RUNNER_TEMP/subject"; then echo selected; fi ;;
     ls-tree) if [[ $3 == v0.3.7 ]]; then echo scripts/dev-feed.sh; fi ;;
-    show) cat "$RUNNER_TEMP/live" ;;
+    show)
+      case "$2" in
+        refs/remotes/origin/desktop-updates:beta.json) cat "$RUNNER_TEMP/live" ;;
+        selected:*) cat "$RUNNER_TEMP/${2#selected:}" ;;
+        *) return 1 ;;
+      esac ;;
     *) return 1 ;;
   esac
 }
@@ -61,7 +69,7 @@ gh() {
     "release view")
       if [[ $3 == --json ]]; then cat "$dir/stable"; return; fi
       jq -n --argjson draft "$(cat "$dir/draft")" --argjson assets "$(cat "$dir/metadata")" \
-        '{isDraft:$draft, isPrerelease:true, targetCommitish:"abc123", assets:$assets}' ;;
+        '{isDraft:$draft, isPrerelease:true, targetCommitish:"abc123", publishedAt:"2026-01-01T12:00:00Z", assets:$assets}' ;;
     "release download") cp "$dir/assets/$5" "$7" ;;
     "api repos/sample/goofs/releases/generate-notes")
       [[ " $* " == *' tag_name=v0.3.7 '* && " $* " == *' target_commitish=abc123 '* ]] || return 1
@@ -70,7 +78,7 @@ gh() {
     "release create"|"release upload")
       for file in Goofs-Factory-Beta.{exe,AppImage,bin} beta.json changelog.json SHA256SUMS; do
         jq -n --arg name "$file" --arg digest "sha256:$(sha256sum "$file" | cut -d' ' -f1)" \
-          --argjson size "$(stat -c%s "$file")" '{name:$name,digest:$digest,size:$size}'
+          --argjson size "$(stat -c%s "$file")" '{name:$name,digest:$digest,size:$size,updatedAt:"2026-01-01T11:59:59Z"}'
       done | jq -s . > "$dir/metadata" ;;
     "release edit")
       if [[ "$*" == *--draft=false* ]]; then
@@ -82,14 +90,17 @@ gh() {
       if [[ -s $dir/live ]]; then echo old; fi ;;
     "api repos/sample/goofs/contents/beta.json?ref=old") cat "$dir/live" ;;
     "api repos/sample/goofs/git/trees")
-      jq -jr '.tree[0].content' > "$dir/tree"
+      cat > "$dir/tree"
       echo tree ;;
     "api repos/sample/goofs/git/commits")
-      jq -e '.tree == "tree" and (.parents == [] or .parents == ["old"])' >/dev/null || return 1
+      jq -er 'select(.tree == "tree" and (.parents == [] or .parents == ["old"])) | .message' > "$dir/subject" || return 1
       echo commit ;;
     "api repos/sample/goofs/git/refs"|"api -X")
       [[ "$*" == *'sha=commit'* ]] || return 1
-      cp "$dir/tree" "$dir/live" ;;
+      for path in beta.json assets.json; do
+        jq -jer --arg path "$path" '.tree[] | select(.path == $path) | .content' "$dir/tree" > "$dir/$path" || return 1
+      done
+      cp "$dir/beta.json" "$dir/live" ;;
     *) return 1 ;;
   esac
 }
@@ -133,7 +144,12 @@ echo '{"sequence":7}' > live
 ACTION=dev bash scripts/beta-version.sh
 grep -qx 'sync=v0.3.7' output
 cp metadata verified
-jq 'map(if .name == "Goofs-Factory-Beta.bin" then .digest = "changed" else . end)' verified > metadata
+draft=$(gh release view v0.3.7 --json targetCommitish,assets)
+jq 'map(if .name == "Goofs-Factory-Beta.exe" then .size += 1 else . end)' verified > metadata
+if bash scripts/dev-feed.sh v0.3.7 "$draft"; then exit 1; fi
+jq 'map(if .name == "Goofs-Factory-Beta.bin" then .digest = ("sha256:" + ("a" * 64)) else . end)' verified > metadata
+if bash scripts/dev-feed.sh v0.3.7; then exit 1; fi
+jq 'map(if .name == "Goofs-Factory-Beta.exe" then .updatedAt = "2026-01-01T12:01:00Z" else . end)' verified > metadata
 if bash scripts/dev-feed.sh v0.3.7; then exit 1; fi
 grep -qx '{"sequence":7}' live
 cp verified metadata
@@ -145,8 +161,30 @@ if bash scripts/dev-feed.sh v0.3.7; then exit 1; fi
 # Promote a tested build behind dev. Only the release metadata and the stable PR range change.
 echo v0.3.5 > stable
 echo v0.3.8 > newest
+cp live ahead
+reject_promotion() {
+  : > calls
+  if bash scripts/publish-beta.sh promote v0.3.7 > rejection 2>&1; then exit 1; fi
+  grep -Eq 'does not match the recorded dev build|Missing dev feed record' rejection || { cat rejection; exit 1; }
+  if grep -Eq 'release (create|upload|edit)|/git/' calls; then exit 1; fi
+  cmp live ahead
+}
+for file in Goofs-Factory-Beta.{bin,AppImage,exe} beta.json changelog.json SHA256SUMS; do
+  jq --arg file "$file" 'map(if .name == $file then .digest = ("sha256:" + ("a" * 64)) else . end)' verified > metadata
+  reject_promotion
+done
+jq 'map(if .name == "Goofs-Factory-Beta.bin" then .size += 1 else . end)' verified > metadata
+reject_promotion
+jq 'reverse' verified > metadata
+jq '.sequence = 10' beta.json > assets/beta.json
+reject_promotion
+cp beta.json assets/beta.json
+echo 'chore(updates): publish v0.3.70' > subject
+reject_promotion
+echo 'chore(updates): publish v0.3.7' > subject
 : > calls
 bash scripts/publish-beta.sh promote v0.3.7
+cmp live ahead
 grep -q 'previous_tag_name=v0.3.5' calls
 grep -q 'release edit v0.3.7 --prerelease=false --latest' calls
 grep -q 'Fewer restarts' release-notes.md
