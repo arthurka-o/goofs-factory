@@ -58,7 +58,7 @@ export async function exerciseStudio({ desktop, basePrompt, revisionPrompt, chec
 
   await rpc("ui.start");
   await screen("dashboard", s => s.screen === "Dashboard");
-  const baseId = await submit("create", "dashboard.prompt", basePrompt, "Build it");
+  const baseId = await submit("create", "dashboard.prompt", basePrompt, "Send idea");
   const base = await approve(baseId, "Approve & build", "base.delivered");
   const { goofId } = base.result;
   const installed = async () => (await rpc("goofs.list")).goofs.find(row => row.id === goofId);

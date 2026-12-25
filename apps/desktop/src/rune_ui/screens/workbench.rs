@@ -9,7 +9,8 @@ use crate::rune_ui::app::page_header;
 use crate::rune_ui::model::{CreationRow, SessionRow};
 use crate::rune_ui::theme::{BUBBLE, Pal, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
-    Clickable, badge, button, divider, empty, neutral_button, section, status_dot, titled_card,
+    Clickable, badge, button, divider, empty, empty_action, neutral_button, section, status_dot,
+    titled_card,
 };
 use crate::rune_ui::{Layout, Screen, Ui};
 
@@ -61,18 +62,26 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
     let mut sessions: Vec<&SessionRow> = state.snapshot.sessions.iter().collect();
     sessions.sort_by_key(|session| std::cmp::Reverse(session.updated_at));
 
-    let selected = selected_key(state, &jobs, &sessions);
+    let Some(selected) = selected_key(state, &jobs, &sessions) else {
+        return col()
+            .w_full()
+            .h_full()
+            .min_w(0.)
+            .child(page_header(pal, tr("Workbench"), "", vec![]))
+            .child(empty_action(
+                pal,
+                tr("Describe your idea on the Dashboard, then review and approve it here."),
+                button(pal, tr("New goof")).on_press(Ui::new_goof),
+            ));
+    };
     let header = page_header(
         pal,
         tr("Workbench"),
-        &message(
-            "{} work items and {} sessions saved in this profile",
-            &[&jobs.len(), &sessions.len()],
-        ),
-        vec![button(pal, tr("New goof")).on_press(|s: &mut Ui| s.goto(Screen::Dashboard))],
+        "",
+        vec![neutral_button(pal, tr("New goof")).on_press(Ui::new_goof)],
     );
-    let history = history_list(state, pal, &jobs, &sessions, selected.as_deref());
-    let detail = detail_pane(state, pal, &jobs, &sessions, selected.as_deref());
+    let history = history_list(state, pal, &jobs, &sessions, &selected);
+    let detail = detail_pane(state, pal, &jobs, &sessions, &selected);
     let body = if layout.narrow() {
         col()
             .w_full()
@@ -129,7 +138,7 @@ fn history_list(
     pal: &Pal,
     jobs: &[&CreationRow],
     sessions: &[&SessionRow],
-    selected: Option<&str>,
+    selected: &str,
 ) -> El {
     let mut out = col()
         .w_full()
@@ -141,17 +150,12 @@ fn history_list(
         .fill(pal.layer1)
         .border(1.0, pal.border_muted)
         .scroll(rune::ScrollSpec::default());
-    out = out.child(section(pal, tr("RECENT WORK")));
-    if jobs.is_empty() {
-        out = out.child(
-            text(tr("Nothing has been started yet."))
-                .font(UI_SMALL)
-                .color(pal.text_muted),
-        );
+    if !jobs.is_empty() {
+        out = out.child(section(pal, tr("RECENT WORK")));
     }
     for job in jobs {
         let key = format!("creation:{}", job.id);
-        let is_selected = selected == Some(key.as_str());
+        let is_selected = selected == key;
         let generated = job
             .name
             .as_deref()
@@ -214,22 +218,15 @@ fn history_list(
             .on_press(move |s: &mut Ui| s.workbench_select_job(&id));
         out = out.child(row);
     }
-    out = out
-        .child(divider(pal))
-        .child(section(pal, tr("AGENT SESSIONS")));
-    if sessions.is_empty() {
-        out = out.child(
-            text(tr(
-                "Build sessions appear here after a goof is created or changed.",
-            ))
-            .font(UI_SMALL)
-            .color(pal.text_muted)
-            .wrap(),
-        );
+    if !sessions.is_empty() {
+        if !jobs.is_empty() {
+            out = out.child(divider(pal));
+        }
+        out = out.child(section(pal, tr("AGENT SESSIONS")));
     }
     for session in sessions {
         let key = format!("session:{}", session.id);
-        let is_selected = selected == Some(key.as_str());
+        let is_selected = selected == key;
         let title = snippet(&session.title, 48);
         let display = if title.is_empty() {
             tr("Untitled session").to_string()
@@ -291,25 +288,18 @@ fn detail_pane(
     pal: &Pal,
     jobs: &[&CreationRow],
     sessions: &[&SessionRow],
-    selected: Option<&str>,
+    selected: &str,
 ) -> El {
-    let content = if let Some(key) = selected {
-        if let Some(id) = key.strip_prefix("creation:")
-            && let Some(job) = jobs.iter().find(|job| job.id == id)
-        {
-            super::customize::detail(state, pal, job)
-        } else if let Some(id) = key.strip_prefix("session:")
-            && let Some(session) = sessions.iter().find(|session| session.id == id)
-        {
-            session_detail(state, pal, session)
-        } else {
-            empty(pal, tr("That item is no longer available."))
-        }
+    let content = if let Some(id) = selected.strip_prefix("creation:")
+        && let Some(job) = jobs.iter().find(|job| job.id == id)
+    {
+        super::customize::detail(state, pal, job)
+    } else if let Some(id) = selected.strip_prefix("session:")
+        && let Some(session) = sessions.iter().find(|session| session.id == id)
+    {
+        session_detail(state, pal, session)
     } else {
-        empty(
-            pal,
-            tr("Nothing in the Workbench yet. Ask for a goof on the Dashboard."),
-        )
+        empty(pal, tr("That item is no longer available."))
     };
     col()
         .w_full()

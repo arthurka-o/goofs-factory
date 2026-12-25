@@ -232,7 +232,7 @@ impl IconName {
             (IconName::Stop, &["Stop"]),
             (IconName::External, &["Open overlay"]),
             (IconName::Eye, &["Open preview"]),
-            (IconName::ArrowUp, &["Build it"]),
+            (IconName::ArrowUp, &["Send idea"]),
             (IconName::Copy, &["Copy URL"]),
             (IconName::Copy, &["edit a copy"]),
             (IconName::Check, &["Validate"]),

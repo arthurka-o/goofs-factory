@@ -41,7 +41,7 @@ export default async function run() {
       (await desktop.rpc("creation.events", { jobId: id })).events.map((event) => event.kind);
 
     await desktop.rpc("ui.setInput", { key: "dashboard.prompt", value: PROMPT });
-    await desktop.rpc("ui.click", { target: "Build it" });
+    await desktop.rpc("ui.click", { target: "Send idea" });
     const pitched = await waitUi(
       (snap) =>
         snap.screen === "Workbench" &&
@@ -77,9 +77,9 @@ export default async function run() {
     assert(hasButton(review, "Every message") && hasButton(review, "Use a command"), "review offers participation choices");
     await desktop.rpc("ui.click", { target: "role:button:Use a command" });
     const draft = await waitUi(s => hasText(s, "Send your edits"), "edit the trigger before approval");
-    assert(!hasButton(draft, "Approve & build"), "a draft cannot approve the previous trigger");
+    assert(hasButton(draft, "Update goof") && !hasButton(draft, "Approve & build"), "a suggested trigger creates an editable draft and blocks approval");
     await desktop.rpc("ui.setInput", { key: feedbackKey, value: "" });
-    await waitUi(s => hasButton(s, "Approve & build"), "discarding the draft preserves the chosen rule");
+    await waitUi(s => hasButton(s, "Approve & build") && !hasButton(s, "Update goof"), "discarding the draft restores approval alone");
 
     const planned = await desktop.rpc("creation.get", { jobId });
     assertEqual(planned.result.review.map(m => m.text), [PROMPT, FIRST_REPLY, PICK, SECOND_REPLY, DECISION],

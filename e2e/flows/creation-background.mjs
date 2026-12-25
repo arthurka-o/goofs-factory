@@ -13,6 +13,7 @@ export default async function run() {
   const profile = tempDir("goofs-e2e-creation-background-");
   const desktop = await startDesktop({ profile, env: scoreBuildScripts(profile, BUILD_DELAY_MS) });
   try {
+    await desktop.rpc("agent.session.create", { kind: "app", title: "Planning" });
     await desktop.rpc("ui.start");
     const initial = await desktop.rpc("ui.resize", { width: 1280, height: 800 });
     assert(initial.screen === "Dashboard", "the headless Rune UI starts on the Dashboard");
@@ -28,8 +29,16 @@ export default async function run() {
     const eventKinds = async (id) =>
       (await desktop.rpc("creation.events", { jobId: id })).events.map((event) => event.kind);
 
+    await desktop.rpc("ui.click", { target: "Workbench" });
+    const sessions = await waitUi(s => s.screen === "Workbench" && s.texts.includes("AGENT SESSIONS"), "session-only history");
+    assert(!sessions.texts.includes("RECENT WORK") && sessions.texts.includes("Agent session"), "a saved session has a detail pane without a creation job");
+    await desktop.rpc("ui.click", { target: "role:button:Open session: Planning" });
+    await waitUi(s => s.texts.includes("TRANSCRIPT"), "the saved session opens its transcript");
+    await desktop.rpc("ui.click", { target: "New goof" });
+    await waitUi(s => s.screen === "Dashboard", "New goof remains available with saved sessions");
+
     await desktop.rpc("ui.setInput", { key: "dashboard.prompt", value: PROMPT });
-    await desktop.rpc("ui.click", { target: "Build it" });
+    await desktop.rpc("ui.click", { target: "Send idea" });
     const review = await waitUi(
       (snap) => snap.screen === "Workbench" &&
         (snap.creation || []).some((row) => row.mode === "create" && row.stage === "awaiting_contract"),

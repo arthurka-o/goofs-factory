@@ -118,8 +118,29 @@ export default async function run() {
     assert(libraryRow && libraryRow.path && Array.isArray(libraryRow.rect) && libraryRow.focusable === true && libraryRow.disabled === false, "element rows carry stable selectors, roles and state");
     assert(loaded.a11y && Array.isArray(loaded.a11y.issues) && loaded.a11y.issues.length === 0, "the snapshot carries a clean structured a11y audit");
     assert(loaded.texts.join("\n").includes("Goofs Factory") && loaded.texts.join("\n").includes("Library"), "the Rune runtime renders the window chrome and sidebar");
-    assert(loaded.texts.join("\n").includes("Hello! Ask me to create something for you"), "the dashboard shows the turtle hero prompt");
+    assert(loaded.texts.includes("What should happen on stream?") && loaded.texts.includes("Send idea") &&
+      loaded.elements.some(e => e.key === "dashboard-build" && e.name === "Send idea" && e.disabled), "the composer names its action and waits for an idea");
+    assert(loaded.texts.includes("Try an example in private") && !loaded.texts.includes("Your goofs"),
+      "a fresh dashboard offers private examples directly below the composer");
     assertA11y(loaded, "Dashboard");
+    const draft = await desktop.rpc("ui.setInput", { key: "dashboard.prompt", value: "Launch fireworks for !boom" });
+    assert(draft.elements.some(e => e.role === "button" && e.name === "Send idea" && !e.disabled), "typing enables Send idea");
+    await desktop.rpc("ui.setInput", { key: "dashboard.prompt", value: "" });
+    const compact = await desktop.rpc("ui.resize", { width: 900, height: 700 });
+    const tomato = compact.elements.find(e => e.text === "Tomato Throw");
+    assert(tomato && tomato.visible[3] >= tomato.rect[3] - 0.5, "the third example title fits at 900 × 700");
+    await desktop.rpc("ui.resize", { width: 1280, height: 800 });
+
+    const freshLibrary = await clickWait("role:button:Library", s => s.screen === "Library", "fresh Library");
+    assert([loaded, freshLibrary].every(s => s.texts.includes("Bundled") && !s.texts.includes("Created")),
+      "both screens identify bundled examples before the first creation");
+    await clickWait("role:button:Dashboard", s => s.screen === "Dashboard", "return to examples");
+    await clickWait("role:button:Open Chat Chaos Meter", s => s.rehearsal?.messages === 0 && s.texts.includes("Send example"), "open private example", 20000);
+    const tried = await clickWait("role:button:Send example", s => s.rehearsal?.messages === 1, "send a private example");
+    assert(tried.instances.length === 0 && tried.creation.length === 0, "trying a bundled goof needs no live instance or creation job");
+    await clickWait("role:button:More options", s => s.texts.includes("End rehearsal"), "rehearsal controls");
+    await clickWait("role:button:End rehearsal", s => !s.rehearsal, "end the private example");
+    await clickWait("role:button:Dashboard", s => s.screen === "Dashboard", "return from rehearsal");
 
     const created = await desktop.rpc("instances.create", { goofId: "chat-chaos-meter", id: "ui-ccm", name: "Live Meter" });
     await desktop.rpc("instances.start", { instanceId: created.id });
@@ -130,6 +151,9 @@ export default async function run() {
     }, "Rune UI realtime instance state");
     assert(live.instances.find((row) => row.id === "ui-ccm").state.commands === 1, "the Rune UI reflects runtime events through the bridge");
     assert(live.texts.includes("LIVE") && live.texts.includes("Live Meter"), "the sidebar lists the live instance in a LIVE section");
+
+    assert(live.texts.includes("Running") && !live.texts.includes("Try an example in private"),
+      "the dashboard marks a running example and drops the private rehearsal promise");
 
     await desktop.rpc("goofs.edit", { goofId: "chat-chaos-meter" });
     const compiledPanel = await desktop.rpc("panel.compile", { goofId: "chat-chaos-meter" });
@@ -264,9 +288,12 @@ export default async function run() {
     assert(russian.elements.some(e => e.role === "button" && e.name === "Главная"), "navigation has Russian accessible names");
     const workspace = await clickWait("Рабочая область", s => s.texts.includes("тест"), "Russian workspace mode");
     assert(!workspace.texts.includes("test"), "the test-mode badge is translated");
-    const workbench = await clickWait("Мастерская", s => s.texts.includes("НЕДАВНИЕ ЗАДАЧИ"), "Russian workbench");
-    assert(workbench.texts.includes("СЕАНСЫ АГЕНТА"), "session heading is translated");
-    const dashboard = await clickWait("Главная", s => s.texts.includes("Привет! Какой гуф создадим?"), "Russian dashboard");
+    const workbench = await clickWait("Мастерская", s => s.texts.includes("Опишите идею на Главной, а здесь проверьте и одобрите план сборки."), "Russian empty Workbench");
+    assertEqual(workbench.elements.filter(e => e.role === "button" && e.name === "Новый гуф").length, 1, "one translated New goof action");
+    assert(!workbench.texts.includes("НЕДАВНИЕ ЗАДАЧИ") && !workbench.texts.includes("СЕАНСЫ АГЕНТА"), "empty history sections stay hidden in Russian");
+    const dashboard = await clickWait("Главная", s => s.texts.includes("Что устроим на стриме?"), "Russian dashboard");
+    assert(dashboard.texts.includes("Отправить идею") && dashboard.elements.some(e => e.key === "dashboard-build" && e.name === "Отправить идею") &&
+      dashboard.texts.includes("Встроенный"), "the composer label, accessible name and example badges are translated");
     assert(dashboard.texts.includes("Chat Chaos Meter") && dashboard.texts.some(t => t.startsWith("Команды в чате")), "bundled goofs keep names and translate descriptions");
     await desktop.rpc("ui.key", { key: "cmd+p" });
     await waitSnapshot(s => s.palette, "Russian palette opens");
@@ -401,7 +428,10 @@ export default async function run() {
       await desktop.rpc("ui.key", { key: "Enter" });
       return waitSnapshot((snap) => snap.screen === screen && snap.palette === false ? snap : null, "palette navigates to " + label, timeout);
     };
-    for (const page of ["Dashboard", "Workbench", "Library", "Goof Studio", "Settings"]) {
+    const saved = await paletteGo("Go to Dashboard", "Dashboard");
+    assert(saved.texts.includes("Your goofs") && saved.texts.includes("2 goofs") && saved.texts.includes("UI Imported Goof"),
+      "the dashboard counts the edited goof and imported goof separately from bundled examples");
+    for (const page of ["Workbench", "Library", "Goof Studio", "Settings"]) {
       await paletteGo("Go to " + page, page);
     }
 
@@ -439,7 +469,7 @@ export default async function run() {
         await desktop.rpc("ui.key", { key: "Enter" });
       }
       return settledSnapshot(label + " at " + width + "x700", (current) => {
-        const workbenchContent = expected !== "Workbench" || current.texts.includes("Nothing in the Workbench yet. Ask for a goof on the Dashboard.") || current.elements.some((element) => element.role === "heading" && element.name === "Workbench");
+        const workbenchContent = expected !== "Workbench" || current.elements.some((element) => element.role === "heading" && element.name === "Workbench");
         return current.screen === expected && current.palette === false && workbenchContent;
       });
     };
