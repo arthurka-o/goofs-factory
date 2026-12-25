@@ -12,6 +12,8 @@ jobs:
     timeout-minutes: 90
     env:
       CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_TARGET: x86_64-pc-windows-msvc
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
     steps:
       - name: Enable long checkout paths
         run: git config --global core.longpaths true
@@ -36,7 +38,7 @@ jobs:
       - name: Build native Windows desktop
         run: cargo build --locked --release -p goofs-desktop --bin goofs-factory
       - name: Stage portable package outside the checkout
-        run: node scripts/package-desktop.mjs --bin target/release/goofs-factory.exe --out "$env:RUNNER_TEMP/Goofs Factory"
+        run: node scripts/package-desktop.mjs --bin "target/$env:CARGO_BUILD_TARGET/release/goofs-factory.exe" --out "$env:RUNNER_TEMP/Goofs Factory"
       - name: Launch packaged Rune window with a clean profile
         run: node e2e/windows-package.mjs "$env:RUNNER_TEMP/Goofs Factory"
         timeout-minutes: 3

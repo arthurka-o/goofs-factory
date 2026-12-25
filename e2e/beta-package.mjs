@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { assert, freePort, waitFor } from "./lib/util.mjs";
+import { checkWindowsRuntime } from "./lib/windows-runtime.mjs";
 
 const windows = process.platform === "win32";
 const version = process.env.GOOFS_UPDATE_VERSION;
@@ -39,6 +40,7 @@ try {
   const response = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(5000) });
   assert(response.ok && (await response.json()).version === version, "matching overlay server");
   const resources = join(profile, "resources", version);
+  if (windows) checkWindowsRuntime(exe, resources);
   for (const file of ["library.pub", "update.pub", "sidecar.mjs", "goofs/tomato-throw/goof.json"]) {
     assert(existsSync(join(resources, file)), "packaged " + file);
   }
