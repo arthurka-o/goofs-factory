@@ -80,7 +80,7 @@ async function exercise() {
   try {
     await waitFor(() => existsSync("/tmp/.X11-unix/X92"), { label: "private display" });
     const upgrade = read("beta.json");
-    let identity;
+    let identity, panel;
     for (const phase of ["busy", "install", "verify"]) {
       const child = spawn(app, [], { env: { ...env, GOOFS_OBS_RUNNING: phase === "busy" ? "1" : "0" }, stdio: "inherit" });
       const exit = once(child, "exit");
@@ -94,6 +94,11 @@ async function exercise() {
       assert(identity && service.install_capability === identity, "same profile");
       const fixture = "/e2e/fixtures/chat-identity";
       const saved = "data/goofs-factory-beta/Goofs/goofs/chat-identity";
+      const compiled = join(saved, "panel.json");
+      if (phase === "install") {
+        panel = readFileSync(compiled);
+        assert(JSON.parse(panel).nodes.some(node => node.props.value === "Chat identity"), "compiled fixture panel");
+      }
       if (phase === "busy") {
         cpSync(fixture, saved, { recursive: true });
         await waitFor(() => checks === 1, { label: "startup check" });
@@ -116,6 +121,7 @@ async function exercise() {
         const stale = serving;
         await check("current after stale sequence", upgrade);
         assert(!stale.downloaded, "a higher version with a stale sequence was rejected before download");
+        assert(readFileSync(compiled).equals(panel), "preserved the compiled panel");
         for (const name of readdirSync(fixture)) {
           assert(readFileSync(join(saved, name)).equals(readFileSync(join(fixture, name))), "preserved " + name);
         }
@@ -155,6 +161,8 @@ if (process.argv[2] === "--inside") {
     command("bwrap", ["--die-with-parent", "--unshare-net", "--unshare-pid", "--ro-bind", "/usr", "/usr",
       "--ro-bind", "/etc", "/etc", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
       "--symlink", "usr/lib", "/lib64", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
+      // The nested sidecar sandbox mounts private filesystems over these directories.
+      "--dir", "/home", "--dir", "/root", "--dir", "/run", "--dir", "/var",
       "--dir", "/tmp/.X11-unix", "--ro-bind", process.execPath, "/node", "--ro-bind", "e2e", "/e2e",
       "--ro-bind", "scripts/debug", "/scripts/debug",
       "--setenv", "APPIMAGE_EXTRACT_AND_RUN", "1", "--setenv", "TMPDIR", "/case",
