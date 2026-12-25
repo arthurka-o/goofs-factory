@@ -57,6 +57,8 @@ pub struct InterpretAnswer {
     /// Short goof name for contract.
     #[serde(default)]
     pub name: String,
+    #[serde(default)]
+    pub card_description: String,
     /// Why narrow or blocked; empty for contract.
     #[serde(default)]
     pub reason: String,
@@ -86,6 +88,7 @@ pub enum InterpretOutcome {
     },
     Contract {
         name: Option<String>,
+        card_description: String,
         items: Vec<NewContractItem>,
         viewer_overlay: Option<bool>,
     },
@@ -131,6 +134,8 @@ pub struct RevisionAnswer {
     /// Updated goof name during creation review when the main purpose changes.
     #[serde(default)]
     pub name: String,
+    #[serde(default)]
+    pub card_description: String,
     /// Short plain-language reply for answer or delta.
     #[serde(default, alias = "answer", alias = "text")]
     pub reply: String,
@@ -321,6 +326,7 @@ pub fn answer_schema(kind: AnswerKind) -> serde_json::Value {
     }
     schema["properties"]["outcome"]["enum"] = serde_json::json!(outcomes);
     schema["properties"]["name"]["maxLength"] = MAX_GENERATED_NAME_CHARS.into();
+    schema["properties"]["cardDescription"]["maxLength"] = super::contract::MAX_CARD_CHARS.into();
     if let Some(items) = schema.pointer_mut("/properties/items") {
         items["maxItems"] = MAX_ACTIVE_ITEMS.into();
     }
@@ -356,15 +362,13 @@ pub fn normalize(mut answer: InterpretAnswer) -> GoofResult<InterpretOutcome> {
                 choices: answer.choices,
             })
         }
-        "contract" | "build" => Ok(InterpretOutcome::Contract {
-            name,
-            items: clean_items(&mut answer)?,
-            viewer_overlay,
-        }),
-        "cannot_build" if missing.is_none() && !answer.items.is_empty() => {
+        "contract" | "build" | "cannot_build"
+            if outcome != "cannot_build" || (missing.is_none() && !answer.items.is_empty()) =>
+        {
             Ok(InterpretOutcome::Contract {
                 name,
                 items: clean_items(&mut answer)?,
+                card_description: answer.card_description,
                 viewer_overlay,
             })
         }
@@ -606,6 +610,10 @@ fn revision_delta(base: &Contract, answer: RevisionAnswer) -> GoofResult<Revisio
         .with_path("changes"));
     }
     let mut contract = edit.contract;
+    if changed || overlay_changed {
+        contract.card_description =
+            super::contract::card_description(&answer.card_description, &base.description);
+    }
     if !changed {
         // An overlay-only decision starts a fresh unapproved revision.
         contract.revision = contract.revision.saturating_add(1);

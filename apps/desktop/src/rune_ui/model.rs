@@ -1256,10 +1256,32 @@ pub fn build(
     ctx: &CoreCtx,
     focus: &Focus,
     probe: &Probe,
-    goofs: Vec<GoofRow>,
+    mut goofs: Vec<GoofRow>,
     recommended: Vec<GoofRow>,
     panels: Vec<PanelEntry>,
 ) -> Snapshot {
+    // Older builds put up to 512 characters of the request in the manifest. Leave custom descriptions intact.
+    for goof in goofs
+        .iter_mut()
+        .filter(|row| row.origin == "workspace" && row.lineage.is_none())
+    {
+        if let Some(job) = probe.creation.iter().find(|job| {
+            job.stage == JobStage::Done
+                && job.mode == "create"
+                && job.goof_id.as_deref() == Some(&goof.id)
+                && goof
+                    .description
+                    .chars()
+                    .eq(job.description.chars().take(512))
+        }) {
+            goof.description = job
+                .active_items()
+                .find_map(|item| {
+                    crate::creation::contract::card_description(&item.text, &job.description)
+                })
+                .unwrap_or_default();
+        }
+    }
     let alerts = alerts::collect(ctx, probe, &goofs);
     Snapshot {
         changelog: None,

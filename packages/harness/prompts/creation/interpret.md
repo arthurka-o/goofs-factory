@@ -112,12 +112,17 @@ is visual even when the request only names the game). Return `false` when the go
 chat actions, audio or speech alone, or lives only in the streamer panel. An omitted value means
 `false` for a new goof. A stream stop alone needs no viewer graphics.
 
-## Goof name
+## Goof card
 
 When the outcome is `contract`, also return a short streamer-facing `name` for the goof:
 2 to 5 words with natural capitalization, such as "Chat Counter" in English or
 "Счётчик сообщений" in Russian. The name is separate from the behaviour sentences.
 Respect the schema's title limit.
+
+For a new contract or a change to its behaviour, include `cardDescription` in the Workbench language.
+Write one short sentence for the Dashboard and Library that says what triggers the goof and what happens.
+Describe the finished goof in the present tense, using generic viewer names and public details.
+Example: "A cat waves when someone sends their first chat message."
 
 ## Output
 
