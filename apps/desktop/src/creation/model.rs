@@ -208,6 +208,8 @@ impl CreationModelBroker for ScriptedCreationModelBroker {
         }
         if let Some(error) = entry.get("error") {
             return Err(GoofError {
+                cause: None,
+                origin: None,
                 tag: error
                     .get("tag")
                     .and_then(Value::as_str)

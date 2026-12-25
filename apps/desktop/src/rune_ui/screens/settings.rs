@@ -330,7 +330,7 @@ fn diagnostics_card(state: &Ui, pal: &Pal) -> El {
     titled_card(
         pal,
         tr("Crash and error reports"),
-        Some(tr("Automatically share the app version, operating system, screen name and error type with Goofs Factory for this beta account. Reports exclude messages and screenshots.")),
+        Some(tr("Automatically share the app version, OS, recent screens and actions, and the type and cause of failures. Reports exclude private messages, file paths and screenshots.")),
     )
     .child(text(tr("Crash reports are sent the next time you sign in after restarting. Turning this off clears pending reports.")).font(UI_SMALL).color(pal.text_muted).w_full().wrap())
     .child(choices)
