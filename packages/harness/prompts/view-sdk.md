@@ -1,6 +1,7 @@
 <!-- Generated from SDK declarations and protocol metadata. -->
 # Overlay component contracts
-Use InfoWidget directly for new audience information displays (polls, queues, scores, timers, goals).
+Use InfoWidget directly for new audience information displays (counters, polls, queues, scores, timers, goals).
+For a counter, return <InfoWidget label="Score" headline={state.score} /> with the approved label and field.
 It handles placement, scaling and styling. Lead with the key fact; use short rows and percent (0–100) for bars.
 Follow explicit style requests instead. Draw illustrations and effects freely, with text only when it adds information.
 Import components from @goofs/overlay-primitives and types with import type from @goofs/goof-sdk.
