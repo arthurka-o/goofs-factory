@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "app": "goofs-factory",
+  "artifact": "desktop",
+  "channel": "beta",
+  "sequence": 49,
+  "release": {
+    "version": "0.3.48",
+    "rollout_percent": 100,
+    "targets": {
+      "linux-x86_64": {
+        "url": "https://github.com/arthurka-o/goofs-factory/releases/download/v0.3.48/Goofs-Factory-Beta.AppImage",
+        "size": 85932536,
+        "sha256": "89596676127760bcd0f6e8535322994479453dfdf10ee69e4424ac5a41973b98",
+        "signature": "GEH2z9QRYX2GGtN+sA0PiNy0VgMdPxmPjscKySp+knCWm2+M1Qrr5a63mdsmh501bF1rYeMqf5hqpoBOv0S+Cw=="
+      },
+      "windows-x86_64": {
+        "url": "https://github.com/arthurka-o/goofs-factory/releases/download/v0.3.48/Goofs-Factory-Beta.bin",
+        "size": 144819200,
+        "sha256": "637b669003eb2f7d9892975f89500cf39d6d6cde0741e9582cfe5bf39729f227",
+        "signature": "tKUIV5gv/Ytg/dN7YY3RQadTybBbNb8FGnjUC/yLgwECLav/QBGDjN7sY6bgsEkYuGFLQ/N1vRfJv/zim38sCw=="
+      }
+    }
+  }
+}
