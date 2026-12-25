@@ -23,6 +23,9 @@ jobs:
   check:
     needs: version
     if: needs.version.outputs.version != ''
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/check.yml
 
   version:
