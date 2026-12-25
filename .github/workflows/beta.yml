@@ -1,23 +1,26 @@
 name: beta
 on:
   schedule:
-    - cron: '0 10 * * *'
-      timezone: Europe/Warsaw
+    - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
-      publish:
-        description: Publish an urgent beta from master
-        type: boolean
-        default: false
+      action:
+        description: Check packages, publish new master changes, or promote a tested dev build to Latest
+        type: choice
+        options: [check, dev, promote]
+        default: check
+      tag:
+        description: Existing dev tag to promote (for example v0.3.45)
+        type: string
 concurrency:
-  group: beta-${{ github.event_name == 'workflow_dispatch' && !inputs.publish && github.run_id || 'release' }}
+  group: beta-${{ inputs.action == 'check' && github.run_id || 'release' }}
   cancel-in-progress: false
 permissions:
   contents: read
 env:
   GOOFS_UPDATE_CHANNEL: beta
   GOOFS_UPDATE_KEY: NuFQwpyTFjlwoU1HYnTw3R7BxCfv00xptD5duQMBdAg=
-  GOOFS_UPDATE_URL: https://github.com/arthurka-o/goofs-factory/releases/latest/download/beta.json
+  GOOFS_UPDATE_URL: https://raw.githubusercontent.com/arthurka-o/goofs-factory/refs/heads/desktop-updates/beta.json
   GOOFS_BETA_URL: https://goofs.arthurka.eu
 jobs:
   check:
@@ -29,11 +32,12 @@ jobs:
     uses: ./.github/workflows/check.yml
 
   version:
-    if: github.repository == 'arthurka-o/goofs-factory' && (github.ref == 'refs/heads/master' || (github.event_name == 'workflow_dispatch' && !inputs.publish))
+    if: github.repository == 'arthurka-o/goofs-factory' && (github.ref == 'refs/heads/master' || inputs.action == 'check')
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
       previous: ${{ steps.version.outputs.previous }}
+      sync: ${{ steps.version.outputs.sync }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -42,28 +46,36 @@ jobs:
       - id: version
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE: ${{ github.event_name == 'schedule' || inputs.publish }}
+          ACTION: ${{ github.event_name == 'schedule' && 'dev' || inputs.action }}
+        run: bash scripts/beta-version.sh
+
+  manage:
+    needs: version
+    if: github.ref == 'refs/heads/master' && (inputs.action == 'promote' || needs.version.outputs.sync != '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: beta-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 26
+      - name: Promote a tested build or finish an interrupted feed publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROMOTE: ${{ inputs.tag }}
+          SYNC: ${{ needs.version.outputs.sync }}
         run: |
-          if [[ "$RELEASE" == true ]]; then
-            latest=$(gh release view --json tagName,publishedAt)
-            previous=$(jq -er .tagName <<< "$latest")
-            [[ "$previous" =~ ^v0\.3\.[0-9]+$ ]]
-            git merge-base --is-ancestor "$previous" HEAD
-            if [[ $(git rev-parse "$previous^{commit}") == "$GITHUB_SHA" ]]; then
-              echo 'No new commits since the last beta.'
-              exit 0
-            fi
-            export TZ=Europe/Warsaw
-            if [[ "$GITHUB_EVENT_NAME" == schedule && $(date -d "$(jq -r .publishedAt <<< "$latest")" +%F) == "$(date +%F)" ]]; then
-              echo 'A beta has already been published today.'
-              exit 0
-            fi
-            echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          if [[ -n "$SYNC" ]]; then
+            bash scripts/dev-feed.sh "$SYNC"
+          else
+            bash scripts/publish-beta.sh promote "$PROMOTE"
           fi
-          # First-parent distance keeps reruns on the same version and ignores merged branch size.
-          base=444f62e093bdc9533e2999c87611d1c744991bb7
-          git merge-base --is-ancestor "$base" HEAD
-          echo "version=0.3.$((3 + $(git rev-list --first-parent --count "$base..HEAD")))" >> "$GITHUB_OUTPUT"
 
   notes:
     needs: version
@@ -224,7 +236,7 @@ jobs:
     env:
       GOOFS_UPDATE_VERSION: ${{ needs.version.outputs.version }}
       PREVIOUS_BETA: ${{ needs.version.outputs.previous }}
-    if: github.ref == 'refs/heads/master' && (github.event_name == 'schedule' || inputs.publish)
+    if: github.ref == 'refs/heads/master' && needs.version.outputs.previous != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: beta-release
@@ -257,7 +269,7 @@ jobs:
           node scripts/update-feed.mjs sign beta "$keys" "$GOOFS_UPDATE_VERSION" \
             "$((${GOOFS_UPDATE_VERSION##*.} + 1))" "$base" \
             linux-x86_64=assets/Goofs-Factory-Beta.AppImage windows-x86_64=assets/Goofs-Factory-Beta.bin > assets/beta.json
-      - name: Verify the draft before making it Latest
+      - name: Publish the verified dev build and advance the signed feed
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/publish-beta.sh

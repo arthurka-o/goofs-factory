@@ -1,25 +1,57 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-tag="v${GOOFS_UPDATE_VERSION:?}"
 repo="repos/${GITHUB_REPOSITORY:?}"
+files=(Goofs-Factory-Beta.exe Goofs-Factory-Beta.AppImage Goofs-Factory-Beta.bin beta.json changelog.json)
+notes="$RUNNER_TEMP/release-notes.md"
+write_notes() {
+  node scripts/release-notes.mjs "$1" "${tag#v}" "${previous#v}" > "$notes"
+  gh api "$repo/releases/generate-notes" -f tag_name="$tag" \
+    -f previous_tag_name="$previous" -f target_commitish="$sha" |
+    jq -er '.body | strings | select(length > 0)' >> "$notes"
+}
+
+if [[ ${1:-} == promote ]]; then
+  tag=${2:?Select an existing dev tag}
+  previous=$(gh release view --json tagName --jq .tagName)
+  [[ "$tag" =~ ^v0\.3\.[0-9]+$ && "$previous" =~ ^v0\.3\.[0-9]+$ ]]
+  sha=$(git rev-parse "$tag^{commit}")
+  git merge-base --is-ancestor "$previous" "$sha"
+  git merge-base --is-ancestor "$sha" HEAD
+  # The first promotion moves existing installations from Latest onto the dev feed.
+  feed=$(git show refs/remotes/origin/desktop-updates:beta.json)
+  jq -e --arg version "${tag#v}" --arg previous "${previous#v}" '
+    def patch: split(".")[2] | tonumber;
+    ($previous | patch) < ($version | patch) and ($version | patch) <= (.release.version | patch)
+  ' <<< "$feed" >/dev/null
+  release=$(gh release view "$tag" --json isDraft,isPrerelease,targetCommitish,assets)
+  history="$RUNNER_TEMP/changelog.json"
+  gh release download "$tag" --pattern changelog.json --output "$history"
+  digest=$(sha256sum "$history" | cut -d' ' -f1)
+  jq -e --arg sha "$sha" --arg digest "sha256:$digest" --args '
+    .isPrerelease and (.isDraft | not) and .targetCommitish == $sha and
+    any(.assets[]; .name == "changelog.json" and .digest == $digest) and
+    ([.assets[].name] | sort) == ($ARGS.positional | sort)
+  ' "${files[@]}" SHA256SUMS <<< "$release" >/dev/null
+  write_notes "$history"
+  gh release edit "$tag" --prerelease=false --latest --title "Goofs Factory Beta ${tag#v}" --notes-file "$notes"
+  exit 0
+fi
+
+tag="v${GOOFS_UPDATE_VERSION:?}"
+previous=${PREVIOUS_BETA:?}
+sha=${GITHUB_SHA:?}
 current() {
-  # Ship the tested daily snapshot even if another PR merged during compilation.
   local latest
-  latest=$(gh release view --json tagName --jq .tagName)
-  if [[ "$latest" != "${PREVIOUS_BETA:?}" ]]; then
+  latest=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')
+  if [[ "$latest" != "$previous" ]]; then
     echo "Another release was published; skipping this snapshot."
     exit 0
   fi
 }
 current
-notes="$RUNNER_TEMP/release-notes.md"
-node scripts/release-notes.mjs assets/changelog.json "$GOOFS_UPDATE_VERSION" > "$notes"
-gh api "$repo/releases/generate-notes" -f tag_name="$tag" \
-  -f previous_tag_name="$PREVIOUS_BETA" -f target_commitish="$GITHUB_SHA" |
-  jq -er '.body | strings | select(length > 0)' >> "$notes"
+write_notes assets/changelog.json
 cd assets
-files=(Goofs-Factory-Beta.exe Goofs-Factory-Beta.AppImage Goofs-Factory-Beta.bin beta.json changelog.json)
 sha256sum "${files[@]}" > SHA256SUMS
 files+=(SHA256SUMS)
 
@@ -35,7 +67,7 @@ if [[ -n $release ]]; then
   gh release edit "$tag" --notes-file "$notes"
   gh release upload "$tag" "${files[@]}" --clobber
 else
-  gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Goofs Factory Beta $GOOFS_UPDATE_VERSION" \
+  gh release create "$tag" --draft --target "$GITHUB_SHA" --prerelease --title "Goofs Factory Dev $GOOFS_UPDATE_VERSION" \
     --notes-file "$notes" \
     "${files[@]}"
 fi
@@ -49,4 +81,6 @@ for file in "${files[@]}"; do
     'any(.assets[]; .name == $file and .digest == $hash)' <<< "$draft" >/dev/null
 done
 current
-gh release edit "$tag" --draft=false --latest
+gh release edit "$tag" --draft=false --prerelease --latest=false
+cd ..
+bash scripts/dev-feed.sh "$tag"

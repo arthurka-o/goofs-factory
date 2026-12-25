@@ -46,6 +46,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - run: rustup toolchain install
       - run: pnpm install --frozen-lockfile
+      - name: Rehearse dev publication, recovery and promotion offline
+        run: bash e2e/beta-publication.sh
       - name: Check contracts, guardrails, types and formatting
         if: github.event_name == 'pull_request'
         run: node scripts/check.mjs --quick
