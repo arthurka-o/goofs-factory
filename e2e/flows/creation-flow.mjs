@@ -981,7 +981,18 @@ export async function checkFailedBuild(desktop) {
 }
 
 async function caseStuck() {
-  await withDesktop(failedScripts.creation, failedScripts.agent, checkFailedBuild);
+  await withDesktop(failedScripts.creation, failedScripts.agent, async (desktop) => {
+    const failed = await checkFailedBuild(desktop);
+    assert(failed.goofId, "a failed build can have an ID without an installation");
+    await desktop.rpc("ui.start");
+    await desktop.rpc("ui.click", { target: "Workbench" });
+    const view = await waitFor(async () => {
+      const s = await desktop.rpc("ui.snapshot", { waitMs: 100 });
+      return s.texts.includes("That did not finish") ? s : null;
+    }, { label: "failed build in Workbench" });
+    assert(!view.elements.some(e => e.role === "button" && e.name === "Open goof"),
+      "a failed creation cannot open an uninstalled goof");
+  });
 }
 
 async function caseBudgetStop() {
