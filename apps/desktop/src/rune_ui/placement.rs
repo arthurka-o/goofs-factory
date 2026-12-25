@@ -196,6 +196,9 @@ pub(super) fn summary(pal: &Pal, live: Option<&str>, p: &PlacementView) -> El {
         .child(text(tr("OBS placement")).font(UI_MED).color(pal.text))
         .child(note(pal, &name).min_w(0.).shrink().truncate())
         .child(action);
+    if live.is_none() {
+        return group;
+    }
     let mut out = col().min_w(0.).items_start().gap(4.).child(group);
     if p.following {
         out = out.child(note(
@@ -628,7 +631,7 @@ pub(super) fn stage(state: &Ui, pal: &Pal, id: &str, width: f32) -> El {
             .items_center()
             .gap(8.)
             .flex_wrap()
-            .child(summary(pal, None, &simulated(sim.applied)))
+            .child(summary(pal, None, &simulated(sim.applied)).max_w(width))
             .child(el().grow(1.))
             .child(
                 neutral_button_state(pal, tr("Open private preview"), false).on_press(
@@ -649,7 +652,7 @@ pub(super) fn stage(state: &Ui, pal: &Pal, id: &str, width: f32) -> El {
     if !embedded {
         out = out.child(prose(
             pal,
-            tr("Inline playback unavailable. Use Open private preview to see throws and other effects."),
+            tr("Inline preview unavailable. Open the private preview in your browser."),
         ));
     }
     out

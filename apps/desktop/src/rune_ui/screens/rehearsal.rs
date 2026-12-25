@@ -278,7 +278,7 @@ pub(super) fn line(
     }
     item
 }
-fn transcript(pal: &Pal, r: &View, height: f32) -> El {
+fn transcript(pal: &Pal, r: &View, height: f32, sample: bool) -> El {
     let mut list = col()
         .key(format!("chat:{}", r.id))
         .w_full()
@@ -287,7 +287,12 @@ fn transcript(pal: &Pal, r: &View, height: f32) -> El {
         .gap(9.)
         .scroll(ScrollSpec::stick_bottom());
     if r.feed.is_empty() {
-        return list.child(prose(pal, tr("Send a message or simulate an event.")));
+        let hint = if sample {
+            tr("This chat is private. Click Send example to see the result here.")
+        } else {
+            tr("This chat is private. Send a message or simulate an event.")
+        };
+        return list.child(prose(pal, hint));
     }
     for entry in &r.feed {
         list = list.child(line(
@@ -608,7 +613,7 @@ fn chat(state: &Ui, pal: &Pal, goof: &GoofRow, r: &View, height: f32) -> El {
         } else if event {
             simulator(state, pal, r)
         } else {
-            transcript(pal, r, (height - 162.).max(95.))
+            transcript(pal, r, (height - 162.).max(95.), sample)
         });
     if !profile {
         card = card.child(
@@ -848,80 +853,110 @@ pub(super) fn controls(
     None
 }
 
-fn player(state: &Ui, pal: &Pal, r: &View) -> El {
+fn player(state: &Ui, pal: &Pal, r: &View, options: El) -> El {
+    if r.takes.is_empty() {
+        return actions().child(options);
+    }
+    let open = state.input_text("practice.picker") == "open";
+    let mut strip = actions().child(
+        neutral_button(pal, tr("Try a situation"))
+            .checked(open)
+            .child(
+                text(if open { "⌃" } else { "⌄" })
+                    .font(UI_MED)
+                    .color(pal.text),
+            )
+            .on_press(move |s: &mut Ui| {
+                s.input_mut("practice.picker").text =
+                    if open { String::new() } else { "open".into() };
+            }),
+    );
+    if r.playing {
+        strip = strip.child(send(pal, &r.id, tr("Pause playback"), Action::Pause));
+    } else if r.next {
+        strip = strip
+            .child(send(pal, &r.id, tr("Next step"), Action::Next))
+            .child(send(pal, &r.id, tr("Resume playback"), Action::Resume));
+    }
+    let mut deck = col().w_full().min_w(0.).gap(8.).child(strip.child(options));
+    if let Some(i) = r.take {
+        deck = deck.child(
+            actions()
+                .child(text(&r.feedback).font(UI_MED).color(pal.text_accent).wrap())
+                .child(prose(pal, &r.takes[i])),
+        );
+    }
+    if !open {
+        return deck;
+    }
     let pick = state
         .input_text("practice.take")
         .parse::<usize>()
         .ok()
         .filter(|i| *i < r.takes.len())
         .unwrap_or_default();
-    let open = state.input_text("practice.picker") == "open";
     let current = r.take == Some(pick);
-    let mut deck = col().w_full().min_w(0.).gap(8.);
-    let strip = actions()
-        .child(
-            neutral_button(pal, tr("Try a situation")).on_press(move |s: &mut Ui| {
-                s.input_mut("practice.picker").text =
-                    if open { String::new() } else { "open".into() };
-            }),
-        )
-        .child(
-            text(&r.takes[pick])
-                .font(UI_MED)
-                .color(pal.text)
-                .min_w(0.)
-                .shrink()
-                .wrap(),
-        )
-        .child(el().grow(1.));
-    let id = &r.id;
-    let mut playback = row().gap(8.).items_center();
-    if r.playing {
-        playback = playback.child(send(pal, id, tr("Pause playback"), Action::Pause));
-    } else if current && r.next {
-        playback = playback
-            .child(send(pal, id, tr("Next step"), Action::Next))
-            .child(send(pal, id, tr("Resume playback"), Action::Resume));
-    } else {
-        let session = id.clone();
-        playback = playback
-            .child(send(pal, id, tr("Step through"), Action::Take(pick, false)))
-            .child(
-                button(pal, if current { tr("Replay") } else { tr("Play") }).on_press(
-                    move |s: &mut Ui| {
-                        s.send(Command::Rehearse(session.clone(), Action::Take(pick, true)))
-                    },
-                ),
-            );
+    if !(r.playing || current && r.next) {
+        let start = |label: &str, auto| {
+            let session = r.id.clone();
+            neutral_button(pal, label).on_press(move |s: &mut Ui| {
+                s.input_mut("practice.picker").text.clear();
+                s.send(Command::Rehearse(session.clone(), Action::Take(pick, auto)));
+            })
+        };
+        deck = deck.child(
+            actions()
+                .child(start(tr("Step through"), false))
+                .child(start(if current { tr("Replay") } else { tr("Play") }, true))
+                .child(prose(
+                    pal,
+                    tr("Starting a situation resets rehearsal progress."),
+                )),
+        );
     }
-    deck = deck.child(strip.child(playback));
-    if open {
-        for (i, name) in r.takes.iter().enumerate() {
-            deck = deck.child(
-                row()
-                    .w_full()
-                    .min_w(0.)
-                    .padding(8.)
-                    .radius(6.)
-                    .hover(pal.hover)
-                    .clickable(pal, name.as_str())
-                    .child(text(name).font(UI_MED).color(pal.text).wrap())
-                    .on_press(move |s: &mut Ui| {
-                        s.input_mut("practice.take").text = i.to_string();
-                        s.input_mut("practice.picker").text.clear();
-                    }),
-            );
-        }
-    }
-    deck.child(prose(
-        pal,
-        if current {
-            &r.feedback
+    if r.takes.len() == 1 {
+        return if current {
+            deck
         } else {
-            tr("Starts a fresh rehearsal.")
-        },
-    ))
+            deck.child(prose(pal, &r.takes[pick]))
+        };
+    }
+    for (i, name) in r.takes.iter().enumerate() {
+        let selected = i == pick;
+        deck = deck.child(
+            row()
+                .w_full()
+                .min_w(0.)
+                .padding(8.)
+                .radius(6.)
+                .border(
+                    1.,
+                    if selected {
+                        pal.accent
+                    } else {
+                        pal.border_base
+                    },
+                )
+                .fill(if selected { pal.info_bg } else { pal.layer1 })
+                .hover(pal.hover)
+                .clickable(pal, name.as_str())
+                .checked(selected)
+                .child(
+                    text(name)
+                        .font(UI_MED)
+                        .color(pal.text)
+                        .min_w(0.)
+                        .shrink()
+                        .wrap(),
+                )
+                .on_press(move |s: &mut Ui| {
+                    s.input_mut("practice.take").text = i.to_string();
+                }),
+        );
+    }
+    deck
 }
+
 pub(super) fn view(
     state: &Ui,
     pal: &Pal,
@@ -998,54 +1033,45 @@ pub(super) fn view(
             .child(left.w(width))
             .child(chat.min_w(0.).grow(1.).shrink())
     };
-    let footer = actions()
-        .child(
-            neutral_button(
-                pal,
-                if more {
-                    tr("Fewer options")
-                } else {
-                    tr("More options")
-                },
-            )
-            .on_press(move |s: &mut Ui| {
-                s.input_mut("practice.options").text =
-                    if more { String::new() } else { "open".into() };
-            }),
-        )
-        .child(el().grow(1.));
+    let options = neutral_button(
+        pal,
+        if more {
+            tr("Fewer options")
+        } else {
+            tr("More options")
+        },
+    )
+    .on_press(move |s: &mut Ui| {
+        s.input_mut("practice.options").text = if more { String::new() } else { "open".into() };
+    });
     let mut body = col()
         .w_full()
         .min_w(0.)
         .gap(14.)
         .child(pair)
-        .child(divider(pal));
-    if !r.takes.is_empty() {
-        body = body.child(player(state, pal, r));
+        .child(divider(pal))
+        .child(player(state, pal, r, options));
+    if more {
+        body = body.child(
+            actions()
+                .child(send(pal, id, tr("Advance 1s"), Action::Advance))
+                .child(send(pal, id, tr("Reset rehearsal"), Action::Reset))
+                .child(send(pal, id, tr("End rehearsal"), Action::End)),
+        );
+
+        let feedback = message(
+            "{} messages · {:.1}s · {}  {}",
+            &[
+                &r.messages,
+                &format!("{:.1}", r.clock as f64 / 1000.),
+                &tr(&r.feedback),
+                &tr(&r.changes),
+            ],
+        );
+        body = body.child(text(feedback).font(UI).color(pal.text_muted).wrap());
     }
     if visual && configured_command(&r.defs, &r.controls).is_some() {
         body = body.child(participation(state, pal, goof));
     }
-    body = body.child(footer);
-    if !more {
-        return body;
-    }
-    body = body.child(divider(pal)).child(
-        actions()
-            .child(send(pal, id, tr("Advance 1s"), Action::Advance))
-            .child(send(pal, id, tr("Reset rehearsal"), Action::Reset))
-            .child(send(pal, id, tr("End rehearsal"), Action::End)),
-    );
-
-    let feedback = message(
-        "{} messages · {:.1}s · {}  {}",
-        &[
-            &r.messages,
-            &format!("{:.1}", r.clock as f64 / 1000.),
-            &tr(&r.feedback),
-            &tr(&r.changes),
-        ],
-    );
-    body = body.child(text(feedback).font(UI).color(pal.text_muted).wrap());
     body
 }

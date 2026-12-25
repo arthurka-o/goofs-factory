@@ -133,7 +133,7 @@
   "Goofs ask the host to speak and the host uses this engine.": "Гуфы просят хост говорить, и хост использует этот движок.",
   "Identity": "Учётная запись",
   "In use by goofs": "Используется гуфами",
-  "Inline playback unavailable. Use Open private preview to see throws and other effects.": "Встроенное воспроизведение недоступно. Используйте «Открыть личный предпросмотр», чтобы увидеть броски и другие эффекты.",
+  "Inline preview unavailable. Open the private preview in your browser.": "Встроенный просмотр недоступен. Откройте личный предпросмотр в браузере.",
   "Install new TTS": "Установить новый TTS",
   "Install pack": "Установить пакет",
   "Installed": "Установлено",
