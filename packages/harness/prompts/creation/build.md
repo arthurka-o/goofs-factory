@@ -24,6 +24,9 @@ The Timer component displays its input. Schedule intermediate wakeups to refresh
 Keep pending actions in the running instance. On restart clear stale countdown displays and
 require fresh authorization for irreversible effects.
 
-Check the staged source and run the approved scenarios. Fix failures, then submit the work
-with a short summary and any caveats. A separate verifier decides acceptance.
+Run validate_goof on the completed source. Fix reported failures and check the changed source.
+When the report says ok and the approved behaviour is implemented, call finish next.
+The streamer reads your summary in Workbench. Give one short sentence about how to try it.
+Reserve caveats for unresolved limitations, such as an unavailable browser preview.
+The separate verifier decides acceptance.
 A truncated tool result is only a preview; request the missing information before relying on it.

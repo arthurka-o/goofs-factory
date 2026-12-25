@@ -80,7 +80,11 @@ This lets the streamer replace the default with a recording in Configure:
 
     { id: "win_sound", label: "Win sound", group: "ready.audio", kind: "select", options: ["win"], default: "win" }
 
-Declare integration audio and permission audio.play for each audio/<cue> in goof.json.
+In goof.json, list integration names as strings and grant each cue separately. For audio alone:
+
+    "integrations": ["audio"],
+    "permissions": [{ "action": "audio.play", "resource": "audio/win", "effect": "allow" }]
+
 At the approved event in logic.ts play the selected cue once, falling back to its default
 when the scenario supplies no control:
 
