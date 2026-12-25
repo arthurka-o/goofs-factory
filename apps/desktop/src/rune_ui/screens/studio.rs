@@ -167,11 +167,13 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
             if state.renaming_goof.as_deref() == Some(&goof.id) {
                 body = body.child(rename_card(state, pal, goof));
             }
-            if running.is_some() || instance.is_some() || rehearsal.is_some() {
-                body=body.child(prose(pal,tr("Saving changes resets rehearsal. Running and resumed goofs keep their settings.")));
-            }
             body = body
-                .child(super::setup::card(state, pal, goof))
+                .child(super::setup::card(
+                    state,
+                    pal,
+                    goof,
+                    instance.is_some() || rehearsal.is_some(),
+                ))
                 .child(tools)
                 .child(super::rehearsal::participation(state, pal, goof));
         }

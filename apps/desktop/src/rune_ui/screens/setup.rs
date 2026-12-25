@@ -79,7 +79,7 @@ fn counter(
         .child(counter)
 }
 
-pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
+pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow, has_session: bool) -> El {
     let name = goof.id.clone();
     let Some(setup) = state
         .snapshot
@@ -327,10 +327,14 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
             );
         }),
     );
-    let body = rune::col()
-        .min_w(0.)
-        .w_full()
-        .gap(12.)
+    let mut form = rune::col().min_w(0.).w_full().gap(12.);
+    if has_session {
+        form = form.child(prose(
+            pal,
+            tr("Saving changes resets rehearsal. Running and resumed goofs keep their settings."),
+        ));
+    }
+    let body = form
         .child(footer)
         .child(crate::rune_ui::widgets::divider(pal))
         .child(body);

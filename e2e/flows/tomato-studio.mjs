@@ -51,6 +51,8 @@ export default async function run() {
     await click("Throw tomato");
     await screen("original red throw", s => s.rehearsal?.changes.includes("hits: 1"));
     await click("Configure");
+    await screen("saving configurable settings explains the reset", s => button(s, "Save changes") &&
+      s.texts.includes("Saving changes resets rehearsal. Running and resumed goofs keep their settings."));
     assert(button(first, "squeak") && button(first, "squish") && button(first, "cartoon"), "recorded and procedural clips share the selector");
     await click("drippy");
     await click("green");
