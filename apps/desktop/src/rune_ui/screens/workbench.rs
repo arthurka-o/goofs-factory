@@ -311,6 +311,16 @@ fn detail_pane(
         .child(content.max_w(760.0).w_full().min_w(0.0))
 }
 
+pub(super) fn installed_id(state: &Ui, id: Option<&str>) -> Option<String> {
+    let id = id?;
+    state
+        .snapshot
+        .goofs
+        .iter()
+        .find(|g| g.id == id)
+        .map(|g| g.id.clone())
+}
+
 fn session_detail(state: &Ui, pal: &Pal, session: &SessionRow) -> El {
     let mut out = titled_card(pal, tr("Agent session"), Some(&session.title));
     let mut meta = row()
@@ -403,7 +413,7 @@ fn session_detail(state: &Ui, pal: &Pal, session: &SessionRow) -> El {
         }
         out = out.child(bubble);
     }
-    if let Some(goof_id) = session.goof_id.clone() {
+    if let Some(goof_id) = installed_id(state, session.goof_id.as_deref()) {
         out = out.child(
             row()
                 .w_full()

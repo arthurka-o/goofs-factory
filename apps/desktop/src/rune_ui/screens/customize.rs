@@ -63,7 +63,7 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
             .flex_wrap()
             .child(stage_badge(pal, job.stage));
         if job.stage.is_terminal()
-            && let Some(goof_id) = job.goof_id.clone()
+            && let Some(goof_id) = super::workbench::installed_id(state, job.goof_id.as_deref())
         {
             meta = meta.child(
                 button(pal, tr("Open goof")).on_press(move |s: &mut Ui| s.open_goof(&goof_id)),
@@ -120,7 +120,7 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
             );
         }
         JobStage::Done => {
-            body = body.child(delivered_card(pal, job));
+            body = body.child(delivered_card(state, pal, job));
         }
         JobStage::Failed => {
             body = body.child(failed_card(state, pal, job));
@@ -481,7 +481,7 @@ fn warning(pal: &Pal, message: &str) -> El {
         .min_w(0.0)
 }
 
-fn delivered_card(pal: &Pal, job: &CreationRow) -> El {
+fn delivered_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let hint = if job.viewer_overlay == Some(true) {
         tr(
             "Installed. Choose Rehearse in Studio to try it privately. Check OBS placement after you start the goof.",
@@ -508,7 +508,7 @@ fn delivered_card(pal: &Pal, job: &CreationRow) -> El {
         .gap(8.0)
         .items_center()
         .flex_wrap();
-    if let Some(goof_id) = job.goof_id.clone() {
+    if let Some(goof_id) = super::workbench::installed_id(state, job.goof_id.as_deref()) {
         actions = actions
             .child(button(pal, tr("Open goof")).on_press(move |s: &mut Ui| s.open_goof(&goof_id)));
     }
