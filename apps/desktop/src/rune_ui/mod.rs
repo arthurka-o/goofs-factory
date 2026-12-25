@@ -1466,7 +1466,10 @@ pub async fn run_native(state: AppState, args: Vec<String>) -> Result<()> {
     if !ctx.test_mode {
         crate::updater::start(&ctx.paths.root);
     }
-    let bridge = Bridge::start(&tokio::runtime::Handle::current(), state, ctx);
+    let mut resources = (!ctx.test_mode && option_env!("GOOFS_UPDATE_VERSION").is_some())
+        .then(|| ctx.paths.resources.clone());
+    let runtime = tokio::runtime::Handle::current();
+    let bridge = Bridge::start(&runtime, state, ctx);
     let state = Ui::new(bridge, language);
     #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
     let visible = state.preview.visible.clone();
@@ -1478,6 +1481,13 @@ pub async fn run_native(state: AppState, args: Vec<String>) -> Result<()> {
     };
     let app = App::new(spec)
         .init(|| state)
+        .on_frame_encoded(move |frame| {
+            if frame.outcome() == rune::FrameOutcome::Drawn
+                && let Some(path) = resources.take()
+            {
+                runtime.spawn_blocking(move || crate::updater::resources::after_launch(&path));
+            }
+        })
         .args(args)
         .keep_running()
         .tab_visits_controls(true)

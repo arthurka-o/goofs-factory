@@ -19,6 +19,7 @@ pub enum Status {
 
 #[cfg(any(windows, target_os = "linux"))]
 mod native;
+pub(crate) mod resources;
 
 static STATUS: Mutex<Status> = Mutex::new(Status::Disabled);
 enum Check {

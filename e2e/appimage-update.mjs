@@ -2,10 +2,11 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, createReadStream, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, createReadStream, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { assert, waitFor } from "./lib/util.mjs";
 
@@ -19,7 +20,7 @@ function build(dir) {
   const keys = join(dir, "keys");
   const sign = (method, ...args) => command(process.execPath, ["scripts/update-feed.mjs", method, "beta", keys, ...args]);
   const key = sign("keygen");
-  for (const version of ["0.2.0", "0.2.1"]) {
+  for (const version of ["0.2.0", "0.2.12"]) {
     const env = {
       ...process.env, GOOFS_UPDATE_CHANNEL: "beta", GOOFS_UPDATE_KEY: key,
       GOOFS_UPDATE_URL: origin + "beta.json", GOOFS_UPDATE_VERSION: version,
@@ -32,9 +33,57 @@ function build(dir) {
     cpSync(join(out, `GoofsFactory-${target.slice(6)}.AppImage`), join(dir, version + ".AppImage"));
   }
   writeFileSync(join(dir, "current.json"), sign("sign", "0.2.0", "1", origin, `${target}=${dir}/0.2.0.AppImage`));
-  writeFileSync(join(dir, "stale.json"), sign("sign", "0.2.2", "1", origin, `${target}=${dir}/0.2.0.AppImage`));
-  writeFileSync(join(dir, "older.json"), sign("sign", "0.1.9", "1", origin, `${target}=${dir}/0.2.1.AppImage`));
-  writeFileSync(join(dir, "beta.json"), sign("sign", "0.2.1", "2", origin, `${target}=${dir}/0.2.1.AppImage`));
+  writeFileSync(join(dir, "stale.json"), sign("sign", "0.2.13", "1", origin, `${target}=${dir}/0.2.0.AppImage`));
+  writeFileSync(join(dir, "older.json"), sign("sign", "0.1.9", "1", origin, `${target}=${dir}/0.2.12.AppImage`));
+  writeFileSync(join(dir, "beta.json"), sign("sign", "0.2.12", "2", origin, `${target}=${dir}/0.2.12.AppImage`));
+}
+
+function populate(profile) {
+  const model = "piper-lessac-medium";
+  const voice = {
+    "piper/piper": "test engine",
+    "piper/espeak-ng-data/voice": "test data",
+    [`models/${model}/en_US-lessac-medium.onnx`]: "downloaded voice",
+    [`models/${model}/en_US-lessac-medium.onnx.json`]: "{}",
+  };
+  for (const [file, contents] of Object.entries(voice)) {
+    const path = join(profile, "tts", file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, contents, { mode: 0o700 });
+  }
+  const db = new DatabaseSync(profile + "goofs.db");
+  db.exec(readFileSync("/e2e/fixtures/sqlite-migrations/v0.3.6.sql", "utf8"));
+  db.exec(`INSERT INTO settings VALUES ('integration.tts.mode','local',1),('integration.tts.local.model','${model}',1)`);
+  db.close();
+  return () => {
+    for (const [file, contents] of Object.entries(voice)) {
+      assert(readFileSync(join(profile, "tts", file), "utf8") === contents, "preserved " + file);
+    }
+    const db = new DatabaseSync(profile + "goofs.db", { readOnly: true });
+    const setting = db.prepare("SELECT value FROM settings WHERE key = ?");
+    assert(setting.get("integration.tts.mode").value === "local" &&
+      setting.get("integration.tts.local.model").value === model, "saved local voice selection");
+    db.close();
+  };
+}
+
+function seedResources(root) {
+  for (const name of ["0.1.9", "0.1.10", "0.1.11", "0.2.10", "0.9.0", "0.1.3-backup", "0.1.4"]) {
+    const path = join(root, name);
+    mkdirSync(join(path, "node/bin"), { recursive: true });
+    if (name !== "0.1.11") {
+      for (const dir of ["goofs", "harness", "prompts", "node_modules"]) mkdirSync(join(path, dir));
+    }
+    for (const file of ["sidecar.mjs", "node/bin/node", "update.pub", "library.pub"]) {
+      writeFileSync(join(path, file), name);
+    }
+  }
+  writeFileSync(join(root, "0.2.10/.pending-launch"), "never reached a frame");
+  writeFileSync(join(root, "0.1.4/notes"), "not part of the package");
+  mkdirSync(join(root, ".goofs-retired-2aa1626d-93af-4e49-8935-742ced973bb2/node"), { recursive: true });
+  mkdirSync(join(root, ".stage.keep"));
+  symlinkSync("0.9.0", join(root, "0.1.5"));
+  writeFileSync(join(root, "sidecar.mjs"), "unversioned");
 }
 
 async function exercise() {
@@ -47,6 +96,9 @@ async function exercise() {
   let checks = 0;
   const app = "/case/0.2.0.AppImage";
   const profile = "data/goofs-factory-beta/profile/";
+  const resources = profile + "resources";
+  const checkVoice = populate(profile);
+  seedResources(resources);
   const read = name => JSON.parse(readFileSync(name));
   const updates = profile + "updates/beta/";
   const ready = () => existsSync(updates + "staged-linux.json");
@@ -68,8 +120,7 @@ async function exercise() {
     return serving;
   };
   const rollback = async (afterExit, upgrade) => {
-    const resources = profile + "resources";
-    const blocked = resources + "/0.2.1";
+    const blocked = resources + "/0.2.12";
     const mode = statSync(resources).mode;
     const timing = updates + "apply-timing.json";
     const previous = existsSync(timing) && read(timing).pid;
@@ -119,11 +170,11 @@ async function exercise() {
       return res.end(serving.manifest);
     }
     serving.downloaded = true;
-    if (req.url !== "/0.2.1.AppImage") return res.writeHead(404).end();
+    if (req.url !== "/0.2.12.AppImage") return res.writeHead(404).end();
     if (serving.truncate) {
-      return createReadStream("0.2.1.AppImage", { end: 65535 }).pipe(res);
+      return createReadStream("0.2.12.AppImage", { end: 65535 }).pipe(res);
     }
-    createReadStream("0.2.1.AppImage").pipe(res);
+    createReadStream("0.2.12.AppImage").pipe(res);
   });
   server.listen(39574, "127.0.0.1");
   await once(server, "listening");
@@ -134,10 +185,11 @@ async function exercise() {
     for (const phase of ["busy", "install", "verify"]) {
       const child = spawn(app, [], { env: { ...env, GOOFS_OBS_RUNNING: phase === "busy" ? "1" : "0" }, stdio: "inherit" });
       const exit = once(child, "exit");
-      await waitFor(() => health(phase === "verify" ? "0.2.1" : "0.2.0"), { timeout: 30000, label: phase + " version" });
+      await waitFor(() => health(phase === "verify" ? "0.2.12" : "0.2.0"), { timeout: 30000, label: phase + " version" });
       const service = read(profile + "service.json");
       identity ??= service.install_capability;
       assert(identity && service.install_capability === identity, "same profile");
+      checkVoice();
       const fixture = "/e2e/fixtures/chat-identity";
       const saved = "data/goofs-factory-beta/Goofs/goofs/chat-identity";
       const compiled = join(saved, "panel.json");
@@ -148,6 +200,10 @@ async function exercise() {
       if (phase === "busy") {
         cpSync(fixture, saved, { recursive: true });
         await waitFor(() => checks === 1, { label: "startup check" });
+        await waitFor(() => !existsSync(resources + "/0.1.9"), { label: "removed oldest packaged tools" });
+        assert(existsSync(resources + "/0.1.10/sidecar.mjs"), "kept newest older version in numeric order");
+        await waitFor(() => readdirSync(resources).every(name => !name.startsWith(".goofs-retired-")),
+          { label: "finished interrupted cleanup" });
         // Allow the 1.5s bridge tick to paint the current-version footer on the fixed 1280×800 display.
         await delay(2000);
         assert(checks === 1 && !ready(), "opening the window did not double-check");
@@ -171,7 +227,16 @@ async function exercise() {
         for (const name of readdirSync(fixture)) {
           assert(readFileSync(join(saved, name)).equals(readFileSync(join(fixture, name))), "preserved " + name);
         }
-        assert(existsSync(profile + "resources/0.2.1/sidecar.mjs"), "matching resources");
+        assert(existsSync(profile + "resources/0.2.12/sidecar.mjs"), "matching resources");
+        await waitFor(() => !existsSync(resources + "/0.1.10") && !existsSync(resources + "/0.2.10"),
+          { label: "retired old and never-launched packages" });
+        assert(existsSync(resources + "/0.2.0/sidecar.mjs"), "previous working version available after skipping releases");
+        assert(existsSync(resources + "/0.1.11/sidecar.mjs"), "incomplete resources left alone without displacing recovery");
+        assert(!existsSync(resources + "/0.2.12/.pending-launch"), "new launch confirmed");
+        for (const file of ["0.9.0/sidecar.mjs", "0.1.3-backup/sidecar.mjs", "0.1.4/notes", "0.1.5/sidecar.mjs", "sidecar.mjs", ".stage.keep"]) {
+          assert(existsSync(join(resources, file)), "kept unrelated or newer resources: " + file);
+        }
+        checkVoice();
       } else {
         await waitFor(ready, { timeout: 60000, label: "signed staged release" });
       }
@@ -179,6 +244,8 @@ async function exercise() {
         for (const afterExit of [false, true]) {
           if (afterExit) next = { manifest: JSON.stringify(upgrade) };
           await rollback(afterExit, upgrade);
+          checkVoice();
+          assert(existsSync(resources + "/0.1.10/sidecar.mjs"), "failure kept recovery resources");
           assert(child.signalCode === null && (child.exitCode !== null) === afterExit, "original process survived only the pre-launch failure");
           assert(read(profile + "service.json").install_capability === identity, "profile after rollback");
           if (afterExit) await waitFor(() => serving === next, { label: "restored build checks the same offer" });
@@ -199,7 +266,7 @@ async function exercise() {
       if (phase === "install") {
         // The supervisor relaunched this window. Its quit is observed through the new install receipt.
         await waitFor(() => existsSync(updates + "installed-linux.json"), { timeout: 30000, label: "install on quit" });
-        assert(readFileSync(app).equals(readFileSync("0.2.1.AppImage")), "signed bytes installed");
+        assert(readFileSync(app).equals(readFileSync("0.2.12.AppImage")), "signed bytes installed");
         next = { manifest: readFileSync("stale.json") };
       }
     }

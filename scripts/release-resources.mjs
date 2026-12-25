@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export function copyOverlay(overlay) {
@@ -15,4 +15,6 @@ export function stageResources(resources, overlay = join(resources, "overlay")) 
   });
   rmSync(join(resources, ".staging.json"));
   copyOverlay(overlay);
+  // An extracted build becomes a recovery candidate only after it draws a window.
+  writeFileSync(join(resources, ".pending-launch"), "");
 }
