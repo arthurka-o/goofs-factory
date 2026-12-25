@@ -32,6 +32,9 @@ two to four short answers specific to that question, in the streamer's language.
 string is the actual reply the streamer can select and edit. Omit this field for open
 text questions and all other outcomes. Treat their answer as the next message.
 
+Example fields for either question type:
+`"reply": "Who moves the spotlight?", "choices": ["The streamer", "Everyone in chat", "One viewer at a time"]`
+
 ## Feasibility
 
 Separate what the goof controls from the stakes the streamer describes. A real-world

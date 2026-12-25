@@ -6,8 +6,7 @@ route when the streamer asks you to pick. Use the feasibility rules for unsuppor
 
 Infer the trigger from the request. “Chats raise the score” means each message counts.
 When different triggers would materially change an unclear idea, ask one short question
-in `reply` with `outcome: "brainstorm"`. For example, “Who moves the spotlight?” with
-`choices: ["The streamer", "Everyone in chat", "One viewer at a time"]`.
+in `reply` with `outcome: "brainstorm"`.
 Start with simple, legible graphics. Save
 decorative lettering, stickers and displaying viewer text for requested changes.
 
