@@ -2,41 +2,131 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
+export RUNNER_TEMP
 RUNNER_TEMP=$(mktemp -d)
 trap 'rm -rf "$RUNNER_TEMP"' EXIT
 cd "$RUNNER_TEMP"
 ln -s "$root/scripts" scripts
 mkdir assets
 cp "$root/e2e/fixtures/changelog.json" assets/
-touch assets/Goofs-Factory-Beta.{exe,AppImage,bin} assets/beta.json
 export GITHUB_REPOSITORY=sample/goofs GITHUB_SHA=abc123 PREVIOUS_BETA=v0.3.6 GOOFS_UPDATE_VERSION=0.3.7
+export GITHUB_OUTPUT="$RUNNER_TEMP/output"
+unset GOOFS_UPDATE_KEY
+for ext in exe AppImage bin; do printf 'sample %s' "$ext" > "assets/Goofs-Factory-Beta.$ext"; done
+node scripts/update-feed.mjs keygen beta "$RUNNER_TEMP/keys" >/dev/null
+node scripts/update-feed.mjs sign beta "$RUNNER_TEMP/keys" 0.3.7 8 \
+  https://github.com/sample/goofs/releases/download/v0.3.7/ \
+  linux-x86_64=assets/Goofs-Factory-Beta.AppImage windows-x86_64=assets/Goofs-Factory-Beta.bin > assets/beta.json
 
-# Stop at the draft boundary for both the first attempt and a retry.
-gh() {
-  case "$1 $2" in
-    "release view") echo v0.3.6 ;;
-    "api repos/sample/goofs/releases/generate-notes")
-      for field in tag_name=v0.3.7 previous_tag_name=v0.3.6 target_commitish=abc123; do
-        [[ " $* " == *" $field "* ]] || return 1
-      done
-      echo '{"body":"## What’s Changed\n* Build tools in #103\n\n**Full Changelog**: v0.3.6...v0.3.7"}' ;;
-    "api repos/sample/goofs/releases?per_page=100") echo "$inventory" ;;
-    "release create"|"release edit")
-      [[ "$2" == "$expected" && " $* " == *" --notes-file $RUNNER_TEMP/release-notes.md "* ]] || exit 1
-      exit 0 ;;
+git() {
+  case "$1" in
+    merge-base) return 0 ;;
+    rev-parse) if [[ $2 == v0.3.6* ]]; then echo old; else echo abc123; fi ;;
+    rev-list) echo 4 ;;
+    ls-tree) if [[ $3 == v0.3.7 ]]; then echo scripts/dev-feed.sh; fi ;;
+    show) cat "$RUNNER_TEMP/live" ;;
     *) return 1 ;;
   esac
 }
-for expected in create edit; do
-  inventory='[]'
-  if [[ "$expected" == edit ]]; then
-    inventory='[{"tag_name":"v0.3.7","draft":true,"target_commitish":"abc123"}]'
+gh() {
+  local dir=$RUNNER_TEMP
+  echo "$*" >> "$dir/calls"
+  case "$1 $2" in
+    "release list") cat "$dir/newest" ;;
+    "release view")
+      if [[ $3 == --json ]]; then cat "$dir/stable"; return; fi
+      jq -n --argjson draft "$(cat "$dir/draft")" --argjson assets "$(cat "$dir/metadata")" \
+        '{isDraft:$draft, isPrerelease:true, targetCommitish:"abc123", assets:$assets}' ;;
+    "release download") cp "$dir/assets/$5" "$7" ;;
+    "api repos/sample/goofs/releases/generate-notes")
+      [[ " $* " == *' tag_name=v0.3.7 '* && " $* " == *' target_commitish=abc123 '* ]] || return 1
+      echo '{"body":"## What’s Changed\n* Build tools in #103\n\n**Full Changelog**: v0.3.6...v0.3.7"}' ;;
+    "api repos/sample/goofs/releases?per_page=100") cat "$dir/inventory" ;;
+    "release create"|"release upload")
+      for file in Goofs-Factory-Beta.{exe,AppImage,bin} beta.json changelog.json SHA256SUMS; do
+        jq -n --arg name "$file" --arg digest "sha256:$(sha256sum "$file" | cut -d' ' -f1)" \
+          --argjson size "$(stat -c%s "$file")" '{name:$name,digest:$digest,size:$size}'
+      done | jq -s . > "$dir/metadata" ;;
+    "release edit")
+      if [[ "$*" == *--draft=false* ]]; then
+        [[ "$*" == *'--prerelease --latest=false'* ]] || return 1
+        echo false > "$dir/draft"
+        echo v0.3.7 > "$dir/newest"
+      fi ;;
+    "api repos/sample/goofs/git/matching-refs/heads/desktop-updates")
+      if [[ -s $dir/live ]]; then echo old; fi ;;
+    "api repos/sample/goofs/contents/beta.json?ref=old") cat "$dir/live" ;;
+    "api repos/sample/goofs/git/trees")
+      jq -jr '.tree[0].content' > "$dir/tree"
+      echo tree ;;
+    "api repos/sample/goofs/git/commits")
+      jq -e '.tree == "tree" and (.parents == [] or .parents == ["old"])' >/dev/null || return 1
+      echo commit ;;
+    "api repos/sample/goofs/git/refs"|"api -X")
+      [[ "$*" == *'sha=commit'* ]] || return 1
+      cp "$dir/tree" "$dir/live" ;;
+    *) return 1 ;;
+  esac
+}
+export -f gh git
+
+echo v0.3.6 > newest
+ACTION=dev bash scripts/beta-version.sh
+grep -qx 'previous=v0.3.6' output
+grep -qx 'version=0.3.7' output
+for attempt in create retry; do
+  : > calls
+  echo true > draft
+  echo v0.3.6 > newest
+  if [[ $attempt == create ]]; then
+    echo '[]' > inventory
+  else
+    echo '[{"tag_name":"v0.3.7","draft":true,"target_commitish":"abc123"}]' > inventory
+    echo '{"sequence":7}' > live
   fi
-  (source scripts/publish-beta.sh)
+  bash scripts/publish-beta.sh
+  if [[ $attempt == create ]]; then
+    grep -q 'release create v0.3.7 .*--prerelease' calls
+    grep -q 'ref=refs/heads/desktop-updates' calls
+  else
+    grep -q 'release upload v0.3.7' calls
+    grep -q 'PATCH .*force=false' calls
+  fi
+  cmp live assets/beta.json
   grep -q 'Catch up after an update' release-notes.md
   grep -q 'Install:' release-notes.md
-  if grep -Eq 'Что нового|Установка|Прочитать' release-notes.md; then exit 1; fi
+  if grep -Eq 'Fewer restarts|Что нового|Установка|Прочитать' release-notes.md; then exit 1; fi
   cmp "$root/e2e/fixtures/changelog.json" assets/changelog.json
   [[ $(grep -c 'Build tools in #103' release-notes.md) == 1 ]]
   grep -q 'Full Changelog' release-notes.md
 done
+
+: > output
+ACTION=dev bash scripts/beta-version.sh
+[[ ! -s output ]]
+echo '{"sequence":7}' > live
+ACTION=dev bash scripts/beta-version.sh
+grep -qx 'sync=v0.3.7' output
+cp metadata verified
+jq 'map(if .name == "Goofs-Factory-Beta.bin" then .digest = "changed" else . end)' verified > metadata
+if bash scripts/dev-feed.sh v0.3.7; then exit 1; fi
+grep -qx '{"sequence":7}' live
+cp verified metadata
+bash scripts/dev-feed.sh v0.3.7
+cmp live assets/beta.json
+echo '{"sequence":9,"release":{"version":"0.3.8"}}' > live
+if bash scripts/dev-feed.sh v0.3.7; then exit 1; fi
+
+# Promote a tested build behind dev. Only the release metadata and the stable PR range change.
+echo v0.3.5 > stable
+echo v0.3.8 > newest
+: > calls
+bash scripts/publish-beta.sh promote v0.3.7
+grep -q 'previous_tag_name=v0.3.5' calls
+grep -q 'release edit v0.3.7 --prerelease=false --latest' calls
+grep -q 'Fewer restarts' release-notes.md
+grep -q 'Catch up after an update' release-notes.md
+if grep -Eq 'release (create|upload)|/git/' calls; then exit 1; fi
+echo v0.3.8 > stable
+if bash scripts/publish-beta.sh promote v0.3.7; then exit 1; fi
+echo 'Dev publication, feed recovery and promotion passed.'

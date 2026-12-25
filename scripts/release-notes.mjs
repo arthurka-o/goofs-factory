@@ -24,9 +24,12 @@ export function validate(entries) {
 if (import.meta.main) {
   const entries = JSON.parse(readFileSync(process.argv[2], "utf8"));
   validate(entries);
-  const changes = entries.filter(entry => entry.version === process.argv[3]);
   const escape = s => s.replace(/[\\*_`[\]~#|]/g, "\\$&");
   if (!process.argv[3]) process.exit(0);
+  const patch = version => Number(version.split(".")[2]);
+  const end = patch(process.argv[3]);
+  const start = process.argv[4] ? patch(process.argv[4]) : end - 1;
+  const changes = entries.filter(entry => patch(entry.version) > start && patch(entry.version) <= end);
   console.log("## What’s new\n");
   for (const { en: { title, body } } of changes) {
     console.log(`- **${escape(title)}** — ${escape(body)}`);
