@@ -290,7 +290,7 @@ export default async function run() {
     assert(!workspace.texts.includes("test"), "the test-mode badge is translated");
     const workbench = await clickWait("Мастерская", s => s.texts.includes("Опишите идею на Главной, а здесь проверьте и одобрите план сборки."), "Russian empty Workbench");
     assertEqual(workbench.elements.filter(e => e.role === "button" && e.name === "Новый гуф").length, 1, "one translated New goof action");
-    assert(!workbench.texts.includes("НЕДАВНИЕ ЗАДАЧИ") && !workbench.texts.includes("СЕАНСЫ АГЕНТА"), "empty history sections stay hidden in Russian");
+    assert(!workbench.texts.includes("НЕДАВНИЕ ЗАДАЧИ"), "empty history stays hidden in Russian");
     const dashboard = await clickWait("Главная", s => s.texts.includes("Что устроим на стриме?"), "Russian dashboard");
     assert(dashboard.texts.includes("Отправить идею") && dashboard.elements.some(e => e.key === "dashboard-build" && e.name === "Отправить идею") &&
       dashboard.texts.includes("Встроенный"), "the composer label, accessible name and example badges are translated");

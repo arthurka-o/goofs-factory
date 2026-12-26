@@ -442,7 +442,7 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     if let Some(visible) = job.viewer_overlay {
         let label = if visible {
             tr(
-                "This goof adds an overlay for viewers. After starting it, choose an OBS source in Studio or position it manually. Goof tests skip OBS placement, so check it in OBS.",
+                "This goof adds an overlay for viewers. After starting it, choose an OBS source in Studio or position it manually.",
             )
         } else {
             tr("Viewers won’t see an overlay.")
@@ -490,17 +490,12 @@ fn delivered_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         tr("Installed. Choose Rehearse in Studio to try it privately.")
     };
     let mut out = titled_card(pal, tr("Your goof is ready"), Some(hint));
-    if let Some(summary) = job.result_text("summary")
-        && !summary.trim().is_empty()
+    // The streamer approved this wording. Builder notes describe implementation and verification.
+    if let Some(item) = job
+        .active_items()
+        .find(|item| job.mode != "revise" || change_marker(job, &item.id).is_some())
     {
-        out = out.child(prose(pal, summary));
-    }
-    if let Some(caveats) = job.result.get("caveats").and_then(Value::as_array) {
-        for caveat in caveats.iter().filter_map(Value::as_str) {
-            if !caveat.trim().is_empty() {
-                out = out.child(warning(pal, caveat));
-            }
-        }
+        out = out.child(prose(pal, &item.text));
     }
     let mut actions = row()
         .w_full()

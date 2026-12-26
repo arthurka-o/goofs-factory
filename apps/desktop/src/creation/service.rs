@@ -554,6 +554,7 @@ impl CreationService {
             }
             InterpretOutcome::Contract {
                 name,
+                card_description,
                 items,
                 viewer_overlay,
             } => {
@@ -572,6 +573,8 @@ impl CreationService {
                     items,
                 )?;
                 contract.viewer_overlay = Some(viewer_overlay.unwrap_or(false));
+                contract.card_description =
+                    super::contract::card_description(&card_description, &job.description);
                 let viewer_overlay = contract.viewer_overlay;
                 let active_count = contract.active_count();
                 job.contract_revision = contract.revision;
@@ -1360,7 +1363,15 @@ impl CreationService {
         let mut retries = 0u32;
         let mut continuations = 0u32;
         let mut attempt_number = 0u32;
-        let mut current_prompt = prompt;
+        let mut current_prompt = if kind == CreationModelKind::Acceptance {
+            prompt
+        } else {
+            let language = match self.storage().setting(crate::core::UI_LANGUAGE)?.as_deref() {
+                Some("ru") => "Russian",
+                _ => "English",
+            };
+            format!("Workbench language: {language}.\n\n{prompt}")
+        };
         loop {
             let meter = self.load_meter(job_id)?;
             if meter.calls >= MAX_JOB_CALLS || meter.units >= MAX_JOB_UNITS {
@@ -1866,8 +1877,7 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
                         .name
                         .clone()
                         .unwrap_or_else(|| goof_title(&job.description));
-                    let goal: String = contract.description.chars().take(512).collect();
-                    let mut files = starter_files_for(&goal, &goof_id, &name)?;
+                    let mut files = starter_files_for(contract.card_text(), &goof_id, &name)?;
                     files.insert(build::ACCEPTANCE_TEST_FILE.to_string(), source.clone());
                     let candidate = self.goofs.create_candidate_from_files(&goof_id, &files)?;
                     candidate_id = Some(candidate.id.clone());
@@ -2318,6 +2328,16 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
                 }
             }
             let verify_started = std::time::Instant::now();
+            // Builders can replace goof.json. Finalize the card before checks bind the candidate tree.
+            if base_contract.as_ref().is_none_or(|base| {
+                base.items != contract.items || base.viewer_overlay != contract.viewer_overlay
+            }) && let Some(description) = contract.card_text()
+            {
+                crate::goofs::manifest::AuthoringManifest::set_description(
+                    &candidate.source,
+                    &description,
+                )?;
+            }
             let report = build::verify_candidate_for(
                 &self.goofs,
                 &candidate_id,
@@ -2836,7 +2856,7 @@ fn review_prompt(
         serde_json::to_string_pretty(&bindings_metadata()).unwrap_or_default(),
         serde_json::to_string_pretty(tts).unwrap_or_default(),
         if allow_name {
-            "If the change alters what the new goof mainly is, include an updated 2 to 5 word Title Case name; otherwise keep the current name."
+            "If the change alters what the new goof mainly is, include an updated 2 to 5 word name; otherwise keep the current name."
         } else {
             "This is an existing goof. Do not change its name."
         }

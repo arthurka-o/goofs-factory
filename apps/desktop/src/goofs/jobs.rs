@@ -8,14 +8,18 @@ use super::manifest::AuthoringManifest;
 pub const EMPTY_VIEW: &str = "export default function View() { return null; }\n";
 
 /// Builds the starter source files of a new goof with the selected display name.
-pub fn starter_files_for(goal: &str, id: &str, name: &str) -> GoofResult<BTreeMap<String, String>> {
+pub fn starter_files_for(
+    description: Option<String>,
+    id: &str,
+    name: &str,
+) -> GoofResult<BTreeMap<String, String>> {
     let id_json = serde_json::to_string(id)?;
     let name_json = serde_json::to_string(name)?;
     let manifest = AuthoringManifest {
         goof_api: goofs_protocol::GOOF_API,
         id: id.to_string(),
         name: name.to_string(),
-        description: Some(goal.to_string()),
+        description,
         version: Some("0.1.0".to_string()),
         author: Some("Goofs Factory".to_string()),
         license: Some("MIT".to_string()),

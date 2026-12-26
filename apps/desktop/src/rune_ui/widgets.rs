@@ -254,13 +254,7 @@ impl IconName {
             (IconName::Export, &["Export"]),
             (
                 IconName::External,
-                &[
-                    "Open",
-                    "Open goof",
-                    "open session",
-                    "Open studio",
-                    "open the library",
-                ],
+                &["Open", "Open goof", "Open studio", "open the library"],
             ),
             (IconName::Sun, &["Toggle the appearance", "Light"]),
             (IconName::Moon, &["Dark"]),

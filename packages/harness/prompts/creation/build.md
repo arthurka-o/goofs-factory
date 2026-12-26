@@ -26,7 +26,7 @@ require fresh authorization for irreversible effects.
 
 Run validate_goof on the completed source. Fix reported failures and check the changed source.
 When the report says ok and the approved behaviour is implemented, call finish next.
-The streamer reads your summary in Workbench. Give one short sentence about how to try it.
-Reserve caveats for unresolved limitations, such as an unavailable browser preview.
+Summarize how to try the goof in the language of the approved behaviour.
+Reserve caveats for unresolved limitations that affect use of this goof.
 The separate verifier decides acceptance.
 A truncated tool result is only a preview; request the missing information before relying on it.

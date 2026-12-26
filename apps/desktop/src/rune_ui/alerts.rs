@@ -160,7 +160,7 @@ pub fn collect(ctx: &CoreCtx, probe: &Probe, goofs: &[GoofRow]) -> Vec<Alert> {
             None => tr("Background task").to_string(),
         }
     };
-    for approval in model::approval_rows(ctx, None)
+    for approval in model::approval_rows(ctx)
         .into_iter()
         .filter(|approval| approval.decision == "pending" && approval.codemode_id.is_none())
     {
@@ -194,7 +194,7 @@ pub fn collect(ctx: &CoreCtx, probe: &Probe, goofs: &[GoofRow]) -> Vec<Alert> {
         });
     }
     for session in &sessions {
-        for snapshot in model::snapshot_rows(ctx, Some(&session.id)) {
+        for snapshot in model::snapshot_rows(ctx, &session.id) {
             if snapshot.status != "awaiting_approval" {
                 continue;
             }

@@ -30,10 +30,10 @@ export default async function run() {
       (await desktop.rpc("creation.events", { jobId: id })).events.map((event) => event.kind);
 
     await desktop.rpc("ui.click", { target: "Workbench" });
-    const sessions = await waitUi(s => s.screen === "Workbench" && s.texts.includes("AGENT SESSIONS"), "session-only history");
-    assert(!sessions.texts.includes("RECENT WORK") && sessions.texts.includes("Agent session"), "a saved session has a detail pane without a creation job");
-    await desktop.rpc("ui.click", { target: "role:button:Open session: Planning" });
-    await waitUi(s => s.texts.includes("TRANSCRIPT"), "the saved session opens its transcript");
+    const empty = await waitUi(s => s.screen === "Workbench" &&
+      s.texts.includes("Describe your idea on the Dashboard, then review and approve it here."), "empty Workbench with a saved session");
+    assert(!empty.texts.includes("Planning") && !empty.texts.includes("RECENT WORK") &&
+      !empty.elements.some(e => e.name === "Open session: Planning"), "a saved agent session creates no Workbench entry");
     await desktop.rpc("ui.click", { target: "New goof" });
     await waitUi(s => s.screen === "Dashboard", "New goof remains available with saved sessions");
 
@@ -56,6 +56,9 @@ export default async function run() {
     const building = await waitUi((snap) => jobRow(snap, jobId)?.stage === "building", "the approved build is in flight");
     assert(building.screen === "Workbench" && !building.elements.some((row) => row.name === "Approve & build"),
       "approving removes the approval action while the build runs");
+    assert(building.texts.includes("RECENT WORK") && !building.texts.includes("Planning") &&
+      !building.texts.includes("AGENT SESSIONS") && !building.texts.includes("TRANSCRIPT"),
+      "the in-flight job stays visible without agent sessions or transcripts");
     await expectRpcError(desktop.rpc("creation.approve", { jobId }), "invalid_state");
 
     await desktop.rpc("ui.click", { target: "role:button:Library" });

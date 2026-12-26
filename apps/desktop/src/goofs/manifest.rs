@@ -234,18 +234,7 @@ impl AuthoringManifest {
             )
             .with_path(new_id.to_string()));
         }
-        let path = dir.join(AUTHORING_FILE);
-        let bytes = fsutil::read_bounded(&path, fsutil::MAX_FILE_BYTES)?;
-        let mut value: Value = serde_json::from_slice(&bytes).map_err(|error| {
-            GoofError::new("invalid_manifest", error.to_string()).with_path(AUTHORING_FILE)
-        })?;
-        let object = value.as_object_mut().ok_or_else(|| {
-            GoofError::new("invalid_manifest", "goof.json must be an object")
-                .with_path(AUTHORING_FILE)
-        })?;
-        object.insert("id".to_string(), Value::String(new_id.to_string()));
-        let payload = serde_json::to_vec_pretty(&value)?;
-        fsutil::write_atomic(&path, &payload)
+        Self::set_text(dir, "id", new_id)
     }
 
     /// Rewrites the display name of `goof.json`; every other field is left as it was.
@@ -257,7 +246,15 @@ impl AuthoringManifest {
                     .with_path("name"),
             );
         }
-        let path = dir.join(AUTHORING_FILE);
+        Self::set_text(dir, "name", &name)
+    }
+
+    pub fn set_description(dir: &Path, description: &str) -> GoofResult<()> {
+        Self::set_text(dir, "description", description)
+    }
+
+    fn set_text(dir: &Path, key: &str, text: &str) -> GoofResult<()> {
+        let path = fsutil::resolve_confined(dir, AUTHORING_FILE)?;
         let bytes = fsutil::read_bounded(&path, fsutil::MAX_FILE_BYTES)?;
         let mut value: Value = serde_json::from_slice(&bytes).map_err(|error| {
             GoofError::new("invalid_manifest", error.to_string()).with_path(AUTHORING_FILE)
@@ -266,7 +263,10 @@ impl AuthoringManifest {
             GoofError::new("invalid_manifest", "goof.json must be an object")
                 .with_path(AUTHORING_FILE)
         })?;
-        object.insert("name".to_string(), Value::String(name));
+        if object.get(key).and_then(Value::as_str) == Some(text) {
+            return Ok(());
+        }
+        object.insert(key.to_string(), Value::String(text.to_owned()));
         fsutil::write_atomic(&path, &serde_json::to_vec_pretty(&value)?)
     }
 

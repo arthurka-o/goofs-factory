@@ -15,6 +15,7 @@ pub const MAX_ITEM_CHARS: usize = 512;
 pub const MAX_DESCRIPTION_CHARS: usize = 4_000;
 /// The most characters of a generated goof name the service keeps.
 pub const MAX_GENERATED_NAME_CHARS: usize = 48;
+pub const MAX_CARD_CHARS: usize = 72;
 
 /// A behaviour proposed by the interpreter before the server assigns an id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -78,6 +79,8 @@ pub struct Contract {
     pub goof_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_description: Option<String>,
     pub revision: u32,
     pub description: String,
     pub platforms: Vec<String>,
@@ -147,17 +150,27 @@ pub fn clean_new_items(items: Vec<NewContractItem>) -> Vec<NewContractItem> {
 
 /// Trims and bounds a model-generated goof name, keeping it to at most one line.
 pub fn clean_generated_name(raw: Option<&str>) -> Option<String> {
-    let raw = raw?.split_whitespace().collect::<Vec<_>>().join(" ");
+    short_line(raw?, MAX_GENERATED_NAME_CHARS)
+}
+
+pub fn card_description(raw: &str, request: &str) -> Option<String> {
+    let text = short_line(raw, MAX_CARD_CHARS)?;
+    let request = request.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!request.starts_with(&text)).then_some(text)
+}
+
+fn short_line(raw: &str, limit: usize) -> Option<String> {
+    let raw = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     if raw.is_empty() {
         return None;
     }
-    if raw.chars().count() <= MAX_GENERATED_NAME_CHARS {
+    if raw.chars().count() <= limit {
         return Some(raw);
     }
     let mut out = String::new();
     for word in raw.split(' ') {
         let next = out.chars().count() + usize::from(!out.is_empty()) + word.chars().count();
-        if next > MAX_GENERATED_NAME_CHARS {
+        if next > limit {
             break;
         }
         if !out.is_empty() {
@@ -166,7 +179,7 @@ pub fn clean_generated_name(raw: Option<&str>) -> Option<String> {
         out.push_str(word);
     }
     if out.is_empty() {
-        return Some(raw.chars().take(MAX_GENERATED_NAME_CHARS).collect());
+        return Some(raw.chars().take(limit).collect());
     }
     let trimmed = out.trim_end_matches([',', '.', ';', ':']).trim();
     Some(trimmed.to_string())
@@ -268,6 +281,7 @@ impl Contract {
             id: id.into(),
             goof_id: None,
             name: clean_generated_name(name.as_deref()),
+            card_description: None,
             revision: 1,
             description,
             platforms,
@@ -306,6 +320,14 @@ impl Contract {
             .iter()
             .filter(|item| item.status == ContractItemStatus::Active)
             .collect()
+    }
+
+    pub fn card_text(&self) -> Option<String> {
+        self.card_description.clone().or_else(|| {
+            self.active_items()
+                .into_iter()
+                .find_map(|item| card_description(&item.text, &self.description))
+        })
     }
 
     /// The number of active behaviour items.
@@ -444,6 +466,7 @@ pub fn apply_edit(existing: &Contract, inputs: Vec<ContractItemInput>) -> GoofRe
 
     let mut contract = existing.clone();
     contract.revision = contract.revision.saturating_add(1);
+    contract.card_description = None;
     contract.items = final_items;
     contract.approved_at = None;
     contract.acceptance_digest = None;

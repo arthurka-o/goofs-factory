@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::fmt::{Display, Write};
 use std::sync::LazyLock;
 
-pub const KEY: &str = "ui.language";
+pub use crate::core::UI_LANGUAGE as KEY;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Language {
