@@ -1,0 +1,134 @@
+{
+  "rootId": "n1",
+  "nodes": [
+    {
+      "id": "n1",
+      "kind": "ui.screen",
+      "props": {
+        "title": "Chat Chaos Meter"
+      },
+      "children": [
+        "n2"
+      ]
+    },
+    {
+      "id": "n2",
+      "kind": "ui.column",
+      "props": {
+        "gap": "sm"
+      },
+      "children": [
+        "n3",
+        "threshold",
+        "n8"
+      ]
+    },
+    {
+      "id": "n3",
+      "kind": "ui.row",
+      "props": {
+        "gap": "sm"
+      },
+      "children": [
+        "meter",
+        "peak",
+        "alerts"
+      ]
+    },
+    {
+      "id": "meter",
+      "kind": "ui.stat",
+      "props": {
+        "bind": {
+          "$bind": "state.meter"
+        },
+        "label": "Chaos"
+      },
+      "children": []
+    },
+    {
+      "id": "peak",
+      "kind": "ui.stat",
+      "props": {
+        "bind": {
+          "$bind": "state.peak"
+        },
+        "label": "Peak"
+      },
+      "children": []
+    },
+    {
+      "id": "alerts",
+      "kind": "ui.stat",
+      "props": {
+        "bind": {
+          "$bind": "state.alerts"
+        },
+        "label": "Alerts"
+      },
+      "children": []
+    },
+    {
+      "id": "threshold",
+      "kind": "ui.slider",
+      "props": {
+        "action": {
+          "$action": "action.threshold"
+        },
+        "bind": {
+          "$bind": "state.threshold"
+        },
+        "label": "Threshold",
+        "max": 100.0,
+        "min": 5.0,
+        "step": 5.0
+      },
+      "children": []
+    },
+    {
+      "id": "n8",
+      "kind": "ui.row",
+      "props": {
+        "gap": "sm"
+      },
+      "children": [
+        "reset",
+        "threshold_down",
+        "threshold_up"
+      ]
+    },
+    {
+      "id": "reset",
+      "kind": "ui.button",
+      "props": {
+        "action": {
+          "$action": "action.reset"
+        },
+        "label": "Reset"
+      },
+      "children": []
+    },
+    {
+      "id": "threshold_down",
+      "kind": "ui.button",
+      "props": {
+        "action": {
+          "$action": "action.threshold_down"
+        },
+        "label": "Threshold down"
+      },
+      "children": []
+    },
+    {
+      "id": "threshold_up",
+      "kind": "ui.button",
+      "props": {
+        "action": {
+          "$action": "action.threshold_up"
+        },
+        "label": "Threshold up"
+      },
+      "children": []
+    }
+  ]
+}

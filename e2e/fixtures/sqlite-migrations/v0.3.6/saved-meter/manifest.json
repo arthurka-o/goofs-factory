@@ -1,0 +1,66 @@
+{
+  "goofApi": 1,
+  "id": "saved-meter",
+  "name": "Chat Chaos Meter",
+  "description": "Chat drives a chaos meter with typed commands, and the overlay shows the mood of the room.",
+  "version": "1.0.0",
+  "author": "Goofs Factory",
+  "license": "MIT",
+  "provenance": {
+    "kind": "imported",
+    "source": "chat-chaos-meter@1.0.0"
+  },
+  "entryFile": "logic.ts",
+  "stateFile": "state.ts",
+  "controlsFile": "controls.ts",
+  "viewFile": "view.tsx",
+  "panelFile": "panel.tsx",
+  "sceneSpecFiles": [],
+  "specFiles": [
+    "logic.test.ts"
+  ],
+  "permissions": [
+    {
+      "action": "twitch.chat.read",
+      "resource": "twitch/chat",
+      "effect": "allow"
+    }
+  ],
+  "integrations": [
+    "twitch"
+  ],
+  "extensionDependencies": [],
+  "usedSurface": {
+    "tokens": [
+      {
+        "bindingId": "state.read",
+        "schemaFingerprint": "8a9ea56b27792e69434a091f1d270c9095ecd0ff12f0025e0eddb311a6951ee9"
+      },
+      {
+        "bindingId": "state.write",
+        "schemaFingerprint": "e863436c9a2a0df0914d64c754ed0a24f9fa34326b9d55f3b1b38a4e13748f49"
+      }
+    ],
+    "sha256": "fa2442a911a1e8f288cd337ab8fa2aa06ff54a475a75c9442482d60d03ac5993"
+  },
+  "fingerprints": {
+    "treeSha256": "2c73db1455857689c9f907b06956c22af277285ed12e961d5b595bc4af7b5799",
+    "stateContractSha256": "6fd7b89c04e50e0b9f895797136d2d2a6c42362c8b6d4ffb4e2ea9343273bf93",
+    "panelTreeSha256": "d7721076905684f28e73a381de39f2ac37b791fa02d8f50f08c1fe140e5f7db8",
+    "viewBundleSha256": "ef3803da55b8991d14d8c170aa9de9c87dd1b73f2277d8d23bf6d0aaa54f6883"
+  },
+  "scenarios": [
+    {
+      "id": "meter-follows-chat",
+      "testDigest": "fb8e9e3c5d656b8f26fd98f0fb09fd9bfa988113c6590bb054958ef2fef3c381"
+    },
+    {
+      "id": "threshold-alerts",
+      "testDigest": "fb8e9e3c5d656b8f26fd98f0fb09fd9bfa988113c6590bb054958ef2fef3c381"
+    },
+    {
+      "id": "reset-clears-the-room",
+      "testDigest": "fb8e9e3c5d656b8f26fd98f0fb09fd9bfa988113c6590bb054958ef2fef3c381"
+    }
+  ]
+}
