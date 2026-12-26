@@ -364,6 +364,19 @@ export default function View({ state }: { state: State }) {
 }
 `;
 
+export const manualBingo = {
+  name: "Chat Bingo",
+  idea: "Pick a chat bingo square",
+  item: BINGO_ITEM_TEXT,
+  test: BINGO_TEST,
+  files: {
+    "state.ts": BINGO_STATE,
+    "controls.ts": BINGO_CONTROLS,
+    "logic.ts": BINGO_LOGIC,
+    "view.tsx": BINGO_VIEW,
+  },
+};
+
 const BINGO_PANEL = `import { ui } from "@goofs/goof-sdk/panel";
 
 export default function Panel() {
