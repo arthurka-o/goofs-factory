@@ -17,17 +17,28 @@ function checkerSwitch(profile) {
     hold() {
       writeFileSync(gate, "");
     },
-    async breakAt(stage, job, script) {
-      await waitFor(async () => {
+    async pauseAt(stage, job, text = "") {
+      return waitFor(async () => {
         const dir = scratch(profile).map(name => join(profile, name)).find(path =>
           existsSync(join(path, "preview.html")) && !existsSync(join(path, "proceed")));
         if (!dir) return false;
-        if ((await job()).stage === stage) return true;
+        const html = readFileSync(join(dir, "preview.html"), "utf8");
+        if (!html.endsWith("</html>")) return false;
+        if ((await job()).stage === stage && html.includes(text)) return dir;
         writeFileSync(join(dir, "proceed"), "");
         return false;
       }, { timeout: 60000, label: `before the ${stage} checker launches` });
+    },
+    async breakAt(stage, job, script) {
+      await this.pauseAt(stage, job);
       this.hide();
       if (script) writeFileSync(this.program, `#!/bin/sh\n${script}\n`, { mode: 0o700 });
+      unlinkSync(gate);
+    },
+    async failComparison(job) {
+      const dir = await this.pauseAt("building", job, "Installed score");
+      // Only the installed view hangs. The control and the replacement can still render.
+      writeFileSync(join(dir, "preview.html"), "<script>for (;;) {}</script>");
       unlinkSync(gate);
     },
     hide() {
@@ -85,7 +96,7 @@ async function brokenCheckers(desktop, path, jobId, approvedAt) {
 
 async function checkRecovery(viewerOverlay) {
   const profile = tempDir("goofs-e2e-preview-recovery-");
-  const view = viewerOverlay ? "export default function View() { return <div>Score</div>; }" : null;
+  const view = viewerOverlay ? "export default function View() { return <div>Installed score</div>; }" : null;
   const checker = checkerSwitch(profile);
   checker.hide();
   const env = {
@@ -207,14 +218,35 @@ async function checkRecovery(viewerOverlay) {
         "an unavailable checker leaves the approved revision unbuilt");
       assert(originalTree && await installedTree() === originalTree, "the current files are still installed");
       checker.restore();
-      await reopen(revision);
+      await reopen({ ...revision, ...checker.env });
       await screen("Resume build");
+      checker.hold();
+      await click("Resume build");
+      await checker.failComparison(get);
+      const stopped = await waitFor(async () => {
+        const job = await get();
+        return ["done", "failed", "interrupted"].includes(job.stage) && job;
+      }, { timeout: 75000, label: "installed overlay check" });
+      assert(stopped.stage === "interrupted" && stopped.error?.tag === "visual_baseline_failed" &&
+        stopped.result.interruptedStage === "building" && !stopped.result.sessionId &&
+        stopped.contract.approvedAt === saved.contract.approvedAt && await installedTree() === originalTree,
+        `the original overlay must render before styling can start: ${stopped.stage}`);
+      const pausedTrace = await desktop.rpc("creation.trace", { jobId: revisionId });
+      assert(!pausedTrace.agentSteps.length && !pausedTrace.events.some(e =>
+        ["build_started", "verification", "delivered"].includes(e.kind)), "no builder work before the comparison");
+      const comparison = await screen("Couldn’t preview the current overlay");
+      assert(comparison.texts.includes("Resume build") && comparison.texts.some(t => t.includes("Your goof is unchanged.")),
+        "the installed goof is safe and the change can resume");
+      await reopen(revision);
+      await screen("Couldn’t preview the current overlay");
       await click("Resume build");
       const updated = await waitFor(async () => {
         const job = await get();
         return job.stage === "done" || job.stage === "failed" ? job : null;
       }, { timeout: 60000, label: "revision delivered after recovery" });
+      const changeTrace = await desktop.rpc("creation.trace", { jobId: revisionId });
       assert(updated.stage === "done" && updated.contract.approvedAt === saved.contract.approvedAt &&
+        changeTrace.agentSteps.filter(step => step.kind === "model_call").length === 1 &&
         await installedTree() !== originalTree &&
         readFileSync(join(profile, "workspace", "goofs", done.result.goofId, "view.tsx"), "utf8").includes("#00ff00"),
         "resume installs the approved change");

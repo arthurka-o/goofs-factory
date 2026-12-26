@@ -2606,9 +2606,18 @@ pub(crate) fn safe_error_label(tag: &str) -> &'static str {
         | "stuck"
         | "invalid_turn" => "recovery",
         "denied" | "goofs_denied" | "approval_required" | "locked" => "permission",
-        "invalid_job" | "invalid_state" | "invalid_contract" | "invalid_request"
-        | "invalid_transition" | "invalid_interpret" | "acceptance_invalid"
-        | "incomplete_build" | "not_found" | "conflict" | "busy" => "validation",
+        "invalid_job"
+        | "invalid_state"
+        | "invalid_contract"
+        | "invalid_request"
+        | "invalid_transition"
+        | "invalid_interpret"
+        | "acceptance_invalid"
+        | "incomplete_build"
+        | "visual_baseline_failed"
+        | "not_found"
+        | "conflict"
+        | "busy" => "validation",
         _ => "other",
     }
 }

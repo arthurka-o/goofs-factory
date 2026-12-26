@@ -654,18 +654,21 @@ pub(super) fn interrupted_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let cancel_id = job.id.clone();
     let resume_pending = state.is_pending(&format!("creation-resume:{}", job.id));
     let cancel_pending = state.is_pending(&format!("creation-cancel:{}", job.id));
-    let (title, detail) = if job.error_tag.as_deref() == Some("preview_unavailable") {
-        (
+    let (title, detail) = match job.error_tag.as_deref() {
+        Some("preview_unavailable") => (
             tr("The overlay check couldn’t start"),
             tr(
                 "Your plan is saved. Select Resume build to try again. If it still fails, update Goofs Factory.",
             ),
-        )
-    } else {
-        (
+        ),
+        Some("visual_baseline_failed") => (
+            tr("Couldn’t preview the current overlay"),
+            tr("Your goof is unchanged. Select Resume build to try the comparison again."),
+        ),
+        _ => (
             tr("The build was interrupted"),
             tr("The app closed before this finished. You can pick it up where it stopped."),
-        )
+        ),
     };
     titled_card(pal, title, Some(detail)).child(
         row()

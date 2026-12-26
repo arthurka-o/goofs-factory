@@ -621,7 +621,7 @@ fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
                 out = out.child(status_dot(pal, tr("The change was cancelled"), Tone::Muted));
             }
             JobStage::Interrupted => {
-                out = out.child(if job.error_tag.as_deref() == Some("preview_unavailable") {
+                out = out.child(if job.error_retryable == Some(true) {
                     super::customize::interrupted_card(state, pal, job)
                 } else {
                     interrupted_row(state, pal, job)

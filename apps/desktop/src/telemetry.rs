@@ -46,6 +46,7 @@ fn reason(tag: &str) -> Option<&str> {
         | "validation_failed"
         | "instance_not_ready"
         | "preview_unavailable"
+        | "visual_baseline_failed"
         | "not_configured"
         | "transport_error"
         | "unauthorized"

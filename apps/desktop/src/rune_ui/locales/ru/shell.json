@@ -234,6 +234,8 @@
   "The build did not finish.": "Сборка не завершилась.",
   "The build ran out of room. Try a smaller change.": "В сборке не хватило места. Попробуйте изменение поменьше.",
   "The overlay check couldn’t start": "Не удалось запустить проверку оверлея",
+  "Couldn’t preview the current overlay": "Не удалось показать текущий оверлей",
+  "Your goof is unchanged. Select Resume build to try the comparison again.": "Гуф остался без изменений. Нажмите «Продолжить сборку», чтобы повторить сравнение.",
   "Your plan is saved. Select Resume build to try again. If it still fails, update Goofs Factory.": "План сохранён. Нажмите «Продолжить сборку», чтобы повторить проверку. Если это не поможет, обновите Goofs Factory.",
   "The build was interrupted": "Сборка была прервана",
   "The goof needs a name": "Гуфу нужно название",

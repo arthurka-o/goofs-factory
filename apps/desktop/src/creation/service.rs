@@ -1589,7 +1589,11 @@ impl CreationService {
         ) {
             return;
         }
-        let paused = error.tag == "preview_unavailable" && error.retryable;
+        let paused = error.retryable
+            && matches!(
+                error.tag.as_str(),
+                "preview_unavailable" | "visual_baseline_failed"
+            );
         let now = now_ms();
         let previous_stage = job.stage.as_str();
         let elapsed_ms = now.saturating_sub(job.created_at);
@@ -1612,7 +1616,7 @@ impl CreationService {
         crate::diagnostics::record("creation.error", fields);
         job.error = Some(error);
         if paused {
-            self.interrupt(&mut job, Some("preview_unavailable")).ok();
+            self.interrupt(&mut job, Some(&tag)).ok();
             return;
         }
         self.save_job(&job).ok();
@@ -2093,25 +2097,6 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
             && base_contract.as_ref().is_some_and(|base| {
                 base.viewer_overlay == Some(true) && base.items == contract.items
             });
-        let view_sdk = if contract.viewer_overlay == Some(false) {
-            ""
-        } else {
-            build::VIEW_SDK
-        };
-        let system_prompt = build::system_prompt(revision, view_sdk, styling_only);
-        self.add_event(
-            job_id,
-            "build_started",
-            json!({
-                "revision": revision,
-                "contractItems": contract.active_count(),
-                "systemChars": system_prompt.chars().count(),
-                "viewSdkChars": view_sdk.chars().count(),
-                "maxSteps": build::BUILD_MAX_STEPS,
-                "maxOutputTokens": build::BUILD_MAX_OUTPUT_TOKENS,
-            }),
-        )
-        .ok();
         let result = job.result.clone().unwrap_or_else(|| json!({}));
         let goof_id = job
             .goof_id
@@ -2133,6 +2118,29 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
                 GoofError::new("invalid_job", "the job has no staged candidate").with_path(job_id)
             })?;
         let candidate = self.goofs.candidate(&candidate_id)?;
+        // A styling change cannot be verified without the installed frames, even after a restart.
+        let visual_base = styling_only
+            .then(|| build::visual_baseline(&goofs, &goof_id))
+            .transpose()?;
+        let view_sdk = if contract.viewer_overlay == Some(false) {
+            ""
+        } else {
+            build::VIEW_SDK
+        };
+        let system_prompt = build::system_prompt(revision, view_sdk, styling_only);
+        self.add_event(
+            job_id,
+            "build_started",
+            json!({
+                "revision": revision,
+                "contractItems": contract.active_count(),
+                "systemChars": system_prompt.chars().count(),
+                "viewSdkChars": view_sdk.chars().count(),
+                "maxSteps": build::BUILD_MAX_STEPS,
+                "maxOutputTokens": build::BUILD_MAX_OUTPUT_TOKENS,
+            }),
+        )
+        .ok();
         let (locked, editable_view) = if styling_only {
             let installed = self.goofs.record(&goof_id)?;
             let view = installed.authoring.files().view;
@@ -2311,15 +2319,6 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
             }
         }
         let mut last_signature: Option<String> = None;
-        let visual_base = styling_only
-            .then(|| goofs.validate_with_seed(&goof_id, 1))
-            .transpose()?;
-        if visual_base
-            .as_ref()
-            .is_some_and(|base| base.report.preview_status == "unavailable")
-        {
-            return Err(crate::goofs::preview::unavailable());
-        }
         let mut verification_round = 0u32;
         loop {
             let current = self.job(job_id)?;
@@ -2366,7 +2365,7 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
                 &candidate_id,
                 &contract,
                 base_contract.as_ref(),
-                visual_base.as_ref().map(|base| &base.report),
+                visual_base.as_ref(),
             )?;
             verification_round = verification_round.saturating_add(1);
             self.add_event(

@@ -250,30 +250,72 @@ fn review_overlay(
     Ok(None)
 }
 
+pub(super) struct VisualBaseline {
+    digest: String,
+    preview: PreviewCapture,
+}
+
+pub(super) fn visual_baseline(goofs: &GoofService, goof_id: &str) -> GoofResult<VisualBaseline> {
+    let report = goofs.validate_with_seed(goof_id, 1)?.report;
+    if report.preview_status == "unavailable" && report.checks.view_bundle.is_some() {
+        return Err(crate::goofs::preview::unavailable());
+    }
+    let failed = || {
+        GoofError::new(
+            "visual_baseline_failed",
+            "Couldn’t preview the current overlay",
+        )
+        .with_cause(crate::goofs::error::Cause::VerificationFailed)
+        .retryable()
+    };
+    let bundle = report.checks.view_bundle.ok_or_else(failed)?;
+    let preview = report.preview.ok_or_else(failed)?;
+    if !preview.ok
+        || preview.states.is_empty()
+        || preview.states.iter().any(|state| {
+            state.screenshot.is_none() || state.overlay.as_ref().is_none_or(|o| o.total_pixels == 0)
+        })
+    {
+        return Err(failed());
+    }
+    Ok(VisualBaseline {
+        digest: bundle.digest,
+        preview,
+    })
+}
+
 fn review_change(
-    base: &CandidateReport,
+    base: &VisualBaseline,
     next: &CandidateReport,
     redesign: bool,
 ) -> Option<&'static str> {
-    if base.checks.view_bundle.as_ref()?.digest == next.checks.view_bundle.as_ref()?.digest {
+    let (Some(bundle), Some(preview)) = (&next.checks.view_bundle, &next.preview) else {
+        return Some("The new overlay has no rendered preview to compare.");
+    };
+    if base.digest == bundle.digest {
         return Some(
             "The compiled view is unchanged. Implement the approved direction in the viewer component.",
         );
     }
-    let states = &next.preview.as_ref()?.states;
+    let states = &preview.states;
     let mut visible = false;
     let mut changed = false;
     let mut measured = false;
     let mut reshaped = false;
-    for old in &base.preview.as_ref()?.states {
+    for old in &base.preview.states {
         let Some(new) = states
             .iter()
             .find(|state| state.label == old.label && state.source == old.source)
         else {
-            continue;
+            return Some(
+                "A preview state is missing. Preserve the existing visibility conditions.",
+            );
         };
-        if old.overlay.as_ref()?.visible_pixels == 0 {
-            if new.overlay.as_ref()?.visible_pixels > 0 {
+        let (Some(before), Some(after)) = (&old.overlay, &new.overlay) else {
+            return Some("The overlay previews have no visibility measurements to compare.");
+        };
+        if before.visible_pixels == 0 {
+            if after.visible_pixels > 0 {
                 return Some(
                     "A hidden state now draws graphics. Preserve the existing visibility conditions.",
                 );
@@ -281,7 +323,7 @@ fn review_change(
             continue;
         }
         visible = true;
-        if new.overlay.as_ref()?.visible_pixels == 0 {
+        if after.visible_pixels == 0 {
             return Some(
                 "A previously visible preview became empty. Restore its content and visibility conditions.",
             );
@@ -320,12 +362,12 @@ pub fn verify_candidate(
 }
 
 /// Verifies a candidate, guarding unchanged scenarios when revising a target goof.
-pub fn verify_candidate_for(
+pub(super) fn verify_candidate_for(
     goofs: &GoofService,
     candidate_id: &str,
     contract: &Contract,
     base_contract: Option<&Contract>,
-    visual_base: Option<&CandidateReport>,
+    visual_base: Option<&VisualBaseline>,
 ) -> GoofResult<VerifyReport> {
     let candidate = goofs.candidate(candidate_id)?;
     let source = read_acceptance(&candidate.source)?;
