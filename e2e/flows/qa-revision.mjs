@@ -19,14 +19,20 @@ function state(report, result) {
 }
 
 // Scripted replies omit the native provider's assistant row and call IDs.
-function linkCalls(db, session, tools) {
+function linkCalls(db, session, batches) {
   const rows = db.prepare("SELECT id, created_at FROM session_messages WHERE session_id = ? AND role = 'tool' ORDER BY created_at, rowid").all(session);
-  assert(rows.length === tools.length, "each builder call has a tool receipt");
-  const calls = tools.map(({ tool, ...args }, i) => ({ id: "call-" + i, name: tool, arguments: args }));
-  db.prepare("INSERT INTO session_messages (id, session_id, role, content, created_at, calls_json) VALUES ('builder-calls', ?, 'assistant', '', ?, ?)")
-    .run(session, rows[0].created_at - 1, JSON.stringify(calls));
-  const link = db.prepare("UPDATE session_messages SET call_id = ? WHERE id = ?");
-  rows.forEach((row, i) => link.run(calls[i].id, row.id));
+  assert(rows.length === batches.flat().length, "each builder call has a tool receipt");
+  db.prepare("DELETE FROM session_messages WHERE session_id = ? AND role = 'assistant' AND calls_json IS NOT NULL").run(session);
+  const insert = db.prepare("INSERT INTO session_messages (id, session_id, role, content, created_at, calls_json) VALUES (?, ?, 'assistant', '', ?, ?)");
+  const link = db.prepare("UPDATE session_messages SET call_id = ?, created_at = ? WHERE id = ?");
+  // Space out tied timestamps so each assistant row precedes exactly its own receipts.
+  let time = rows[0].created_at;
+  let cursor = 0;
+  batches.forEach((tools, turn) => {
+    const calls = tools.map(({ tool, ...args }, i) => ({ id: "call-" + i, name: tool, arguments: args }));
+    insert.run("builder-" + turn, session, time++, JSON.stringify(calls));
+    for (const call of calls) link.run(call.id, time++, rows[cursor++].id);
+  });
 }
 
 export async function checkRevisionHistory({ runDebug, removeEvidence }) {
@@ -43,7 +49,11 @@ export async function checkRevisionHistory({ runDebug, removeEvidence }) {
   const agent = structuredClone(phrase.agent);
   agent[1].tool_calls[0].content = "export const broken = ;";
   agent.push({ tool_calls: [agent[1].tool_calls[1]] });
+  const writes = agent[0].tool_calls;
+  const finish = writes.pop();
+  agent.splice(1, 0, { tool_calls: [finish] });
   const required = ["base.created", "revision.failed", "inspect.base", "inspect.revision", "reconstruct.revision", "reconstruct.base",
+    "batch.split", "batch.merged", "finish.summary", "finish.caveats", "finish.default",
     "base.changed", "receipt.missing", "reply.missing", "write.changed", "write.unlinked"];
   const { report, exitCode } = await executeCase({
     id: "qa-revision", inputs: {}, required,
@@ -99,23 +109,35 @@ export async function checkRevisionHistory({ runDebug, removeEvidence }) {
       const refuse = (job, id, reason) => {
         const { result, report } = cli(["qa", "run", "--job", job.id, "--mode", "reconstructed", "--profile", desktop.profile]);
         try {
-          check(id, result.status === 2 && report?.status === "blocked" && report.firstIssue === reason && report.reasons?.includes(reason) && report.checks?.length === 0 && !report.runId,
+          check(id, result.status === 2 && report?.status === "blocked" && report.firstIssue === reason && report.reasons?.[0] === reason &&
+            report.fidelity?.reconstruction === "blocked" && report.checks?.length === 0 &&
+            !report.runId && !report.evidenceDir && !report.effects,
             "blocked before execution", state(report, result));
         } finally { if (report?.runId) removeEvidence(report); }
       };
       const db = new DatabaseSync(join(desktop.profile, "goofs.db"));
       try {
         refuse(base, "write.unlinked", "write_digest_mismatch");
-        linkCalls(db, base.result.sessionId, agent[0].tool_calls);
+        const link = (...batches) => linkCalls(db, base.result.sessionId, batches);
+        link(writes.slice(0, 2), writes.slice(2), [finish]);
+        refuse(base, "batch.split", "tool_receipt_mismatch");
+        link([...writes, finish]);
+        refuse(base, "batch.merged", "tool_receipt_mismatch");
+        link(writes, [{ ...finish, summary: "different summary" }]);
+        refuse(base, "finish.summary", "tool_receipt_mismatch");
+        link(writes, [{ ...finish, caveats: ["different caveat"] }]);
+        refuse(base, "finish.caveats", "tool_receipt_mismatch");
+        link(writes, [{ tool: "finish", summary: finish.summary }]);
+        inspect(base, "finish.default");
+        link(writes, [finish]);
         inspect(base, "inspect.base");
         const checkpoints = ["repro.review", "repro.approval", "repro.writes", "repro.candidate", "repro.delivery", "repro.running"];
         reconstruct(base, "reconstruct.base", made => made.substitutions.includes("agent.write_from_linked_call") &&
           ![selected, edited].some(text => JSON.stringify(made).includes(text)) &&
           checkpoints.every(id => made.checks.some(entry => entry.id === id && entry.status === "pass")));
-        const { calls_json } = db.prepare("SELECT calls_json FROM session_messages WHERE id = 'builder-calls'").get();
-        db.exec("UPDATE session_messages SET calls_json = json_set(calls_json, '$[0].arguments.content', '{}') WHERE id = 'builder-calls'");
+        link([{ ...writes[0], content: "{}" }, ...writes.slice(1)], [finish]);
         refuse(base, "write.changed", "write_digest_mismatch");
-        db.prepare("UPDATE session_messages SET calls_json = ? WHERE id = 'builder-calls'").run(calls_json);
+        link(writes, [finish]);
         db.prepare("UPDATE creation_jobs SET result_json = json_remove(result_json, '$.review[2]') WHERE id = ?").run(base.id);
         refuse(base, "reply.missing", "review_history_mismatch");
         db.prepare("UPDATE creation_jobs SET result_json = ? WHERE id = ?").run(JSON.stringify(base.result), base.id);

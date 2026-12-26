@@ -29,6 +29,8 @@ function interpret(request, contract) {
 function toolReceipts(messages) {
   const receipts = [];
   let pending = [];
+  // Mark the first receipt so a native batch must start and end with its model step.
+  let batchSize = 0;
   for (const row of messages) {
     if (row.role !== "tool") {
       if (pending.length) return null;
@@ -37,11 +39,13 @@ function toolReceipts(messages) {
       if (!Array.isArray(pending) || !pending.length ||
           pending.some(call => typeof call?.id !== "string" || !call.id.trim()) ||
           new Set(pending.map(call => call.id)).size !== pending.length) return null;
+      batchSize = pending.length;
       continue;
     }
     const native = pending.shift();
     if ((row.call_id ?? undefined) !== native?.id) return null;
-    receipts.push({ message: JSON.parse(row.content), native });
+    receipts.push({ message: JSON.parse(row.content), native, batchSize });
+    batchSize = 0;
   }
   return pending.length ? null : receipts;
 }
@@ -62,7 +66,12 @@ function recoverCall(message, files, native) {
   }
   if (tool === "build.finish" && typeof value.summary === "string" &&
       Array.isArray(value.caveats) && value.caveats.every(entry => typeof entry === "string")) {
-    if (native && native.name !== "finish") return { reason: "tool_receipt_mismatch" };
+    if (native) {
+      const { summary, caveats = [] } = native.arguments ?? {};
+      if (native.name !== "finish" || summary !== value.summary || JSON.stringify(caveats) !== JSON.stringify(value.caveats)) {
+        return { reason: "tool_receipt_mismatch" };
+      }
+    }
     return { tool: "finish", summary: value.summary, caveats: value.caveats };
   }
   return { reason: "unsupported_call" };
@@ -145,7 +154,10 @@ export function deriveScripts({ request, contract, result, events, artifacts, se
         continue;
       }
       if (row.kind !== "tool_call") return { reason: "unsupported_agent_step" };
-      const { message, native } = receipts[cursor++] ?? {};
+      const { message, native, batchSize } = receipts[cursor++] ?? {};
+      if (batchSize && (agent.at(-1)?.tool_calls.length !== 0 || batchSize !== pending.length)) {
+        return { reason: "tool_receipt_mismatch" };
+      }
       if (!message || !pending.length || pending.shift() !== step.tool || step.tool !== message.tool ||
           step.resource !== message.resource || step.ok !== true || message.ok !== true) {
         return { reason: "tool_receipt_mismatch" };
