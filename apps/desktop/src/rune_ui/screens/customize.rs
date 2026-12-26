@@ -649,19 +649,23 @@ fn failed_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     out
 }
 
-fn interrupted_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
+pub(super) fn interrupted_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let resume_id = job.id.clone();
     let cancel_id = job.id.clone();
     let resume_pending = state.is_pending(&format!("creation-resume:{}", job.id));
     let cancel_pending = state.is_pending(&format!("creation-cancel:{}", job.id));
-    titled_card(
-        pal,
-        tr("The build was interrupted"),
-        Some(tr(
-            "The app closed before this finished. You can pick it up where it stopped.",
-        )),
-    )
-    .child(
+    let (title, detail) = if job.error_tag.as_deref() == Some("preview_unavailable") {
+        (
+            tr("A browser is needed to check the overlay"),
+            tr("Your plan is saved. Install Chromium or fix its path, then select Resume build."),
+        )
+    } else {
+        (
+            tr("The build was interrupted"),
+            tr("The app closed before this finished. You can pick it up where it stopped."),
+        )
+    };
+    titled_card(pal, title, Some(detail)).child(
         row()
             .w_full()
             .min_w(0.0)

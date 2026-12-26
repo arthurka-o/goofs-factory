@@ -212,19 +212,7 @@ impl CreationService {
             if !job.stage.is_active() {
                 continue;
             }
-            let previous = job.stage.as_str().to_string();
-            let mut map = match job.result.take() {
-                Some(Value::Object(map)) => map,
-                _ => Map::new(),
-            };
-            map.insert(
-                "interruptedStage".to_string(),
-                Value::String(previous.clone()),
-            );
-            job.result = Some(Value::Object(map));
-            job.transition(JobStage::Interrupted, now_ms())?;
-            self.save_job(&job)?;
-            self.add_event(&job.id, "interrupted", json!({ "previousStage": previous }))?;
+            self.interrupt(&mut job, None)?;
         }
         Ok(())
     }
@@ -1599,6 +1587,11 @@ impl CreationService {
         ) {
             return;
         }
+        if error.tag == "preview_unavailable" && error.retryable {
+            job.error = Some(error);
+            self.interrupt(&mut job, Some("preview_unavailable")).ok();
+            return;
+        }
         let now = now_ms();
         let previous_stage = job.stage.as_str();
         let elapsed_ms = now.saturating_sub(job.created_at);
@@ -1723,6 +1716,7 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
         if job.stage != JobStage::Accepting {
             return Ok(());
         }
+        crate::goofs::preview::require_browser()?;
         let contract = job.contract.clone().ok_or_else(|| {
             GoofError::new("invalid_job", "the job has no approved contract").with_path(job_id)
         })?;
@@ -2055,6 +2049,7 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
         if !matches!(job.stage, JobStage::Building | JobStage::Verifying) {
             return Ok(());
         }
+        crate::goofs::preview::require_browser()?;
         let contract = job.contract.clone().ok_or_else(|| {
             GoofError::new("invalid_job", "the job has no frozen contract").with_path(job_id)
         })?;
@@ -2448,26 +2443,19 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
         if !matches!(job.stage, JobStage::Building | JobStage::Verifying) {
             return Ok(());
         }
-        let now = now_ms();
-        let previous = job.stage.as_str().to_string();
-        let mut map = match job.result.take() {
-            Some(Value::Object(map)) => map,
-            _ => Map::new(),
-        };
-        map.insert(
-            "interruptedStage".to_string(),
-            Value::String(previous.clone()),
-        );
-        job.result = Some(Value::Object(map));
-        job.transition(JobStage::Interrupted, now)?;
-        job.updated_at = now;
-        self.save_job(&job)?;
-        self.add_event(
-            job_id,
-            "interrupted",
-            json!({ "previousStage": previous, "reason": "waiting_approval" }),
-        )?;
-        Ok(())
+        self.interrupt(&mut job, Some("waiting_approval"))
+    }
+
+    fn interrupt(&self, job: &mut CreationJob, reason: Option<&str>) -> GoofResult<()> {
+        let previous = job.stage.as_str();
+        merge_result_value(&mut job.result, json!({ "interruptedStage": previous }));
+        job.transition(JobStage::Interrupted, now_ms())?;
+        self.save_job(job)?;
+        let mut event = json!({ "previousStage": previous });
+        if let Some(reason) = reason {
+            event["reason"] = json!(reason);
+        }
+        self.add_event(&job.id, "interrupted", event)
     }
 
     fn build_send_blocked(

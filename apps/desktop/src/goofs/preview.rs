@@ -23,7 +23,7 @@ pub fn find_browser() -> Option<PathBuf> {
             .map(PathBuf::from)
             .filter(|path| !path.as_os_str().is_empty())
         {
-            if value.is_file() {
+            if browser_file(&value) {
                 return Some(value);
             }
             return None;
@@ -39,7 +39,7 @@ pub fn find_browser() -> Option<PathBuf> {
             "Google/Chrome/Application/chrome.exe",
         ] {
             let path = PathBuf::from(&base).join(relative);
-            if path.is_file() {
+            if browser_file(&path) {
                 return Some(path);
             }
         }
@@ -80,7 +80,7 @@ pub fn find_browser() -> Option<PathBuf> {
                     "chrome-win/chrome.exe",
                 ] {
                     let candidate = dir.join(relative);
-                    if candidate.is_file() {
+                    if browser_file(&candidate) {
                         return Some(candidate);
                     }
                 }
@@ -101,11 +101,32 @@ pub fn find_browser() -> Option<PathBuf> {
     None
 }
 
+pub(crate) fn require_browser() -> GoofResult<PathBuf> {
+    find_browser().ok_or_else(|| {
+        GoofError::new(
+            "preview_unavailable",
+            "Install Chromium or fix the browser path, then retry the overlay check.",
+        )
+        .retryable()
+    })
+}
+
+fn browser_file(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    path.is_file()
+}
+
 fn find_in_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
         .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
+        .find(|candidate| browser_file(candidate))
 }
 
 fn escape_script(text: &str) -> String {
@@ -499,12 +520,7 @@ pub fn capture(request: &PreviewCaptureRequest) -> GoofResult<PreviewCapture> {
     };
     let bundle = std::fs::read_to_string(bundle_path)
         .map_err(|error| GoofError::new("io_error", format!("reading the view bundle: {error}")))?;
-    let Some(browser) = find_browser() else {
-        return Err(GoofError::new(
-            "preview_unavailable",
-            "no headless browser is available for the preview",
-        ));
-    };
+    let browser = require_browser()?;
     let root = std::env::temp_dir().join(format!("goofs-preview-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).map_err(|error| {
         GoofError::new("io_error", format!("creating the preview root: {error}"))
