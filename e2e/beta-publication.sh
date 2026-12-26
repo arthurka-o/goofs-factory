@@ -11,10 +11,11 @@ mkdir assets
 node --input-type=module - "$root/e2e/fixtures/changelog.json" 2> warnings <<'JS' || { cat warnings >&2; exit 1; }
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
-import { collect } from "./scripts/generate-release-notes.mjs";
+import { change, collect } from "./scripts/generate-release-notes.mjs";
 
 const fixture = JSON.parse(readFileSync(process.argv[2], "utf8"));
-const history = fixture.slice(1);
+const history = fixture.slice(2);
+const ungrouped = [fixture[0], ...history];
 const prs = [53, 102, 103].map(pr => ({ pr }));
 const valid = { ...fixture[0], pr: 102 };
 const invalid = { ...valid, pr: 53, ru: { ...valid.ru, body: "я".repeat(301) } };
@@ -24,8 +25,35 @@ const notes = await collect("0.3.7", history, prs, async batch => {
   return calls.length === 1 ? [invalid, valid, { pr: 103, kind: "internal" }] : [invalid];
 });
 assert.deepEqual(calls, [[53, 102, 103], [53]]);
-assert.deepEqual(notes, fixture);
-writeFileSync("assets/changelog.json", JSON.stringify(notes, null, 2) + "\n");
+assert.deepEqual(notes, ungrouped);
+
+const labels = [{ name: "minor-fix" }];
+const fixes = [
+  change({ number: 105, title: "Button spacing", labels }),
+  change({ number: 104, title: "Typo", labels }),
+];
+const reconnect = {
+  pr: 106, kind: "fixed",
+  en: { title: "Twitch chat", body: "Reconnect Twitch to receive chat messages again." },
+  ru: { title: "Чат Twitch", body: "Подключите Twitch заново, чтобы снова получать сообщения чата." },
+};
+const translate = async batch => batch.map(({ pr }) => pr === 106 ? reconnect : {
+  ...valid, pr, kind: pr === 102 ? "new" : "fixed",
+});
+const grouped = await collect("0.3.7", history, [...fixes, { pr: 102 }], translate);
+assert.deepEqual(grouped, fixture);
+writeFileSync("assets/changelog.json", JSON.stringify(grouped, null, 2) + "\n");
+
+const action = change({ number: 106, title: "Reconnect Twitch", labels: [{ name: "bug" }] });
+const feature = change({ number: 102, title: "Past updates", labels });
+const single = await collect("0.3.7", history, [fixes[0], action, feature], translate);
+assert.deepEqual(single.map(row => row.id), ["pr-105", "pr-106", "pr-102", "pr-101"]);
+assert.deepEqual(single[0].en, valid.en);
+const mixed = await collect("0.3.7", history, [...fixes, action, feature], translate);
+assert.deepEqual(mixed.map(row => row.id), ["pr-106", "pr-102", "pr-105", "pr-101"]);
+assert.deepEqual(mixed[0].en, reconnect.en);
+assert.deepEqual(mixed[0].ru, reconnect.ru);
+assert.deepEqual(mixed.slice(1), fixture);
 
 const recovered = await collect("0.3.7", history, prs, async batch => batch.length === 3
   ? [invalid, valid, null, { pr: 999, kind: "new" }]
@@ -44,7 +72,7 @@ for (const reply of verbose) {
     return attempts.length === 1 ? [reply, { pr: 103, kind: "internal" }] : [valid];
   });
   assert.deepEqual(attempts, [[102, 103], [102]]);
-  assert.deepEqual(shorter, fixture);
+  assert.deepEqual(shorter, ungrouped);
 }
 await assert.rejects(collect("0.3.7", [invalid], [], async () => []), /expected plain ru.body/);
 JS
@@ -88,7 +116,7 @@ gh() {
     "release download") cp "$dir/assets/$5" "$7" ;;
     "api repos/sample/goofs/releases/generate-notes")
       [[ " $* " == *' tag_name=v0.3.7 '* && " $* " == *' target_commitish=abc123 '* ]] || return 1
-      echo '{"body":"## What’s Changed\n* Build tools in #103\n\n**Full Changelog**: v0.3.6...v0.3.7"}' ;;
+      echo '{"body":"## What’s Changed\n* Button spacing in #105\n* Typo in #104\n* Build tools in #103\n\n**Full Changelog**: v0.3.6...v0.3.7"}' ;;
     "api repos/sample/goofs/releases?per_page=100") cat "$dir/inventory" ;;
     "release create"|"release upload")
       for file in Goofs-Factory-Beta.{exe,AppImage,bin} beta.json changelog.json SHA256SUMS; do
@@ -145,6 +173,9 @@ for attempt in create retry; do
   fi
   cmp live assets/beta.json
   grep -q 'Catch up after an update' release-notes.md
+  grep -q 'Other bug fixes' release-notes.md
+  grep -q 'Button spacing in #105' release-notes.md
+  grep -q 'Typo in #104' release-notes.md
   grep -q 'Install:' release-notes.md
   if grep -Eq 'Fewer restarts|Что нового|Установка|Прочитать' release-notes.md; then exit 1; fi
   cmp "$root/e2e/fixtures/changelog.json" assets/changelog.json

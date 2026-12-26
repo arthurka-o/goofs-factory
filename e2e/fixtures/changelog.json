@@ -13,6 +13,19 @@
     }
   },
   {
+    "id": "pr-105",
+    "version": "0.3.7",
+    "kind": "fixed",
+    "en": {
+      "title": "Other bug fixes",
+      "body": "See the full list of changes on GitHub."
+    },
+    "ru": {
+      "title": "Другие исправления",
+      "body": "Полный список изменений доступен на GitHub."
+    }
+  },
+  {
     "id": "pr-101",
     "version": "0.3.6",
     "kind": "improved",
