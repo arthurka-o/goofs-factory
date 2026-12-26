@@ -484,7 +484,7 @@ fn warning(pal: &Pal, message: &str) -> El {
 fn practice_step(job: &CreationRow, goof: &GoofRow) -> Option<String> {
     use crate::instances::rehearsal::PracticeInput;
 
-    if goof.stale || job.result_text("version") != Some(goof.version.as_str()) {
+    if !job.matches_installation(goof) {
         return None;
     }
     Some(match (goof.practice_input?, &goof.example) {

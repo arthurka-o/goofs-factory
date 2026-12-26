@@ -796,7 +796,7 @@ async function caseDraftConflict() {
 
 const manualStep = "Choose Try a situation → Step through to replay the manual controls.";
 
-async function checkDelivery(desktop, behavior, step, outward = false) {
+async function openDelivery(desktop) {
   await desktop.rpc("ui.start");
   await desktop.rpc("ui.resize", { width: 1280, height: 800 });
   await desktop.rpc("ui.click", { target: "Workbench" });
@@ -805,6 +805,11 @@ async function checkDelivery(desktop, behavior, step, outward = false) {
     return predicate(snapshot) ? snapshot : null;
   }, { timeout: 15000, label });
   const ready = await wait(s => s.texts.includes("Your goof is ready") && s.texts.includes("Open goof"), "installed goof");
+  return { ready, wait };
+}
+
+async function checkDelivery(desktop, behavior, step, outward = false) {
+  const { ready, wait } = await openDelivery(desktop);
   assert(ready.texts.includes(behavior) && ready.texts.includes(step), "delivery pairs the approved rule with its rehearsal step");
   assertEqual(ready.texts.includes("Requires permission for live use"), outward, "live permission stays distinct");
   await desktop.rpc("settings.set", { key: "ui.language", value: "ru" });
@@ -874,15 +879,59 @@ async function caseTwitchAcceptance() {
         "only the granted, verified redemption delivers: " + JSON.stringify([job.error, rounds]));
       assert(rounds[0].failures.some(f => f.includes("logic.test.ts")), "matching IDs cannot redirect the approved suite");
       assert(rounds[1].failures.some(f => f.includes("twitch.events.read")), "live activity needs a grant");
-      const saved = JSON.parse(readFileSync(join(desktop.profile, "workspace/goofs/reward-counter/goof.json"), "utf8"));
+      const goofId = "reward-counter";
+      const dir = join(desktop.profile, "workspace", "goofs", goofId);
+      const installed = async () => (await desktop.rpc("goofs.list")).goofs.find(g => g.id === goofId);
+      const original = await installed();
+      assert(original.treeSha256 && !original.stale, "the reward counter has a verified installation");
+      assertEqual(job.result.treeSha256, original.treeSha256, "delivery records the installed tree");
+      const saved = JSON.parse(readFileSync(join(dir, "goof.json"), "utf8"));
       assertEqual(saved.description, "Each Twitch redemption raises the score.", "a builder manifest rewrite keeps the card");
-      const { click, wait } = await checkDelivery(desktop, saved.description,
-        "Choose + Event → Channel Points. Enter the reward title, then choose Send event.");
+      const rewardStep = "Choose + Event → Channel Points. Enter the reward title, then choose Send event.";
+      const { click, wait } = await checkDelivery(desktop, saved.description, rewardStep);
       await click("+ Event");
       await click("Channel Points");
       await desktop.rpc("ui.setInput", { key: "practice.detail", value: "Bonus" });
       await click("Send event");
-      await wait(s => s.rehearsal?.feedback.includes("Bonus"), "private reward redemption");
+      await wait(s => s.rehearsal?.feedback.includes("Bonus") && s.rehearsal.changes.includes("score: 1") &&
+        !s.instances.length, "the private reward raises the score without starting a live instance");
+      await desktop.rpc("ui.stop");
+
+      const checkFallback = async label => {
+        const { ready } = await openDelivery(desktop);
+        assert(ready.texts.includes(saved.description) && !ready.texts.includes(rewardStep) &&
+          !ready.texts.includes("Choose Try a situation → Play to see the result."), label);
+        await desktop.rpc("ui.stop");
+      };
+      const db = new DatabaseSync(join(desktop.profile, "goofs.db"));
+      try {
+        db.prepare("UPDATE creation_jobs SET result_json = json_remove(result_json, '$.treeSha256') WHERE id = ?").run(id);
+        await checkFallback("a historical delivery keeps its approved rule without guessing a trigger");
+        db.prepare("UPDATE creation_jobs SET result_json = ? WHERE id = ?").run(JSON.stringify(job.result), id);
+      } finally { db.close(); }
+
+      const logic = join(dir, "logic.ts");
+      const scenarios = join(dir, "logic.test.ts");
+      const originalLogic = readFileSync(logic);
+      const originalScenarios = readFileSync(scenarios);
+      writeFileSync(logic, FIXED_LOGIC);
+      writeFileSync(scenarios, TWO_CHAT_TEST);
+      const { bytesBase64 } = await desktop.rpc("goofs.export", { goofId });
+      writeFileSync(logic, originalLogic);
+      writeFileSync(scenarios, originalScenarios);
+      const staged = await desktop.rpc("goofs.import", { bytesBase64 });
+      assert(staged.ok, "the replacement chat counter validates");
+      await desktop.rpc("goofs.importDecide", {
+        sessionId: staged.id, decision: "replace_archive",
+        consents: staged.preview.requiredPermissions.map(({ action, resource }) => ({ action, resource, effect: "allow" })),
+      });
+      const replacement = await installed();
+      assert(!replacement.stale && replacement.version === original.version && replacement.treeSha256 !== original.treeSha256,
+        "the replacement is current and has the same version but a different tree");
+      assertEqual(readFileSync(scenarios, "utf8").trim(), TWO_CHAT_TEST.trim(), "the installed trigger is now chat");
+      assertEqual((await desktop.rpc("creation.get", { jobId: id })).result.treeSha256, original.treeSha256,
+        "the delivery still identifies the original reward counter");
+      await checkFallback("the reward delivery cannot borrow the replacement chat scenario");
     }
   );
 }

@@ -2579,6 +2579,7 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
                 "candidateId": candidate_id,
                 "sessionId": session_id,
                 "version": outcome.version,
+                "treeSha256": outcome.tree_sha256,
                 "summary": summary,
                 "caveats": caveats,
                 "verification": report,

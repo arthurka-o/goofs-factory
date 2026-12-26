@@ -1,6 +1,5 @@
 //! Studio rehearsal only sends commands to the disposable runner.
 
-use crate::creation::jobs::JobStage;
 use crate::instances::rehearsal::{Action, CROWD, Role, Subscription, View, viewer_name};
 use crate::rune_ui::i18n::{message, tr};
 use crate::rune_ui::widgets::text;
@@ -104,11 +103,7 @@ fn original_instructions(state: &Ui, goof: &GoofRow) -> Option<String> {
         .snapshot
         .creation
         .iter()
-        .find(|job| {
-            job.stage == JobStage::Done
-                && job.goof_id.as_ref() == Some(&goof.id)
-                && job.result_text("version") == Some(&goof.version)
-        })
+        .find(|job| job.matches_installation(goof))
         .and_then(|job| {
             job.active_items()
                 .find(|item| item.text.to_lowercase().contains("chat"))

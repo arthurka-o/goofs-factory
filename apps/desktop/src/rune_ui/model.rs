@@ -253,6 +253,14 @@ pub struct CreationRow {
 }
 
 impl CreationRow {
+    pub fn matches_installation(&self, goof: &GoofRow) -> bool {
+        self.stage == JobStage::Done
+            && self.goof_id.as_ref() == Some(&goof.id)
+            && !goof.stale
+            && self.result_text("version") == Some(goof.version.as_str())
+            && self.result_text("treeSha256") == Some(goof.tree_sha256.as_str())
+    }
+
     /// One string field of the job result.
     pub fn result_text(&self, key: &str) -> Option<&str> {
         self.result.get(key).and_then(Value::as_str)
