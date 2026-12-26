@@ -166,9 +166,7 @@ jobs:
           "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-C target-feature=+crt-static" >> $env:GITHUB_ENV
       - if: runner.os == 'Linux'
         name: Install Linux build and smoke dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libasound2-dev libxkbcommon-x11-0 xvfb xauth
+        run: bash scripts/ci-overlay-checker.sh libasound2-dev libxkbcommon-x11-0 xvfb xauth
       - run: cargo build --locked --release -p goofs-desktop --bin goofs-factory
       - if: runner.os == 'Windows'
         name: Install and launch the Windows beta
@@ -220,6 +218,9 @@ jobs:
           image="$RUNNER_TEMP/assets/Goofs-Factory-Beta.AppImage"
           mv "$RUNNER_TEMP/package/GoofsFactory-x86_64.AppImage" "$image"
           xvfb-run -a node e2e/beta-package.mjs "$image"
+      - if: runner.os == 'Linux'
+        name: Offer the checker sources separately from app updates
+        run: node scripts/package-verifier-sources.mjs "$RUNNER_TEMP/assets"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: beta-${{ runner.os }}

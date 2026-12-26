@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -103,11 +104,17 @@ pub trait GoofTestHost: Send + Sync {
     /// Runs the scenarios with simulated bindings, clock, randomness and effects.
     fn run_scenarios(&self, request: &ScenarioRunRequest<'_>) -> GoofResult<ScenarioRunReport>;
     /// Renders the preview and captures screenshots and console output.
-    fn capture_preview(&self, request: &PreviewCaptureRequest) -> GoofResult<PreviewCapture>;
+    fn capture_preview(
+        &self,
+        request: &PreviewCaptureRequest,
+        cancel: &AtomicBool,
+    ) -> GoofResult<PreviewCapture>;
 }
 
-#[derive(Debug, Default)]
-pub struct RunnerTestHost;
+#[derive(Debug)]
+pub struct RunnerTestHost {
+    pub resources: PathBuf,
+}
 
 impl GoofTestHost for RunnerTestHost {
     fn run_scenarios(&self, request: &ScenarioRunRequest<'_>) -> GoofResult<ScenarioRunReport> {
@@ -171,8 +178,12 @@ impl GoofTestHost for RunnerTestHost {
         Ok(run)
     }
 
-    fn capture_preview(&self, request: &PreviewCaptureRequest) -> GoofResult<PreviewCapture> {
-        super::preview::capture(request)
+    fn capture_preview(
+        &self,
+        request: &PreviewCaptureRequest,
+        cancel: &AtomicBool,
+    ) -> GoofResult<PreviewCapture> {
+        super::preview::capture(&self.resources, request, cancel)
     }
 }
 

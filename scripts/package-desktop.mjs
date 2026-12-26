@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -96,6 +97,8 @@ function packageAppImage() {
       cpSync(resources, join(share, "resources"), { recursive: true, dereference: true });
       writeAppRun(join(appDir, "AppRun"));
     }
+    // Keep the checker in the mounted image instead of copying it into every saved resource version.
+    renameSync(join(share, "resources/verifier"), join(share, "verifier"));
     const desktop = readFileSync(join(repoRoot, "packaging", "goofs-factory.desktop"), "utf8");
     const entry = channel === "beta" ? desktop.replace("Name=Goofs Factory", "Name=Goofs Factory Beta") : desktop;
     const desktopPath = join(appDir, "goofs-factory.desktop");
@@ -111,6 +114,11 @@ function packageAppImage() {
     const tool = process.env.APPIMAGETOOL || "appimagetool";
     const runtime = process.env.APPIMAGE_RUNTIME;
     const flags = runtime ? ["--runtime-file", runtime] : [];
+    if (update) {
+      // Larger blocks compress the embedded checker better without changing how the mounted app runs.
+      flags.push("--comp", "zstd", ...["-b", "1M", "-Xcompression-level", "19"]
+        .flatMap(value => ["--mksquashfs-opt", value]));
+    }
     execFileSync(tool, ["--no-appstream", ...flags, appDir, image], {
       env: { SOURCE_DATE_EPOCH: "946684800", ...process.env, ARCH: arch, APPIMAGE_EXTRACT_AND_RUN: "1" },
       stdio: "inherit",

@@ -28,6 +28,10 @@ if [[ ${1:-} == promote ]]; then
   record=$(git rev-list --first-parent -1 --grep="^chore(updates): publish ${tag//./[.]}$" refs/remotes/origin/desktop-updates)
   [[ -n "$record" ]] || { echo "Missing dev feed record for $tag" >&2; exit 1; }
   receipt=$(git show "$record:assets.json")
+  # Older recorded builds shipped without a checker.
+  if jq -e 'any(.assets[]; .name == "overlay-checker-sources.tar")' <<<"$receipt" >/dev/null; then
+    files+=(overlay-checker-sources.tar)
+  fi
   manifest="$RUNNER_TEMP/selected.json"
   gh release download "$tag" --pattern beta.json --output "$manifest"
   git show "$record:beta.json" | cmp -s - "$manifest" || {
@@ -66,6 +70,7 @@ current() {
 current
 write_notes assets/changelog.json
 cd assets
+files+=(overlay-checker-sources.tar)
 sha256sum "${files[@]}" > SHA256SUMS
 files+=(SHA256SUMS)
 

@@ -40,7 +40,7 @@ Read the named flow before editing. Run each selected command separately, in ord
 | Audience graphics | `node e2e/run.mjs overlay-scene` | Inspect pixels and browser errors at the reported state |
 | Debug CLI or reporting | `node e2e/run.mjs debug-tooling` | Invoke the actual command against a disposable fixture |
 
-For QA runs use Linux with Bubblewrap and Chromium. Exit 0 covers the named case or a match to the original outcome, including a reproduced failure. On 1 inspect the first failing checkpoint. On 2 resolve the missing prerequisite or evidence. On 3 stop and review isolation. Keep the network boundary intact. Verifier PNGs are simulated overlay states, not screenshots of the Rune desktop or a recording of a live instance.
+For QA runs use Linux with Bubblewrap and the checker from `scripts/stage-resources.mjs`. Exit 0 covers the named case or a match to the original outcome, including a reproduced failure. On 1 inspect the first failing checkpoint. On 2 resolve the missing prerequisite or evidence. On 3 stop and review isolation. Keep the network boundary intact. Verifier PNGs are simulated overlay states, not screenshots of the Rune desktop or a recording of a live instance.
 
 A passing nearby flow is a control. Add the missing failing action and assertion in `e2e/flows/` or `scripts/debug/scenarios/`. Start with `scripts/debug/scenarios/ui-creation-review.json` for click-driven cases. Bind IDs from the current run. Wait for a specific job, version or UI condition with a deadline. Verify the setup reached the target before asserting an absence. Save the exact command and observed mismatch. A compiler error, missing fixture or timeout before the target is **blocked**, not reproduction.
 

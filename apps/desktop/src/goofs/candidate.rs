@@ -461,7 +461,13 @@ impl Pipeline {
             .cancel
             .clone()
             .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
-        let mut job = match SidecarJob::spawn(&self.launcher, &candidate.scratch, cancel).await {
+        let mut job = match SidecarJob::spawn(
+            &self.launcher,
+            &candidate.scratch,
+            Arc::clone(&cancel),
+        )
+        .await
+        {
             Ok(job) => job,
             Err(error) => {
                 report.checks.errors.push(error.to_string());
@@ -735,22 +741,25 @@ impl Pipeline {
                             state: initial_state.clone(),
                         }];
                         states.extend(run.preview_states);
-                        let capture = host.capture_preview(&PreviewCaptureRequest {
-                            candidate_id: candidate.id.clone(),
-                            goof_id: candidate.goof_id.clone(),
-                            dir: dir.clone(),
-                            view_bundle: report
-                                .checks
-                                .view_bundle
-                                .as_ref()
-                                .map(|bundle| bundle.out_file.clone()),
-                            states,
-                            panel: report
-                                .checks
-                                .panel
-                                .as_ref()
-                                .and_then(|manifest| serde_json::to_value(manifest).ok()),
-                        });
+                        let capture = host.capture_preview(
+                            &PreviewCaptureRequest {
+                                candidate_id: candidate.id.clone(),
+                                goof_id: candidate.goof_id.clone(),
+                                dir: dir.clone(),
+                                view_bundle: report
+                                    .checks
+                                    .view_bundle
+                                    .as_ref()
+                                    .map(|bundle| bundle.out_file.clone()),
+                                states,
+                                panel: report
+                                    .checks
+                                    .panel
+                                    .as_ref()
+                                    .and_then(|manifest| serde_json::to_value(manifest).ok()),
+                            },
+                            &cancel,
+                        );
                         match capture {
                             Ok(capture) => {
                                 report.preview_status = if capture.ok {
@@ -760,6 +769,7 @@ impl Pipeline {
                                 };
                                 report.preview = Some(capture);
                             }
+                            Err(error) if error.tag == "cancelled" => return Err(error),
                             Err(error) if error.tag == "preview_unavailable" => {
                                 report.preview_status = "unavailable".to_string();
                             }

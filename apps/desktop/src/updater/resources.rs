@@ -63,6 +63,12 @@ fn only_packaged_files(path: &Path) -> bool {
                 Some("node" | "node_modules" | "harness" | "goofs" | "prompts" | "overlay") => {
                     directory(&entry.path())
                 }
+                #[cfg(windows)]
+                Some("verifier") => {
+                    directory(&entry.path())
+                        && entry.path().join("electron.exe").is_file()
+                        && entry.path().join("resources/app/verifier.cjs").is_file()
+                }
                 _ => false,
             }
         })

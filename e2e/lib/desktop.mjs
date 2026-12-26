@@ -54,7 +54,7 @@ function stagedResourcesRoot() {
 export function ensureResourcesStaged() {
   if (resourcesStaged) return stagedResourcesRoot();
   const result = spawnSync(process.execPath, [join(repoRoot, "scripts", "stage-resources.mjs"), "--out", stagedResourcesRoot()], {
-    cwd: repoRoot, encoding: "utf8", timeout: 120_000,
+    cwd: repoRoot, encoding: "utf8", timeout: 420_000,
   });
   if (result.status !== 0) {
     throw new Error("staging desktop resources failed: " + (result.stderr || result.stdout).slice(-1200));
@@ -250,7 +250,6 @@ function isolatedLaunch(options, bin, profile, args) {
       throw new Error("isolated script must be a regular file inside the profile");
     }
   }
-  const browser = join(homedir(), ".cache", "ms-playwright");
   const resources = stagedResourcesRoot();
   const dirs = {
     HOME: join(profile, "home"), TMPDIR: join(profile, "tmp"),
@@ -265,10 +264,9 @@ function isolatedLaunch(options, bin, profile, args) {
     "--unshare-net", "--unshare-pid", "--die-with-parent", "--ro-bind", "/", "/",
     "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/home",
     "--tmpfs", "/run", "--tmpfs", "/root", "--ro-bind", resources, resources,
-    ...(existsSync(browser) ? ["--ro-bind", browser, "/tmp/qa-browser"] : []),
     "--ro-bind", bin, "/tmp/qa-desktop", "--bind", profile, profile, "--chdir", profile,
     "--", "/tmp/qa-desktop", ...args,
-  ], { env: { ...dirs, PATH: "/usr/bin:/bin", PLAYWRIGHT_BROWSERS_PATH: "/tmp/qa-browser", ...options.env } });
+  ], { env: { ...dirs, PATH: "/usr/bin:/bin", ...options.env } });
 }
 
 export async function startDesktop(options = {}) {

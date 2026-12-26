@@ -206,6 +206,7 @@ struct Inner {
 #[derive(Clone)]
 pub struct GoofService {
     inner: Arc<Inner>,
+    check_cancel: Option<Arc<AtomicBool>>,
 }
 
 impl GoofService {
@@ -242,6 +243,7 @@ impl GoofService {
             extensions: extensions.clone(),
         });
         let service = Self {
+            check_cancel: None,
             inner: Arc::new(Inner {
                 workspace,
                 pipeline,
@@ -452,7 +454,21 @@ impl GoofService {
         }))
     }
 
-    fn run_checks(&self, mut candidate: Candidate, options: StageOptions) -> GoofResult<Candidate> {
+    pub(crate) fn for_build(&self, cancel: Arc<AtomicBool>) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+            check_cancel: Some(cancel),
+        }
+    }
+
+    fn run_checks(
+        &self,
+        mut candidate: Candidate,
+        mut options: StageOptions,
+    ) -> GoofResult<Candidate> {
+        if options.cancel.is_none() {
+            options.cancel.clone_from(&self.check_cancel);
+        }
         let pipeline = self.inner.pipeline.clone();
         block_on(async move {
             let mut progress = |_: &str, _: &str, _: u8| {};
@@ -1650,15 +1666,7 @@ impl GoofService {
         candidate_id: &str,
         options: StageOptions,
     ) -> GoofResult<Candidate> {
-        let mut candidate = self.candidate(candidate_id)?;
-        let pipeline = self.inner.pipeline.clone();
-        let candidate = block_on(async move {
-            let mut progress = |_: &str, _: &str, _: u8| {};
-            pipeline
-                .run_checks(&mut candidate, &options, &mut progress)
-                .await?;
-            Ok(candidate)
-        })?;
+        let candidate = self.run_checks(self.candidate(candidate_id)?, options)?;
         self.inner.candidates.save(&candidate)?;
         Ok(candidate)
     }

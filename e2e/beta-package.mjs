@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { assert, freePort, waitFor } from "./lib/util.mjs";
 import { checkWindowsRuntime } from "./lib/windows-runtime.mjs";
+import { checkPackagedVerifier } from "./lib/packaged-verifier.mjs";
 
 const windows = process.platform === "win32";
 const version = process.env.GOOFS_UPDATE_VERSION;
@@ -41,6 +42,8 @@ try {
   assert(response.ok && (await response.json()).version === version, "matching overlay server");
   const resources = join(profile, "resources", version);
   if (windows) checkWindowsRuntime(exe, resources);
+  else assert(!existsSync(join(resources, "verifier")), "AppImage checker stays outside versioned profile resources");
+  checkPackagedVerifier(windows ? join(resources, "verifier") : join(root, "squashfs-root/usr/share/goofs-factory/verifier"));
   for (const file of ["library.pub", "update.pub", "sidecar.mjs", "goofs/tomato-throw/goof.json"]) {
     assert(existsSync(join(resources, file)), "packaged " + file);
   }
@@ -48,7 +51,7 @@ try {
     require("typescript");
     require("esbuild").transformSync("const score: number = 1", {loader: "ts"});
   `], { cwd: resources, env, timeout: 30000, stdio: "inherit" });
-  console.log("Beta package: compiler, native window and overlay server OK");
+  console.log("Beta package: compiler, native window, overlay server and checker OK");
 } finally {
   if (child.exitCode === null && !child.signalCode) child.kill("SIGKILL");
   await exit;

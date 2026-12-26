@@ -15,12 +15,13 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { packageVerifier, verifierExe, verifierSource } from "./package-verifier.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
 const outIndex = args.indexOf("--out");
 const out = resolve(outIndex >= 0 ? args[outIndex + 1] : join(repoRoot, "apps", "desktop", "resources"));
-const stageVersion = 5;
+const stageVersion = 6;
 
 function newestMtime(path) {
   if (!existsSync(path)) return 0;
@@ -52,6 +53,8 @@ function sameFile(source, target) {
 
 const markerPath = join(out, ".staging.json");
 const sources = [
+  verifierSource,
+  join(repoRoot, "scripts", "package-verifier.mjs"),
   join(repoRoot, "packages", "harness", "dist", "sidecar.mjs"),
   join(repoRoot, "packages", "goof-sdk"),
   join(repoRoot, "packages", "overlay-primitives"),
@@ -88,6 +91,13 @@ for (const keyName of ["library.pub", "update.pub"]) {
   if (!/^[0-9a-fA-F]{64}$/.test(value)) throw new Error("packaging/keys/" + keyName + " must hold one 32-byte hex public key");
 }
 const required = [
+  "verifier/LICENSE",
+  "verifier/NOTICE.txt",
+  "verifier/LICENSES.chromium.html",
+  "verifier/locales/en-US.pak",
+  "verifier/icudtl.dat",
+  "verifier/resources/app/package.json",
+  process.platform === "win32" ? "verifier/ffmpeg.dll" : "verifier/libffmpeg.so",
   "sidecar.mjs",
   "library.pub",
   "update.pub",
@@ -114,7 +124,8 @@ if (
     join(out, "sidecar.mjs"),
   ) &&
   required.every((entry) => existsSync(join(out, entry))) &&
-  runnable(nodeTarget) && runnable(esbuildTarget)
+  runnable(nodeTarget) && runnable(esbuildTarget) && runnable(join("verifier", verifierExe)) &&
+  sameFile(verifierSource, join(out, "verifier/resources/app/verifier.cjs"))
 ) {
   process.stderr.write("resources: up to date at " + out + "\n");
   process.exit(0);
@@ -175,6 +186,7 @@ if (existsSync(schedulerSource)) {
 }
 copyDir(join(repoRoot, "packages", "harness", "prompts"), join(out, "prompts"));
 copyDir(join(repoRoot, "goofs"), join(out, "goofs"));
+await packageVerifier(out);
 
 writeFileSync(
   markerPath,

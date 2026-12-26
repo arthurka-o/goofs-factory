@@ -188,12 +188,7 @@ fn review_overlay(
 ) -> GoofResult<Option<&'static str>> {
     let capture = preview
         .filter(|capture| !capture.states.is_empty())
-        .ok_or_else(|| {
-            GoofError::new(
-                "preview_unavailable",
-                "The viewer overlay could not be checked in a browser.",
-            )
-        })?;
+        .ok_or_else(crate::goofs::preview::unavailable)?;
     if !capture.ok {
         return Ok(Some(
             "The overlay failed to render. Fix the browser preview errors.",

@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { launchBrowser, prepareBrowserEnv } from "../lib/browser.mjs";
 import { startDesktop } from "../lib/desktop.mjs";
@@ -13,19 +13,37 @@ export default function View({ state }: { state: State }) {
 }
 `;
 
-async function generate(desktop) {
+async function generate(desktop, checker) {
   const { id: jobId } = await desktop.rpc("creation.start", { description: "chats raise the score" });
   async function expectStage(stage) {
     const job = await waitFor(async () => {
       const current = await desktop.rpc("creation.get", { jobId });
-      return [stage, "failed", "cancelled", "blocked"].includes(current.stage) ? current : null;
+      return [stage, "failed", "cancelled", "blocked", "interrupted"].includes(current.stage) ? current : null;
     }, { timeout: 120_000, interval: 200, label: `creation ${stage}` });
     assertEqual(job.stage, stage, `creation ${stage}: ${job.error?.tag ?? "unexpected stage"}`);
     return job;
   }
   const review = await expectStage("awaiting_contract");
   assert(review.contract.viewerOverlay, "the approved plan includes the viewer overlay");
-  await desktop.rpc("creation.approve", { jobId });
+  if (checker) {
+    // Only the disposable Windows profile has a private copy of the packaged checker.
+    const icu = join(checker, "icudtl.dat");
+    renameSync(icu, icu + ".off");
+    try {
+      await desktop.rpc("creation.approve", { jobId });
+      const paused = await expectStage("interrupted");
+      const { events } = await desktop.rpc("creation.events", { jobId });
+      assert(paused.error?.tag === "preview_unavailable" && paused.contract.approvedAt &&
+        !events.some(e => e.kind === "build_started" || (e.kind === "model_call" && e.payload.stage === "acceptance")),
+        "incomplete checker saves approval before any build spend");
+      assert(!existsSync(join(checker, "debug.log")), "missing ICU did not crash the checker");
+    } finally {
+      renameSync(icu + ".off", icu);
+    }
+    await desktop.rpc("creation.resume", { jobId });
+  } else {
+    await desktop.rpc("creation.approve", { jobId });
+  }
   const done = await expectStage("done");
   assert(done.contract.acceptanceDigest && done.result.verification.ok, "approved acceptance tests passed");
   assertEqual(done.result.goofId, "chats-raise-the-score", "delivered the scripted counter");
@@ -64,22 +82,27 @@ export default async function run() {
   prepareBrowserEnv();
   const profile = tempDir("goofs beta ");
   const embeddedResources = process.platform === "win32" && !!process.env.GOOFS_UPDATE_VERSION;
+  const resources = embeddedResources ? join(profile, "resources", process.env.GOOFS_UPDATE_VERSION) : null;
+  const missing = join(profile, "missing");
   const desktop = await startDesktop({
     profile, embeddedResources, readyTimeoutMs: 60_000,
-    env: { ...scoreBuildScripts(profile, 0, view), TMP: profile, TEMP: profile },
+    env: {
+      ...scoreBuildScripts(profile, 0, view), TMP: profile, TEMP: profile,
+      GOOFS_CHROMIUM: missing, GOOFS_BROWSER: missing, PLAYWRIGHT_BROWSERS_PATH: missing,
+    },
   });
   let browser;
   try {
-    if (embeddedResources) {
-      const resources = join(profile, "resources", process.env.GOOFS_UPDATE_VERSION);
+    if (resources) {
       assert(existsSync(join(resources, "node/node.exe")), "extracted the embedded Windows runtime");
+      assert(existsSync(join(resources, "verifier/electron.exe")), "extracted the embedded overlay checker");
     }
     browser = await launchBrowser();
     await play(desktop, browser, {
       goofId: "chat-chaos-meter", origin: "builtin", field: "meter",
       text: "!chaos 50", after: 50, label: n => `${n}%`,
     });
-    const generated = await generate(desktop);
+    const generated = await generate(desktop, resources && join(resources, "verifier"));
     await play(desktop, browser, {
       goofId: generated, origin: "workspace", field: "score",
       text: "hello", after: 1, label: n => `Score: ${n}`,

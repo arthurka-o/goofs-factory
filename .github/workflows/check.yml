@@ -70,21 +70,8 @@ jobs:
       - if: inputs.e2e && steps.playwright-cache.outputs.cache-hit == 'true'
         run: pnpm exec playwright install-deps chromium
       - if: inputs.e2e
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql bubblewrap
-      - name: Verify Bubblewrap can isolate the test network
-        if: inputs.e2e
-        run: |
-          probe() { /usr/bin/bwrap --unshare-all --ro-bind / / -- /usr/bin/true; }
-          if ! probe; then
-            # Ubuntu 24.04 restricts user namespaces. Grant them only to the runner's Bubblewrap.
-            sudo apparmor_parser -r <<'PROFILE'
-          abi <abi/4.0>,
-          profile goofs-ci-bwrap /usr/bin/bwrap flags=(unconfined) {
-            userns,
-          }
-          PROFILE
-            probe
-          fi
+        name: Install PostgreSQL and verify the isolated overlay checker dependencies
+        run: bash scripts/ci-overlay-checker.sh postgresql
       - if: inputs.e2e
         run: pnpm e2e
         timeout-minutes: 35

@@ -1,13 +1,14 @@
 //! Real browser preview capture: representative states rendered by a headless Chromium.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::Duration;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use serde_json::{Value, json};
 
-use super::error::{GoofError, GoofResult};
+use super::error::{Cause, GoofError, GoofResult};
 use super::hooks::{
     PreviewCapture, PreviewCaptureRequest, PreviewOverlayEvidence, PreviewStateReport,
 };
@@ -16,117 +17,47 @@ const PREVIEW_WIDTH: u32 = 1280;
 const PREVIEW_HEIGHT: u32 = 720;
 const PREVIEW_NONCE: &str = "goofs-preview-nonce";
 
-/// Finds a Chromium browser for headless preview capture.
-pub fn find_browser() -> Option<PathBuf> {
-    for name in ["GOOFS_CHROMIUM", "GOOFS_BROWSER"] {
-        if let Some(value) = std::env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|path| !path.as_os_str().is_empty())
-        {
-            if browser_file(&value) {
-                return Some(value);
-            }
-            return None;
-        }
-    }
-    #[cfg(windows)]
-    for base in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"]
-        .into_iter()
-        .filter_map(std::env::var_os)
+pub(crate) fn unavailable() -> GoofError {
+    GoofError::new(
+        "preview_unavailable",
+        "The built-in overlay check could not run.",
+    )
+    .retryable()
+}
+
+fn checker_dir(resources: &Path) -> PathBuf {
+    // AppImages mount the runtime next to the versioned resources instead of copying it on each update.
+    #[cfg(target_os = "linux")]
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.parent()?.join("share/goofs-factory/verifier")))
+        && (dir.is_dir() || option_env!("GOOFS_UPDATE_VERSION").is_some())
     {
-        for relative in [
-            "Microsoft/Edge/Application/msedge.exe",
-            "Google/Chrome/Application/chrome.exe",
-        ] {
-            let path = PathBuf::from(&base).join(relative);
-            if browser_file(&path) {
-                return Some(path);
-            }
-        }
+        return dir;
     }
-    let mut roots: Vec<PathBuf> = Vec::new();
-    if let Some(root) = std::env::var_os("PLAYWRIGHT_BROWSERS_PATH") {
-        roots.push(PathBuf::from(root));
-    }
-    roots.push(PathBuf::from("/target/audit/pw-browsers"));
-    if let Some(home) = std::env::var_os("HOME") {
-        roots.push(PathBuf::from(&home).join(".cache/ms-playwright"));
-    }
-    if let Some(cache) = std::env::var_os("XDG_CACHE_HOME") {
-        roots.push(PathBuf::from(cache).join("ms-playwright"));
-    }
-    for root in roots {
-        if let Ok(entries) = std::fs::read_dir(&root) {
-            let mut dirs: Vec<PathBuf> = entries
-                .filter_map(Result::ok)
-                .map(|entry| entry.path())
-                .filter(|path| {
-                    path.file_name()
-                        .and_then(|name| name.to_str())
-                        .is_some_and(|name| name.starts_with("chromium"))
-                })
-                .collect();
-            dirs.sort();
-            dirs.reverse();
-            for dir in dirs {
-                for relative in [
-                    "chrome-headless-shell-win64/chrome-headless-shell.exe",
-                    "chrome-win64/chrome.exe",
-                    "chrome-headless-shell-linux64/chrome-headless-shell",
-                    "chrome-linux/chrome-headless-shell",
-                    "chrome-linux/chrome",
-                    "chrome-linux64/chrome",
-                    "chrome-mac/Chromium.app/Contents/MacOS/Chromium",
-                    "chrome-win/chrome.exe",
-                ] {
-                    let candidate = dir.join(relative);
-                    if browser_file(&candidate) {
-                        return Some(candidate);
-                    }
-                }
-            }
-        }
-    }
-    for name in [
-        "chromium",
-        "chromium-browser",
-        "google-chrome",
-        "google-chrome-stable",
-        "chrome-headless-shell",
-    ] {
-        if let Some(path) = find_in_path(name) {
-            return Some(path);
-        }
-    }
-    None
+    resources.join("verifier")
 }
 
-pub(crate) fn require_browser() -> GoofResult<PathBuf> {
-    find_browser().ok_or_else(|| {
-        GoofError::new(
-            "preview_unavailable",
-            "Install Chromium or fix the browser path, then retry the overlay check.",
-        )
-        .retryable()
-    })
-}
-
-fn browser_file(path: &Path) -> bool {
-    #[cfg(unix)]
+// Use the same render path as a real goof, including the deferred state, DOM handshake and alpha.
+pub(crate) fn check_ready(resources: &Path, cancel: &AtomicBool) -> GoofResult<()> {
+    const PROBE: &str = r#"
+window.addEventListener("message", event => {
+  const port = event.ports[0];
+  port.onmessage = () => {
+    document.getElementById("root").style.cssText = "width:8px;height:8px;background:red";
+    port.postMessage({tag:"ready"});
+  };
+});"#;
+    let frame = capture_state(&checker_dir(resources), PROBE, &Value::Null, cancel)?;
+    if frame.errors.is_empty()
+        && frame
+            .overlay
+            .is_some_and(|o| o.opaque_pixels == 64 && o.visible_pixels == 64)
     {
-        use std::os::unix::fs::PermissionsExt;
-        path.metadata()
-            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        Ok(())
+    } else {
+        Err(unavailable().with_cause(Cause::VerificationFailed))
     }
-    #[cfg(not(unix))]
-    path.is_file()
-}
-
-fn find_in_path(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(name))
-        .find(|candidate| browser_file(candidate))
 }
 
 fn escape_script(text: &str) -> String {
@@ -254,96 +185,151 @@ window.addEventListener("unhandledrejection", (event) => {
     )
 }
 
-fn browser_command(browser: &Path, profile: &Path, html: &url::Url) -> Command {
-    let mut command = Command::new(browser);
-    #[cfg(not(windows))]
-    command.arg("--no-sandbox");
+fn checker_command(runtime: &Path, dir: &Path) -> Command {
+    #[cfg(target_os = "linux")]
+    if let Some(bwrap) = crate::sidecar::find_bwrap() {
+        let mut command = Command::new(bwrap);
+        command
+            .env_clear()
+            .env("HOME", "/check")
+            .env("TMPDIR", "/check");
+        command.args([
+            "--die-with-parent",
+            "--unshare-all",
+            "--dev",
+            "/dev",
+            "--proc",
+            "/proc",
+            "--tmpfs",
+            "/tmp",
+        ]);
+        for root in ["/usr", "/etc", "/bin", "/lib", "/lib64"] {
+            command.args(["--ro-bind-try", root, root]);
+        }
+        command.arg("--ro-bind").arg(runtime).arg("/verifier");
+        command.arg("--bind").arg(dir).args([
+            "/check",
+            "--chdir",
+            "/check",
+            "--",
+            "/verifier/electron",
+        ]);
+        return command;
+    }
+    let program = if cfg!(windows) {
+        "electron.exe"
+    } else {
+        "electron"
+    };
+    let mut command = Command::new(runtime.join(program));
     command
-        .arg("--headless=new")
-        .arg("--disable-gpu")
+        .current_dir(dir)
+        .env_clear()
+        .env("HOME", dir)
+        .env("TMPDIR", dir);
+    command
+}
+
+fn run_checker(runtime: &Path, dir: &Path, cancel: &AtomicBool) -> std::io::Result<()> {
+    use process_wrap::std::{CommandWrap, KillOnDrop};
+
+    // Missing ICU crashes Electron before its profile or log path is set. Only launch the packaged app.
+    for file in [
+        "icudtl.dat",
+        "resources/app/package.json",
+        "resources/app/verifier.cjs",
+    ] {
+        let meta = runtime.join(file).metadata()?;
+        if !meta.is_file() || meta.len() == 0 {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+    }
+    let mut command = checker_command(runtime, dir);
+    #[cfg(windows)]
+    {
+        let system = std::env::var_os("SystemRoot")
+            .ok_or_else(|| std::io::Error::other("missing SystemRoot"))?;
+        command
+            .env("SystemRoot", &system)
+            .env("WINDIR", &system)
+            .env("PATH", Path::new(&system).join("System32"))
+            .env("TMP", dir)
+            .env("TEMP", dir)
+            .env("USERPROFILE", dir)
+            .env("LOCALAPPDATA", dir)
+            .env("APPDATA", dir);
+    }
+    #[cfg(unix)]
+    command.env("PATH", "/usr/bin:/bin");
+    #[cfg(target_os = "linux")]
+    command.args([
+        "--ozone-platform=headless",
+        "--ozone-override-screen-size=1920,1080",
+    ]);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .arg("--disable-dev-shm-usage")
-        .arg("--hide-scrollbars")
         .arg("--force-device-scale-factor=1")
         .arg("--disable-extensions")
         .arg("--disable-background-networking")
-        .arg("--metrics-recording-only")
-        .arg("--no-first-run")
+        .arg("--disable-component-update")
+        .arg("--host-resolver-rules=MAP * ~NOTFOUND")
         .arg("--mute-audio")
-        .arg(format!("--user-data-dir={}", profile.display()))
-        .arg(format!("--window-size={PREVIEW_WIDTH},{PREVIEW_HEIGHT}"))
-        .arg("--virtual-time-budget=1200")
-        .arg(html.as_str());
+        .arg("--lang=en-US")
+        .arg("--user-data-dir=profile")
+        .arg(format!("--window-size={PREVIEW_WIDTH},{PREVIEW_HEIGHT}"));
+    let mut command = CommandWrap::from(command);
+    #[cfg(unix)]
+    command.wrap(process_wrap::std::ProcessGroup::leader());
+    #[cfg(windows)]
     command
-}
-
-fn unescape_dom(text: &str) -> String {
-    text.replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&amp;", "&")
-}
-
-fn parse_report(dom: &str) -> (Vec<String>, Vec<String>, bool) {
-    let report = dom
-        .split_once("id=\"preview-report\"")
-        .and_then(|(_, rest)| rest.split_once('>'))
-        .and_then(|(_, body)| body.split_once("</pre>"));
-    let Some((encoded, _)) = report else {
-        return (
-            Vec::new(),
-            vec!["the browser returned no preview report".to_string()],
-            false,
-        );
-    };
-    let text = unescape_dom(encoded);
-    let Ok(value) = serde_json::from_str::<Value>(&text) else {
-        return (
-            Vec::new(),
-            vec!["the preview report is malformed".to_string()],
-            false,
-        );
-    };
-    let console = value
-        .get("console")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut errors = value
-        .get("errors")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    let ready = value.get("ready").and_then(Value::as_bool).unwrap_or(false);
-    if !ready {
-        errors.push("the view did not answer the preview handshake".to_string());
+        .wrap(process_wrap::std::CreationFlags(0x0800_0000))
+        .wrap(process_wrap::std::JobObject);
+    command.wrap(KillOnDrop);
+    // Cold Windows launches can spend more than ten seconds in the system's executable scan.
+    let timeout = Duration::from_secs(if cfg!(windows) { 45 } else { 10 });
+    let started = Instant::now();
+    if cancel.load(Ordering::Relaxed) {
+        return Err(std::io::ErrorKind::Interrupted.into());
     }
-    (
-        console,
-        errors,
-        value
-            .get("debugUi")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-    )
+    let mut child = command.spawn()?;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
+        if let Some(status) = child.try_wait()? {
+            tracing::debug!(ms = started.elapsed().as_millis(), "overlay check");
+            return if status.success() {
+                Ok(())
+            } else {
+                Err(std::io::Error::other("overlay checker exited"))
+            };
+        }
+        if started.elapsed() >= timeout {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Report {
+    console: Vec<String>,
+    errors: Vec<String>,
+    ready: bool,
+    debug_ui: bool,
 }
 
 fn decode_frame(bytes: &[u8]) -> Option<(png::OutputInfo, Vec<u8>)> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().ok()?;
+    if reader.info().width != PREVIEW_WIDTH || reader.info().height != PREVIEW_HEIGHT {
+        return None;
+    }
     let size = reader.output_buffer_size()?;
     if size > (PREVIEW_WIDTH * PREVIEW_HEIGHT * 4) as usize {
         return None;
@@ -416,102 +402,63 @@ pub(crate) fn changed_edges(
 }
 
 fn capture_state(
-    browser: &Path,
-    root: &Path,
-    index: usize,
+    runtime: &Path,
     bundle: &str,
     state: &Value,
-    controls: &Value,
+    cancel: &AtomicBool,
 ) -> GoofResult<PreviewStateReport> {
-    let dir = root.join(format!("state-{index}"));
-    std::fs::create_dir_all(&dir).map_err(|error| {
-        GoofError::new("io_error", format!("creating the preview dir: {error}"))
-    })?;
-    let html = dir.join("preview.html");
-    let png = dir.join("preview.png");
-    std::fs::write(&html, preview_html(bundle, state, controls)).map_err(|error| {
-        GoofError::new("io_error", format!("writing the preview page: {error}"))
-    })?;
-    let html = url::Url::from_file_path(&html)
-        .map_err(|()| GoofError::new("preview_failed", "invalid preview file path"))?;
-    let profile = dir.join("profile");
-    let timing = |label: &str, started: std::time::Instant| {
-        tracing::debug!(label, ms = started.elapsed().as_millis(), "preview step");
-    };
-
-    let started = std::time::Instant::now();
-    let screenshot_status = browser_command(browser, &profile, &html)
-        .arg("--default-background-color=00000000")
-        .arg(format!("--screenshot={}", png.display()))
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map_err(|error| {
-            GoofError::new(
-                "preview_failed",
-                format!("launching the preview browser: {error}"),
-            )
-        })?;
-    timing("screenshot", started);
-    let mut console = Vec::new();
-    let mut errors = Vec::new();
-    let mut overlay = None;
-    let screenshot = if screenshot_status.success() && png.is_file() {
-        let bytes = std::fs::read(&png).map_err(|error| {
-            GoofError::new("io_error", format!("reading the screenshot: {error}"))
-        })?;
-        if bytes.is_empty() {
-            errors.push("the preview screenshot is empty".to_string());
-            None
+    let io = |error: std::io::Error| unavailable().with_cause(Cause::io(error.kind()));
+    let temp = tempfile::Builder::new()
+        .prefix("goofs-preview-")
+        .tempdir()
+        .map_err(io)?;
+    let dir = temp.path();
+    std::fs::write(
+        dir.join("preview.html"),
+        preview_html(bundle, state, &json!({})),
+    )
+    .map_err(io)?;
+    run_checker(runtime, dir, cancel).map_err(|error| {
+        if cancel.load(Ordering::Relaxed) {
+            GoofError::new("cancelled", "The overlay check was cancelled.")
         } else {
-            overlay = overlay_evidence(&bytes);
-            Some(format!(
-                "data:image/png;base64,{}",
-                base64::engine::general_purpose::STANDARD.encode(&bytes)
-            ))
+            io(error)
         }
-    } else {
-        errors.push(format!(
-            "the preview browser exited with {screenshot_status}"
-        ));
-        None
+    })?;
+    let output = |name, limit| {
+        super::fsutil::read_bounded(&dir.join(name), limit).map_err(|error| {
+            unavailable().with_cause(error.cause.unwrap_or(Cause::InvalidResponse))
+        })
     };
-
-    let started = std::time::Instant::now();
-    let dom = browser_command(browser, &profile, &html)
-        .arg("--dump-dom")
-        .stderr(std::process::Stdio::null())
-        .output();
-    timing("dump-dom", started);
-    match dom {
-        Ok(output) if output.status.success() => {
-            let text = String::from_utf8_lossy(&output.stdout);
-            let (parsed_console, parsed_errors, debug_ui) = parse_report(&text);
-            console.extend(parsed_console);
-            errors.extend(parsed_errors);
-            if let Some(frame) = &mut overlay {
-                frame.debug_ui = debug_ui;
-            }
-        }
-        Ok(output) => errors.push(format!(
-            "the preview report command exited with {}",
-            output.status
-        )),
-        Err(error) => errors.push(format!("reading the preview report: {error}")),
+    let bytes = output("report.json", 1024 * 1024)?;
+    let mut report: Report = serde_json::from_slice(&bytes).unwrap_or_default();
+    if !report.ready {
+        report
+            .errors
+            .push("the view did not answer the preview handshake".into());
     }
-
+    let png = output("preview.png", 4 * 1024 * 1024)?;
+    let mut overlay = overlay_evidence(&png).ok_or_else(unavailable)?;
+    overlay.debug_ui = report.debug_ui;
     Ok(PreviewStateReport {
         label: String::new(),
         source: String::new(),
-        screenshot,
-        overlay,
-        console,
-        errors,
+        screenshot: Some(format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(&png)
+        )),
+        overlay: Some(overlay),
+        console: report.console,
+        errors: report.errors,
     })
 }
 
 /// Captures the preview of every representative state through a real headless browser.
-pub fn capture(request: &PreviewCaptureRequest) -> GoofResult<PreviewCapture> {
+pub fn capture(
+    resources: &Path,
+    request: &PreviewCaptureRequest,
+    cancel: &AtomicBool,
+) -> GoofResult<PreviewCapture> {
     let Some(bundle_path) = request.view_bundle.as_ref() else {
         return Err(GoofError::new(
             "preview_unavailable",
@@ -520,16 +467,11 @@ pub fn capture(request: &PreviewCaptureRequest) -> GoofResult<PreviewCapture> {
     };
     let bundle = std::fs::read_to_string(bundle_path)
         .map_err(|error| GoofError::new("io_error", format!("reading the view bundle: {error}")))?;
-    let browser = require_browser()?;
-    let root = std::env::temp_dir().join(format!("goofs-preview-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&root).map_err(|error| {
-        GoofError::new("io_error", format!("creating the preview root: {error}"))
-    })?;
-    let controls = json!({});
+    let runtime = checker_dir(resources);
     let mut reports = Vec::with_capacity(request.states.len());
     let mut ok = !request.states.is_empty();
-    for (index, state) in request.states.iter().enumerate() {
-        let mut report = capture_state(&browser, &root, index, &bundle, &state.state, &controls)?;
+    for state in &request.states {
+        let mut report = capture_state(&runtime, &bundle, &state.state, cancel)?;
         report.label = state.label.clone();
         report.source = state.source.clone();
         if report.screenshot.is_none() || !report.errors.is_empty() {
@@ -537,14 +479,12 @@ pub fn capture(request: &PreviewCaptureRequest) -> GoofResult<PreviewCapture> {
         }
         reports.push(report);
     }
-    let _ = std::fs::remove_dir_all(&root);
     if !request.states.is_empty() && !ok {
         tracing::warn!(
             candidate = %request.candidate_id,
             "the preview captured errors; the candidate cannot be accepted"
         );
     }
-    let _ = Duration::from_millis(0);
     Ok(PreviewCapture {
         ok,
         states: reports,

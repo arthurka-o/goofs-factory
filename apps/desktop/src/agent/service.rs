@@ -2591,7 +2591,7 @@ pub(crate) fn safe_error_label(tag: &str) -> &'static str {
     match tag {
         "cancelled" => "cancelled",
         "sidecar_timeout" => "timeout",
-        "sidecar_unavailable" => "unavailable",
+        "sidecar_unavailable" | "preview_unavailable" => "unavailable",
         "sidecar_failed" | "io_error" | "storage_error" | "transport_error" => "transport",
         "model_unavailable" | "model_output" | "model_error" | "vendor_error"
         | "script_exhausted" => "model",

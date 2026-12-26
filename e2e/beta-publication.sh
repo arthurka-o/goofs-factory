@@ -53,6 +53,7 @@ export GITHUB_REPOSITORY=sample/goofs GITHUB_SHA=abc123 PREVIOUS_BETA=v0.3.6 GOO
 export GITHUB_OUTPUT="$RUNNER_TEMP/output"
 unset GOOFS_UPDATE_KEY
 for ext in exe AppImage bin; do printf 'sample %s' "$ext" > "assets/Goofs-Factory-Beta.$ext"; done
+printf 'sample sources' > assets/overlay-checker-sources.tar
 node scripts/update-feed.mjs keygen beta "$RUNNER_TEMP/keys" >/dev/null
 node scripts/update-feed.mjs sign beta "$RUNNER_TEMP/keys" 0.3.7 8 \
   https://github.com/sample/goofs/releases/download/v0.3.7/ \
@@ -91,7 +92,7 @@ gh() {
       echo '{"body":"## What’s Changed\n* Build tools in #103\n\n**Full Changelog**: v0.3.6...v0.3.7"}' ;;
     "api repos/sample/goofs/releases?per_page=100") cat "$dir/inventory" ;;
     "release create"|"release upload")
-      for file in Goofs-Factory-Beta.{exe,AppImage,bin} beta.json changelog.json SHA256SUMS; do
+      for file in Goofs-Factory-Beta.{exe,AppImage,bin} beta.json changelog.json overlay-checker-sources.tar SHA256SUMS; do
         jq -n --arg name "$file" --arg digest "sha256:$(sha256sum "$file" | cut -d' ' -f1)" \
           --argjson size "$(stat -c%s "$file")" '{name:$name,digest:$digest,size:$size,updatedAt:"2026-01-01T11:59:59Z"}'
       done | jq -s . > "$dir/metadata" ;;
@@ -184,7 +185,7 @@ reject_promotion() {
   if grep -Eq 'release (create|upload|edit)|/git/' calls; then exit 1; fi
   cmp live ahead
 }
-for file in Goofs-Factory-Beta.{bin,AppImage,exe} beta.json changelog.json SHA256SUMS; do
+for file in Goofs-Factory-Beta.{bin,AppImage,exe} beta.json changelog.json overlay-checker-sources.tar SHA256SUMS; do
   jq --arg file "$file" 'map(if .name == $file then .digest = ("sha256:" + ("a" * 64)) else . end)' verified > metadata
   reject_promotion
 done
@@ -205,6 +206,11 @@ grep -q 'release edit v0.3.7 --prerelease=false --latest' calls
 grep -q 'Fewer restarts' release-notes.md
 grep -q 'Catch up after an update' release-notes.md
 if grep -Eq 'release (create|upload)|/git/' calls; then exit 1; fi
+jq 'map(select(.name != "overlay-checker-sources.tar"))' verified > metadata
+reject_promotion
+jq 'del(.assets[] | select(.name == "overlay-checker-sources.tar"))' assets.json > old.json
+mv old.json assets.json
+bash scripts/publish-beta.sh promote v0.3.7
 echo v0.3.8 > stable
 if bash scripts/publish-beta.sh promote v0.3.7; then exit 1; fi
 echo 'Dev publication, feed recovery and promotion passed.'

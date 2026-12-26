@@ -656,8 +656,10 @@ pub(super) fn interrupted_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let cancel_pending = state.is_pending(&format!("creation-cancel:{}", job.id));
     let (title, detail) = if job.error_tag.as_deref() == Some("preview_unavailable") {
         (
-            tr("A browser is needed to check the overlay"),
-            tr("Your plan is saved. Install Chromium or fix its path, then select Resume build."),
+            tr("The overlay check couldn’t start"),
+            tr(
+                "Your plan is saved. Select Resume build to try again. If it still fails, update Goofs Factory.",
+            ),
         )
     } else {
         (

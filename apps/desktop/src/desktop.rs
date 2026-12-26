@@ -2605,7 +2605,9 @@ impl DesktopServices {
         );
         let test_mode = core.mode().test_mode;
         let hooks = Hooks {
-            test_host: Some(Arc::new(RunnerTestHost)),
+            test_host: Some(Arc::new(RunnerTestHost {
+                resources: core.paths().resources.clone(),
+            })),
             panel_script_validator: None,
         };
         let goofs = GoofService::with_hooks(&core, hooks)?;

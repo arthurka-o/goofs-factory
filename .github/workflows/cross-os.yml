@@ -42,6 +42,8 @@ jobs:
       - name: Launch packaged Rune window with a clean profile
         run: node e2e/windows-package.mjs "$env:RUNNER_TEMP/Goofs Factory"
         timeout-minutes: 3
+      - name: Include the checker sources with the portable package
+        run: node scripts/package-verifier-sources.mjs "$env:RUNNER_TEMP/Goofs Factory"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Goofs-Factory-Windows-x64

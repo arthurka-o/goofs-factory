@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cargoEnv, ensureReleaseDesktopBuilt, repoRoot } from "../lib/desktop.mjs";
-import { tempDir } from "../lib/util.mjs";
-import { assert } from "../lib/util.mjs";
+import { checkPackagedVerifier } from "../lib/packaged-verifier.mjs";
+import { assert, tempDir } from "../lib/util.mjs";
 
 function walk(dir, predicate, out = []) {
   for (const name of readdirSync(dir)) {
@@ -20,12 +20,34 @@ function read(path) {
   return readFileSync(join(repoRoot, path), "utf8");
 }
 
-function runNode(script, args = []) {
+function runNode(script, args = [], timeout = 120_000) {
   const result = spawnSync(process.execPath, [script, ...args], {
-    cwd: repoRoot, encoding: "utf8", timeout: 120_000,
+    cwd: repoRoot, encoding: "utf8", timeout,
   });
   assert(result.status === 0, script + " exited " + result.status + ": " + (result.stderr || result.stdout).slice(-1200));
   return result;
+}
+
+function rejectBadVerifier(version) {
+  const cache = tempDir("goofs-e2e-bad-checker-");
+  try {
+    const zip = `electron-v${version}-${process.platform}-${process.arch}.zip`;
+    writeFileSync(join(cache, zip), "truncated archive");
+    for (const [arch, reason] of [[process.arch, "checksum mismatch"], ["unsupported", "Unsupported overlay checker target"]]) {
+      const script = `
+        Object.defineProperty(process, "arch", { value: process.argv[1] });
+        const { packageVerifier } = await import("./scripts/package-verifier.mjs");
+        await packageVerifier(process.env.GOOFS_VERIFIER_CACHE);
+      `;
+      const result = spawnSync(process.execPath, ["--input-type=module", "-e", script, arch], {
+        cwd: repoRoot, env: { ...process.env, GOOFS_VERIFIER_CACHE: cache }, encoding: "utf8", timeout: 10_000,
+      });
+      assert(result.status === 1 && result.stderr.includes(reason), "packaging refuses " + reason);
+      assert(readdirSync(cache).join() === zip, "a rejected checker leaves no staged files");
+    }
+  } finally {
+    rmSync(cache, { recursive: true, force: true });
+  }
 }
 
 export default async function run() {
@@ -35,7 +57,7 @@ export default async function run() {
   if (process.platform !== "win32") {
     const out = tempDir("goofs-e2e-staging-");
     try {
-      const stage = () => runNode("scripts/stage-resources.mjs", ["--out", out]);
+      const stage = () => runNode("scripts/stage-resources.mjs", ["--out", out], 420_000);
       stage();
       const node = join(out, "node", "bin", "node");
       const esbuild = join(out, "node_modules", "@esbuild", process.platform + "-" + process.arch, "bin", "esbuild");
@@ -44,6 +66,11 @@ export default async function run() {
         stage();
         assert(spawnSync(binary, ["--version"]).status === 0, "staging repairs lost execute permission: " + binary);
       }
+      const checker = join(out, "verifier");
+      rejectBadVerifier(JSON.parse(readFileSync(join(checker, "resources/app/package.json"))).version);
+      renameSync(join(checker, "icudtl.dat"), join(checker, "absent"));
+      stage();
+      checkPackagedVerifier(checker);
     } finally {
       rmSync(out, { recursive: true, force: true });
     }
@@ -192,7 +219,7 @@ export default async function run() {
   const expectedFlows = [
     "agent-codemode.mjs", "audio-lifecycle.mjs", "beta-access.mjs", "beta-desktop.mjs",
     "beta-goofs.mjs", "beta-quota.mjs", "beta-reports.mjs", "collections.mjs", "creation-background.mjs", "creation-brainstorm.mjs",
-    "creation-flow.mjs", "creation-foundation.mjs", "curated-refresh.mjs", "debug-tooling.mjs",
+    "creation-flow.mjs", "creation-foundation.mjs", "creation-preview-recovery.mjs", "curated-refresh.mjs", "debug-tooling.mjs",
     "desktop-launcher.mjs", "desktop-server.mjs", "desktop-smoke.mjs", "goofs-sharing.mjs",
     "host-timers.mjs", "live-integrations.mjs", "obs-placement.mjs", "obs-twitch-usage.mjs",
     "overlay-scene.mjs", "panel-composition.mjs", "perf-soak.mjs", "postgres-migrations.mjs", "qa-revision.mjs", "rehearsal.mjs",

@@ -1,6 +1,7 @@
 //! The durable creation service: workers, contracts, acceptance, build verification and delivery.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 
@@ -81,12 +82,10 @@ struct JobMeter {
     units: f64,
 }
 
-/// One live scoped build session, used to cancel it.
-#[derive(Clone)]
+#[derive(Default)]
 struct ActiveBuild {
-    agent: AgentService,
-    session_id: String,
-    token: Arc<()>,
+    cancel: Arc<AtomicBool>,
+    session: Option<(AgentService, String)>,
 }
 
 /// The creation service of the desktop core.
@@ -1122,7 +1121,10 @@ impl CreationService {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(job_id);
         if let Some(active) = active {
-            let _ = active.agent.cancel_session(&active.session_id);
+            active.cancel.store(true, Ordering::Relaxed);
+            if let Some((agent, session_id)) = active.session {
+                let _ = agent.cancel_session(&session_id);
+            }
         }
         Ok(job)
     }
@@ -1563,12 +1565,12 @@ impl CreationService {
 
     fn spawn_acceptance(&self, job_id: &str) {
         if self.model.is_some() {
-            self.spawn_worker(job_id, "acceptance", Self::run_acceptance);
+            self.spawn_worker(job_id, "acceptance", Self::run_approved);
         }
     }
 
     fn spawn_build(&self, job_id: &str) {
-        self.spawn_worker(job_id, "build", Self::run_build);
+        self.spawn_worker(job_id, "build", Self::run_approved);
     }
 
     fn fail_job_if_active(&self, job_id: &str, error: GoofError) {
@@ -1587,15 +1589,11 @@ impl CreationService {
         ) {
             return;
         }
-        if error.tag == "preview_unavailable" && error.retryable {
-            job.error = Some(error);
-            self.interrupt(&mut job, Some("preview_unavailable")).ok();
-            return;
-        }
+        let paused = error.tag == "preview_unavailable" && error.retryable;
         let now = now_ms();
         let previous_stage = job.stage.as_str();
         let elapsed_ms = now.saturating_sub(job.created_at);
-        if job.transition(JobStage::Failed, now).is_err() {
+        if !paused && job.transition(JobStage::Failed, now).is_err() {
             return;
         }
         let tag = error.tag.clone();
@@ -1606,10 +1604,17 @@ impl CreationService {
             object.insert("previousStage".to_string(), json!(previous_stage));
             add_error_metadata(object, &error);
             object.insert("elapsedMs".to_string(), json!(elapsed_ms));
-            object.insert("fatal".to_string(), json!(true));
+            object.insert("fatal".to_string(), json!(!paused));
+            if let Some(cause) = error.cause {
+                object.insert("cause".to_string(), json!(cause));
+            }
         }
         crate::diagnostics::record("creation.error", fields);
         job.error = Some(error);
+        if paused {
+            self.interrupt(&mut job, Some("preview_unavailable")).ok();
+            return;
+        }
         self.save_job(&job).ok();
         self.add_event(
             job_id,
@@ -1716,7 +1721,6 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
         if job.stage != JobStage::Accepting {
             return Ok(());
         }
-        crate::goofs::preview::require_browser()?;
         let contract = job.contract.clone().ok_or_else(|| {
             GoofError::new("invalid_job", "the job has no approved contract").with_path(job_id)
         })?;
@@ -2021,9 +2025,33 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
         Ok(())
     }
 
-    fn run_build(&self, job_id: &str) -> GoofResult<()> {
-        let token = Arc::new(());
-        let outcome = self.run_build_inner(job_id, &token);
+    fn run_approved(&self, job_id: &str) -> GoofResult<()> {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stage = {
+            let _guard = self.lock();
+            let stage = self.load_job(job_id)?.stage;
+            if !matches!(
+                stage,
+                JobStage::Accepting | JobStage::Building | JobStage::Verifying
+            ) {
+                return Ok(());
+            }
+            self.active_builds
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .entry(job_id.to_string())
+                .or_default()
+                .cancel = Arc::clone(&cancel);
+            stage
+        };
+        let outcome = crate::goofs::preview::check_ready(&self.core.paths().resources, &cancel)
+            .and_then(|_| {
+                if stage == JobStage::Accepting {
+                    self.run_acceptance(job_id)
+                } else {
+                    self.run_build(job_id, self.goofs.for_build(Arc::clone(&cancel)))
+                }
+            });
         let _guard = self.lock();
         let paused = outcome.is_ok()
             && self
@@ -2036,7 +2064,7 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             if active
                 .get(job_id)
-                .is_some_and(|entry| Arc::ptr_eq(&entry.token, &token))
+                .is_some_and(|entry| Arc::ptr_eq(&entry.cancel, &cancel))
             {
                 active.remove(job_id);
             }
@@ -2044,12 +2072,11 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
         outcome
     }
 
-    fn run_build_inner(&self, job_id: &str, token: &Arc<()>) -> GoofResult<()> {
+    fn run_build(&self, job_id: &str, goofs: GoofService) -> GoofResult<()> {
         let job = self.job(job_id)?;
         if !matches!(job.stage, JobStage::Building | JobStage::Verifying) {
             return Ok(());
         }
-        crate::goofs::preview::require_browser()?;
         let contract = job.contract.clone().ok_or_else(|| {
             GoofError::new("invalid_job", "the job has no frozen contract").with_path(job_id)
         })?;
@@ -2126,7 +2153,7 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
             &self.core,
             self.agent_model.clone(),
             PermissionPolicy::build(&locked),
-            Some(self.goofs.clone()),
+            Some(goofs.clone()),
             BuildConfig {
                 root: candidate.source.clone(),
                 scope: BuildScope {
@@ -2190,14 +2217,9 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
             self.active_builds
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .insert(
-                    job_id.to_string(),
-                    ActiveBuild {
-                        agent: agent.clone(),
-                        session_id: session_id.clone(),
-                        token: Arc::clone(token),
-                    },
-                );
+                .entry(job_id.to_string())
+                .or_default()
+                .session = Some((agent.clone(), session_id.clone()));
         }
         let mut turn_stopped: Option<String>;
         let mut turn_finished;
@@ -2290,8 +2312,14 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
         }
         let mut last_signature: Option<String> = None;
         let visual_base = styling_only
-            .then(|| self.goofs.validate_with_seed(&goof_id, 1))
+            .then(|| goofs.validate_with_seed(&goof_id, 1))
             .transpose()?;
+        if visual_base
+            .as_ref()
+            .is_some_and(|base| base.report.preview_status == "unavailable")
+        {
+            return Err(crate::goofs::preview::unavailable());
+        }
         let mut verification_round = 0u32;
         loop {
             let current = self.job(job_id)?;
@@ -2334,7 +2362,7 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
                 )?;
             }
             let report = build::verify_candidate_for(
-                &self.goofs,
+                &goofs,
                 &candidate_id,
                 &contract,
                 base_contract.as_ref(),
