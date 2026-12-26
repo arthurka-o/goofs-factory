@@ -148,7 +148,9 @@ async function rehearse(browser, { name, idea, item = idea, test, files }, exerc
     };
     const reopen = async control => {
       await click("Live");
-      await screen("panel hidden", s => button(s, "Start") && !button(s, control));
+      const live = await screen("idle Live tab", s => button(s, "Start"));
+      assert(!live.elements.some(e => e.role === "button" && e.name === control),
+        control + " is absent, not just disabled, before starting Live");
       await click("Rehearse");
       const back = await screen("same panel restored", s => s.rehearsal?.id === id && button(s, control));
       assertNoOverflow(back, name);

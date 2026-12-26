@@ -195,7 +195,8 @@ export default async function run() {
     "creation-flow.mjs", "creation-foundation.mjs", "curated-refresh.mjs", "debug-tooling.mjs",
     "desktop-launcher.mjs", "desktop-server.mjs", "desktop-smoke.mjs", "goofs-sharing.mjs",
     "host-timers.mjs", "live-integrations.mjs", "obs-placement.mjs", "obs-twitch-usage.mjs",
-    "overlay-scene.mjs", "panel-composition.mjs", "perf-soak.mjs", "postgres-migrations.mjs", "qa-revision.mjs", "rehearsal.mjs",
+    "overlay-scene.mjs", "panel-composition.mjs", "panel-rehearsal.mjs", "perf-soak.mjs",
+    "postgres-migrations.mjs", "qa-revision.mjs", "rehearsal.mjs",
     "rune-ui.mjs", "security-behavior.mjs", "security-guardrails.mjs", "server.mjs", "sqlite-migrations.mjs", "studio-setup.mjs",
     "tomato-studio.mjs", "trigger-contract.mjs",
   ];
