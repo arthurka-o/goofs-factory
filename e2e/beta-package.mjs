@@ -43,6 +43,7 @@ try {
   const resources = join(profile, "resources", version);
   if (windows) checkWindowsRuntime(exe, resources);
   else assert(!existsSync(join(resources, "verifier")), "AppImage checker stays outside versioned profile resources");
+  execFileSync(exe, ["--check-overlay"], { cwd: root, env, timeout: 60_000, windowsHide: true });
   checkPackagedVerifier(windows ? join(resources, "verifier") : join(root, "squashfs-root/usr/share/goofs-factory/verifier"));
   for (const file of ["library.pub", "update.pub", "sidecar.mjs", "goofs/tomato-throw/goof.json"]) {
     assert(existsSync(join(resources, file)), "packaged " + file);

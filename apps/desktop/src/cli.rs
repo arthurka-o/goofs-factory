@@ -30,6 +30,7 @@ pub struct Cli {
     pub test_mode: bool,
     pub test_rpc: bool,
     pub print_url: bool,
+    pub check_overlay: bool,
     pub version: bool,
     pub help: bool,
     /// Rune tooling arguments passed after `--` (for example `--snap`, `--tree`, `--script`).
@@ -53,6 +54,7 @@ impl Cli {
                 "--test-mode" => cli.test_mode = true,
                 "--test-rpc" => cli.test_rpc = true,
                 "--print-url" => cli.print_url = true,
+                "--check-overlay" => cli.check_overlay = true,
                 "--version" | "-V" => cli.version = true,
                 "--help" | "-h" => cli.help = true,
                 "--profile" => {
@@ -92,7 +94,7 @@ impl Cli {
     /// The usage text of the binary.
     pub fn usage() -> &'static str {
         "goofs-factory [--profile DIR] [--port N] [--headless] [--reopen] [--live] [--test-mode] \
-         [--test-rpc] [--print-url] [--version]\n\n         --profile DIR  use a profile directory\n         --port N      bind the loopback port (0 picks one, test mode only)\n         --headless    run without the native window\n         --reopen      show an existing window or exit unsuccessfully\n         --live        call the live vendors; test mode uses the fakes\n         --test-mode   use the profile file store and fake vendors\n         --test-rpc    speak the test JSON-RPC on stdin and stdout\n         --print-url   print the ready line with the server URL\n         --version     print the version\n"
+         [--test-rpc] [--print-url] [--check-overlay] [--version]\n\n         --profile DIR  use a profile directory\n         --port N      bind the loopback port (0 picks one, test mode only)\n         --headless    run without the native window\n         --reopen      show an existing window or exit unsuccessfully\n         --live        call the live vendors; test mode uses the fakes\n         --test-mode   use the profile file store and fake vendors\n         --test-rpc    speak the test JSON-RPC on stdin and stdout\n         --print-url   print the ready line with the server URL\n         --check-overlay  check the built-in overlay renderer and exit\n         --version     print the version\n"
     }
 }
 

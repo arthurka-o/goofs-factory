@@ -9,7 +9,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { assert, waitFor } from "./lib/util.mjs";
-import { checkPackagedVerifier } from "./lib/packaged-verifier.mjs";
 
 const origin = "http://127.0.0.1:39574/";
 const target = process.arch === "arm64" ? "linux-aarch64" : "linux-x86_64";
@@ -235,8 +234,7 @@ async function exercise() {
         for (const version of ["0.2.0", "0.2.12"]) {
           assert(!existsSync(join(resources, version, "verifier")), "checker stays in the AppImage: " + version);
         }
-        command(app, ["--appimage-extract", "usr/share/goofs-factory/verifier/*"], env);
-        checkPackagedVerifier("/case/squashfs-root/usr/share/goofs-factory/verifier");
+        assert(command(app, ["--check-overlay"], env) === "Overlay check passed", "upgraded app renders the probe");
         assert(existsSync(resources + "/0.1.11/sidecar.mjs"), "incomplete resources left alone without displacing recovery");
         assert(!existsSync(resources + "/0.2.12/.pending-launch"), "new launch confirmed");
         for (const file of ["0.9.0/sidecar.mjs", "0.1.3-backup/sidecar.mjs", "0.1.4/notes", "0.1.5/sidecar.mjs", "sidecar.mjs", ".stage.keep"]) {

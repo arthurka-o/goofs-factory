@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, chmodSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 // Use Electron's redistributable runtime and its separate Chromium-codec build of FFmpeg.
@@ -44,8 +44,28 @@ const hashes = {
 };
 const target = `${process.platform}-${process.arch}`;
 const windows = process.platform === "win32";
-export const verifierExe = windows ? "electron.exe" : "electron";
+const verifierExe = windows ? "electron.exe" : "electron";
 export const verifierSource = join(import.meta.dirname, "../apps/desktop/src/goofs/verifier.cjs");
+const manifest = JSON.stringify({ name: "goofs-verifier", version, main: "verifier.cjs" });
+const runtimeFiles = [
+  verifierExe, "LICENSE", "LICENSES.chromium.html", "NOTICE.txt", "icudtl.dat", "locales/en-US.pak",
+  "chrome_100_percent.pak", "chrome_200_percent.pak", "resources.pak", "snapshot_blob.bin", "v8_context_snapshot.bin",
+  "resources/app/package.json", "resources/app/verifier.cjs",
+  ...(windows ? ["ffmpeg.dll", "electron_wer.dll"] : ["libffmpeg.so", "chrome_crashpad_handler", "chrome-sandbox"]),
+];
+
+export function verifierReady(dir) {
+  try {
+    accessSync(join(dir, verifierExe), constants.X_OK);
+    return runtimeFiles.every(file => {
+      const stat = statSync(join(dir, file));
+      return stat.isFile() && stat.size > 0;
+    }) && readFileSync(join(dir, "resources/app/package.json"), "utf8") === manifest &&
+      readFileSync(join(dir, "resources/app/verifier.cjs")).equals(readFileSync(verifierSource));
+  } catch {
+    return false;
+  }
+}
 
 async function archive(name, expected) {
   const cache = process.env.GOOFS_VERIFIER_CACHE || join(import.meta.dirname, "../node_modules/.cache/goofs-verifier");
@@ -101,12 +121,9 @@ export async function packageVerifier(resources) {
     const app = join(dir, "resources/app");
     mkdirSync(app);
     copyFileSync(verifierSource, join(app, "verifier.cjs"));
-    writeFileSync(join(app, "package.json"), JSON.stringify({ name: "goofs-verifier", version, main: "verifier.cjs" }));
+    writeFileSync(join(app, "package.json"), manifest);
     if (!windows) chmodSync(join(dir, verifierExe), 0o755);
-    accessSync(join(dir, verifierExe), constants.X_OK);
-    for (const file of ["LICENSE", "LICENSES.chromium.html", "icudtl.dat", "locales/en-US.pak", windows ? "ffmpeg.dll" : "libffmpeg.so"]) {
-      accessSync(join(dir, file));
-    }
+    if (!verifierReady(dir)) throw new Error("Incomplete overlay checker for " + target);
     renameSync(dir, join(resources, "verifier"));
   } finally {
     rmSync(temp, { recursive: true, force: true });

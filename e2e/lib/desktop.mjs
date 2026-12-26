@@ -141,7 +141,7 @@ export function releaseDesktopBin() {
 
 export function ensureReleaseDesktopBuilt() {
   const existing = releaseDesktopBin();
-  if (existing) return existing;
+  if (existing && process.env.GOOFS_E2E_NO_BUILD === "1") return existing;
   const targetDir = releaseTargetDir();
   const env = { ...cargoEnv(), CARGO_TARGET_DIR: targetDir };
   const r = spawnSync("cargo", ["build", "-p", "goofs-desktop", "--no-default-features", "--features", "headless"], {

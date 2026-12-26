@@ -53,11 +53,16 @@ function rejectBadVerifier(version) {
 export default async function run() {
   runNode("scripts/guardrails/run.mjs");
   runNode("scripts/generate.mjs", ["--check"]);
+  const releaseBin = ensureReleaseDesktopBuilt();
 
   if (process.platform !== "win32") {
-    const out = tempDir("goofs-e2e-staging-");
+    const profile = tempDir("goofs-e2e-staging-");
+    const out = join(profile, "resources");
     try {
       const stage = () => runNode("scripts/stage-resources.mjs", ["--out", out], 420_000);
+      const probe = () => spawnSync(releaseBin, ["--profile", profile, "--check-overlay"], {
+        env: { ...process.env, HOME: profile, XDG_CONFIG_HOME: profile }, encoding: "utf8", timeout: 20000,
+      });
       stage();
       const node = join(out, "node", "bin", "node");
       const esbuild = join(out, "node_modules", "@esbuild", process.platform + "-" + process.arch, "bin", "esbuild");
@@ -68,11 +73,21 @@ export default async function run() {
       }
       const checker = join(out, "verifier");
       rejectBadVerifier(JSON.parse(readFileSync(join(checker, "resources/app/package.json"))).version);
-      renameSync(join(checker, "icudtl.dat"), join(checker, "absent"));
+      const icu = join(checker, "icudtl.dat");
+      const size = statSync(icu).size;
+      renameSync(icu, join(checker, "absent"));
+      assert(probe().status === 1, "desktop rejects an incomplete checker");
       stage();
+      assert(statSync(icu).size === size && size > 0, "staging replaces missing checker data");
+      writeFileSync(icu, "");
+      stage();
+      assert(statSync(icu).size === size, "staging replaces empty checker data");
+      const result = probe();
+      assert(result.status === 0 && result.stdout.trim() === "Overlay check passed", "desktop uses the repaired checker");
+      assert(readdirSync(profile).join() === "resources", "the checker probe runs without starting the app");
       checkPackagedVerifier(checker);
     } finally {
-      rmSync(out, { recursive: true, force: true });
+      rmSync(profile, { recursive: true, force: true });
     }
   }
 
@@ -188,7 +203,6 @@ export default async function run() {
   const workspaceSource = read("apps/desktop/src/goofs/workspace.rs");
   assert(!workspaceSource.includes("find_checkout_root"), "built-in goofs resolve from resources only");
 
-  const releaseBin = ensureReleaseDesktopBuilt();
   for (const flag of ["--test-mode", "--test-rpc"]) {
     const profile = tempDir("goofs-e2e-security-");
     try {

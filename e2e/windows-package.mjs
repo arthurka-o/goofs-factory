@@ -16,6 +16,7 @@ const env = { ...process.env, LOCALAPPDATA: root, USERPROFILE: root, XDG_STATE_H
 for (const key of ["HOME", "GOOFS_WORKSPACE", "GOOFS_CURATED_GOOFS", "NODE_PATH"]) delete env[key];
 
 checkWindowsRuntime(exe, resources);
+execFileSync(exe, ["--check-overlay"], { cwd: root, env, timeout: 60_000, windowsHide: true });
 checkPackagedVerifier(join(resources, "verifier"));
 for (const file of ["library.pub", "update.pub", "sidecar.mjs", "goofs/tomato-throw/goof.json",
   "overlay/assets.json", "overlay/shell.js", "overlay/pixi.backend.js"]) {

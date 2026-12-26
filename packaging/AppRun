@@ -3,7 +3,7 @@ set -eu
 HERE="$(dirname "$(readlink -f "$0")")"
 BIN="$HERE/usr/bin/goofs-factory"
 case "${1-}" in
-  ""|--headless|--reopen|--live|--profile|--profile=*|--print-url|--port|--port=*|--test-mode|--test-rpc|--) ;;
+  ""|--headless|--reopen|--live|--profile|--profile=*|--print-url|--check-overlay|--port|--port=*|--test-mode|--test-rpc|--) ;;
   *) exec "$BIN" "$@" ;;
 esac
 umask 077

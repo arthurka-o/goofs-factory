@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { linkProfileResources, startDesktop } from "../lib/desktop.mjs";
 import { assert, tempDir, waitFor } from "../lib/util.mjs";
@@ -9,9 +9,27 @@ function checkerSwitch(profile) {
   linkProfileResources(profile);
   const runtime = join(profile, "resources/verifier");
   const working = join(profile, "working");
+  const gate = join(profile, "pause-checker");
   let attempt = 0;
   return {
     program: join(runtime, "electron"),
+    env: { TMPDIR: profile, TMP: profile, TEMP: profile, GOOFS_TEST_CHECKER_BARRIER: gate },
+    hold() {
+      writeFileSync(gate, "");
+    },
+    async breakAt(stage, job, script) {
+      await waitFor(async () => {
+        const dir = scratch(profile).map(name => join(profile, name)).find(path =>
+          existsSync(join(path, "preview.html")) && !existsSync(join(path, "proceed")));
+        if (!dir) return false;
+        if ((await job()).stage === stage) return true;
+        writeFileSync(join(dir, "proceed"), "");
+        return false;
+      }, { timeout: 60000, label: `before the ${stage} checker launches` });
+      this.hide();
+      if (script) writeFileSync(this.program, `#!/bin/sh\n${script}\n`, { mode: 0o700 });
+      unlinkSync(gate);
+    },
     hide() {
       renameSync(runtime, working);
       mkdirSync(join(runtime, "resources/app"), { recursive: true });
@@ -28,12 +46,6 @@ function checkerSwitch(profile) {
 
 function scratch(profile) {
   return readdirSync(profile).filter(name => name.startsWith("goofs-preview-"));
-}
-
-async function afterAcceptanceCall(desktop, jobId) {
-  await waitFor(async () => (await desktop.rpc("creation.events", { jobId })).events
-    .some(e => e.kind === "model_call" && e.payload.stage === "acceptance"),
-    { interval: 10, timeout: 15000, label: "first check passed, acceptance answered" });
 }
 
 async function brokenCheckers(desktop, path, jobId, approvedAt) {
@@ -77,7 +89,7 @@ async function checkRecovery(viewerOverlay) {
   const checker = checkerSwitch(profile);
   checker.hide();
   const env = {
-    ...scoreBuildScripts(profile, viewerOverlay ? 0 : 1500, view), TMPDIR: profile,
+    ...scoreBuildScripts(profile, 0, view), ...checker.env,
     GOOFS_CHROMIUM: join(profile, "missing"), GOOFS_BROWSER: join(profile, "missing"),
     PLAYWRIGHT_BROWSERS_PATH: join(profile, "missing"),
   };
@@ -119,25 +131,23 @@ async function checkRecovery(viewerOverlay) {
     checker.restore();
     await reopen(env);
     await screen("Resume build");
+    if (!viewerOverlay) checker.hold();
     await click("Resume build");
     let submitted;
     if (!viewerOverlay) {
-      if (process.platform === "linux") {
-        await afterAcceptanceCall(desktop, jobId);
-        checker.hide();
-        const frozen = await waitFor(async () => {
-          const current = await job();
-          return current.stage === "interrupted" ? current : null;
-        }, { timeout: 30000, label: "checker missing after acceptance" });
-        assert(frozen.result.interruptedStage === "building" && frozen.contract.acceptanceDigest &&
-          !frozen.result.sessionId, "frozen tests survive without starting the builder");
-        checker.restore();
-        await reopen(env);
-        await screen("Resume build");
-        await click("Resume build");
-      }
-      await waitFor(async () => (await job()).result?.sessionId, { timeout: 30000, label: "builder running" });
-      checker.hide();
+      await checker.breakAt("building", job);
+      const frozen = await waitFor(async () => {
+        const current = await job();
+        return current.stage === "interrupted" ? current : null;
+      }, { timeout: 30000, label: "checker missing after acceptance" });
+      assert(frozen.result.interruptedStage === "building" && frozen.contract.acceptanceDigest &&
+        !frozen.result.sessionId, "frozen tests survive without starting the builder");
+      checker.restore();
+      await reopen(env);
+      await screen("Resume build");
+      checker.hold();
+      await click("Resume build");
+      await checker.breakAt("verifying", job, process.platform === "linux" ? "exit 127" : null);
       submitted = await waitFor(async () => {
         const current = await job();
         return current.stage === "interrupted" ? current : null;
@@ -217,20 +227,15 @@ async function checkRecovery(viewerOverlay) {
 async function cancelCheck(stage) {
   const profile = tempDir("goofs-e2e-preview-cancel-");
   const checker = checkerSwitch(profile);
-  const scripts = scoreBuildScripts(profile, 1000, null);
-  const desktop = await startDesktop({ profile, env: { ...scripts, TMPDIR: profile } });
+  const scripts = scoreBuildScripts(profile, 0, null);
+  const desktop = await startDesktop({ profile, env: { ...scripts, ...checker.env } });
   try {
     const { id: jobId } = await desktop.rpc("creation.start", { description: "chats raise the score" });
     const job = () => desktop.rpc("creation.get", { jobId });
     await waitFor(async () => (await job()).stage === "awaiting_contract", { label: "ready for approval" });
-    if (stage !== "accepting") {
-      await desktop.rpc("creation.approve", { jobId });
-      if (stage === "building") await afterAcceptanceCall(desktop, jobId);
-      else await waitFor(async () => (await job()).result?.sessionId, { label: "builder running", timeout: 30000 });
-    }
-    checker.hide();
-    writeFileSync(checker.program, "#!/bin/sh\ntouch started\nsleep 90 & wait\n", { mode: 0o700 });
-    if (stage === "accepting") await desktop.rpc("creation.approve", { jobId });
+    checker.hold();
+    await desktop.rpc("creation.approve", { jobId });
+    await checker.breakAt(stage, job, "touch started\nsleep 90 & wait");
     await waitFor(() => scratch(profile).some(name => existsSync(join(profile, name, "started"))),
       { label: `checker running during ${stage}`, timeout: 30000 });
     assert((await job()).stage === stage, `cancel hits ${stage}`);
@@ -247,9 +252,42 @@ async function cancelCheck(stage) {
   }
 }
 
+async function repairBlockedView() {
+  const profile = tempDir("goofs-e2e-blocked-view-");
+  const env = scoreBuildScripts(profile, 0, "export default function View() { for (;;) {} }");
+  const turns = JSON.parse(readFileSync(env.GOOFS_TEST_AGENT_SCRIPT));
+  turns.push({ tool_calls: [
+    { tool: "write_file", path: "view.tsx", content: "export default function View() { return <div>Score</div>; }" },
+    { tool: "finish", summary: "Fixed rendering", caveats: [] },
+  ] });
+  writeScripts(profile, null, turns);
+  const desktop = await startDesktop({ profile, env });
+  try {
+    const { id: jobId } = await desktop.rpc("creation.start", { description: "chats raise the score" });
+    const job = () => desktop.rpc("creation.get", { jobId });
+    await waitFor(async () => (await job()).stage === "awaiting_contract", { label: "ready for approval" });
+    await desktop.rpc("creation.approve", { jobId });
+    const result = await waitFor(async () => {
+      const current = await job();
+      return ["done", "failed", "interrupted"].includes(current.stage) && current;
+    }, { timeout: 120000, label: "repair a blocked view" });
+    const trace = await desktop.rpc("creation.trace", { jobId });
+    const rounds = trace.events.filter(e => e.kind === "verification").map(e => e.payload);
+    assert(result.stage === "done" && rounds.length === 2 && !rounds[0].ok && rounds[0].testsOk &&
+      rounds[0].failures.some(f => f.includes("preview_failed")) && rounds[1].ok,
+      `a broken view reaches repair rather than checker recovery: ${result.stage}`);
+    assert(trace.agentSteps.filter(step => step.kind === "model_call").length === 2 &&
+      trace.events.filter(e => e.kind === "model_call" && e.payload.stage === "acceptance").length === 1,
+      "the same approved plan delivers after one repair");
+  } finally {
+    await desktop.close();
+  }
+}
+
 export default async function run() {
   await checkRecovery(true);
   await checkRecovery(false);
+  await repairBlockedView();
   if (process.platform === "linux") {
     for (const stage of ["accepting", "building", "verifying"]) await cancelCheck(stage);
   }

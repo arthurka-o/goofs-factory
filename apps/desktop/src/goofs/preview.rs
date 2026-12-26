@@ -1,7 +1,7 @@
 //! Real browser preview capture: representative states rendered by a headless Chromium.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -230,8 +230,21 @@ fn checker_command(runtime: &Path, dir: &Path) -> Command {
     command
 }
 
-fn run_checker(runtime: &Path, dir: &Path, cancel: &AtomicBool) -> std::io::Result<()> {
+fn run_checker(runtime: &Path, dir: &Path, cancel: &AtomicBool) -> std::io::Result<ExitStatus> {
     use process_wrap::std::{CommandWrap, KillOnDrop};
+
+    // Let recovery flows change the runtime between launches, even on a slow test runner.
+    #[cfg(feature = "test-tooling")]
+    if let Some(gate) = std::env::var_os("GOOFS_TEST_CHECKER_BARRIER") {
+        let proceed = dir.join("proceed");
+        let start = Instant::now();
+        while Path::new(&gate).is_file() && !proceed.is_file() && !cancel.load(Ordering::Relaxed) {
+            if start.elapsed() > Duration::from_secs(30) {
+                return Err(std::io::Error::other("waiting for the checker test"));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 
     // Missing ICU crashes Electron before its profile or log path is set. Only launch the packaged app.
     for file in [
@@ -301,11 +314,7 @@ fn run_checker(runtime: &Path, dir: &Path, cancel: &AtomicBool) -> std::io::Resu
         }
         if let Some(status) = child.try_wait()? {
             tracing::debug!(ms = started.elapsed().as_millis(), "overlay check");
-            return if status.success() {
-                Ok(())
-            } else {
-                Err(std::io::Error::other("overlay checker exited"))
-            };
+            return Ok(status);
         }
         if started.elapsed() >= timeout {
             return Err(std::io::ErrorKind::TimedOut.into());
@@ -418,13 +427,16 @@ fn capture_state(
         preview_html(bundle, state, &json!({})),
     )
     .map_err(io)?;
-    run_checker(runtime, dir, cancel).map_err(|error| {
+    let status = run_checker(runtime, dir, cancel).map_err(|error| {
         if cancel.load(Ordering::Relaxed) {
             GoofError::new("cancelled", "The overlay check was cancelled.")
         } else {
             io(error)
         }
     })?;
+    if !status.success() {
+        return Err(unavailable().with_cause(Cause::VerificationFailed));
+    }
     let output = |name, limit| {
         super::fsutil::read_bounded(&dir.join(name), limit).map_err(|error| {
             unavailable().with_cause(error.cause.unwrap_or(Cause::InvalidResponse))
@@ -471,7 +483,23 @@ pub fn capture(
     let mut reports = Vec::with_capacity(request.states.len());
     let mut ok = !request.states.is_empty();
     for state in &request.states {
-        let mut report = capture_state(&runtime, &bundle, &state.state, cancel)?;
+        let mut report = match capture_state(&runtime, &bundle, &state.state, cancel) {
+            Ok(report) => report,
+            Err(error)
+                if matches!(
+                    error.cause,
+                    Some(Cause::RequestTimedOut | Cause::VerificationFailed)
+                ) =>
+            {
+                // A stuck view needs a repair, not another resume of the same submitted code.
+                check_ready(resources, cancel)?;
+                return Err(GoofError::new(
+                    "preview_failed",
+                    "The overlay stopped responding or crashed. Fix loops and excessive work in the view.",
+                ));
+            }
+            Err(error) => return Err(error),
+        };
         report.label = state.label.clone();
         report.source = state.source.clone();
         if report.screenshot.is_none() || !report.errors.is_empty() {

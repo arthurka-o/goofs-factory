@@ -61,6 +61,12 @@ fn claim_native_window(cli: &Cli) -> Result<bool> {
 
 /// Starts the app and runs it until the process stops.
 pub async fn run(cli: Cli) -> Result<()> {
+    if cli.check_overlay {
+        let paths = core::ProfilePaths::resolve(cli.profile.as_deref(), cli.test_mode)?;
+        goofs::preview::check_ready(&paths.resources, &Default::default())?;
+        println!("Overlay check passed");
+        return Ok(());
+    }
     #[cfg(feature = "rune-ui")]
     if !cli.headless && !cli.test_rpc {
         if !claim_native_window(&cli)? {

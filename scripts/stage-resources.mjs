@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { packageVerifier, verifierExe, verifierSource } from "./package-verifier.mjs";
+import { packageVerifier, verifierReady, verifierSource } from "./package-verifier.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
@@ -91,13 +91,6 @@ for (const keyName of ["library.pub", "update.pub"]) {
   if (!/^[0-9a-fA-F]{64}$/.test(value)) throw new Error("packaging/keys/" + keyName + " must hold one 32-byte hex public key");
 }
 const required = [
-  "verifier/LICENSE",
-  "verifier/NOTICE.txt",
-  "verifier/LICENSES.chromium.html",
-  "verifier/locales/en-US.pak",
-  "verifier/icudtl.dat",
-  "verifier/resources/app/package.json",
-  process.platform === "win32" ? "verifier/ffmpeg.dll" : "verifier/libffmpeg.so",
   "sidecar.mjs",
   "library.pub",
   "update.pub",
@@ -124,8 +117,7 @@ if (
     join(out, "sidecar.mjs"),
   ) &&
   required.every((entry) => existsSync(join(out, entry))) &&
-  runnable(nodeTarget) && runnable(esbuildTarget) && runnable(join("verifier", verifierExe)) &&
-  sameFile(verifierSource, join(out, "verifier/resources/app/verifier.cjs"))
+  runnable(nodeTarget) && runnable(esbuildTarget) && verifierReady(join(out, "verifier"))
 ) {
   process.stderr.write("resources: up to date at " + out + "\n");
   process.exit(0);
