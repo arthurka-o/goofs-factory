@@ -2240,15 +2240,8 @@ impl InstanceManager {
             })?;
         match effect {
             HostEffect::ObsRead { .. } => {
-                let status = live.obs.status(&json!({}))?;
-                let read = live.obs.read(&json!({}))?;
-                let state = read.get("state").cloned().unwrap_or_else(|| json!({}));
-                Ok(json!({
-                    "connected": status.get("online").and_then(Value::as_bool).unwrap_or(false),
-                    "scene": state.get("current_scene").cloned().unwrap_or(Value::Null),
-                    "scenes": state.get("scenes").cloned().unwrap_or_else(|| json!([])),
-                    "inputs": state.get("inputs").cloned().unwrap_or_else(|| json!([])),
-                }))
+                let (connected, state) = live.obs.snapshot()?;
+                Ok(crate::runner::bindings::obs_read_result(connected, &state))
             }
             HostEffect::ObsWrite {
                 target,
