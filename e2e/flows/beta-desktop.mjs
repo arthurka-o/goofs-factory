@@ -347,6 +347,10 @@ export default async function run() {
     await waitFor(() => errors.length === 2, { label: "generation failure right after launch failure", timeout: 5000 });
     assertEqual(errors.map(r => r.diagnostics.events[0]), ["goof_start_failed", "creation_failed"], "distinct failures");
     assertEqual(errors.map(r => r.diagnostics.events[2]), ["setup", "budget_exceeded"], "safe host error types");
+    assert(errors[0].diagnostics.events.includes("cause_installed_goof_failed_checks"),
+      "setup failure identifies the failed check");
+    assert(errors[1].diagnostics.events.includes("op_create_goof") &&
+      errors[1].diagnostics.events.includes("cause_budget_exceeded"), "provider failure uses a safe explanation");
     for (const error of errors) {
       assertEqual(Object.keys(error).sort(), ["diagnostics", "kind", "reportId"], "no attachments");
       assert(!JSON.stringify(error).includes("private"), "no prompt, provider message or source");
@@ -361,6 +365,7 @@ export default async function run() {
     const otherMarker = JSON.stringify({ ...marker, id: randomUUID() });
     writeFileSync(other, otherMarker);
     writeFileSync(stem + ".app_error", JSON.stringify({ ...marker, reason: "private source" }));
+    writeFileSync(pending, JSON.stringify({ ...marker, id: randomUUID(), recent: ["private_source"] }));
     await start();
     await ready();
     await waitFor(() => errors.length === 4, { label: "retry after sign-in" });
@@ -368,6 +373,7 @@ export default async function run() {
       assertEqual(errors.slice(2).find(r => r.reportId === first.reportId), first, "stable retry payload");
     }
     await waitFor(() => queued.every(file => !existsSync(file)), { label: "receipts clear pending errors" });
+    assertEqual(reports.length, 4, "unrecognized history in a pending crash stays local");
     rejectErrors = true;
     await failCreation();
     await waitFor(() => errors.length === 5 && existsSync(queued[1]), { label: "pending error before opt-out" });
@@ -428,6 +434,45 @@ export default async function run() {
       `)[0], { label: "failed generation recorded in PostgreSQL" });
       assertEqual(report.diagnostics.events[0], "creation_failed", "production report parser accepts the category");
       assert(!report.message && !report.screenshot_png, "automatic errors have no user content");
+      await desktop.rpc("ui.click", { target: "role:button:Library" });
+      await screen("Tomato Throw", s => s.elements.some(e => e.name === "Open Tomato Throw"));
+      await desktop.rpc("ui.click", { target: "role:button:Open Tomato Throw" });
+      await click("Choose image");
+      const file = join(profile, "private-viewer-secret.png");
+      const importImage = async () => {
+        await desktop.rpc("ui.setInput", { key: "media.path", value: file });
+        await click("Import path");
+        await screen("media refusal", s => !s.pending.includes("import-media") &&
+          s.toasts.some(t => t.title === "Media not assigned"));
+      };
+      const samples = () => db`
+        SELECT diagnostics, message, screenshot_png FROM beta_reports
+        WHERE kind='error' AND diagnostics->'events'->>0='app_error' ORDER BY created_at_ms
+      `;
+      await importImage();
+      const missing = await waitFor(async () => (await samples())[0], { label: "missing file report" });
+      const { events } = missing.diagnostics;
+      assert(events.includes("op_import_media") && events.includes("studio_media") &&
+        events.includes("cause_file_not_found") && events.includes("detail_choose_a_regular_file_on_this_computer"),
+        "report explains the missing image with the approved error message");
+      assert(events.includes("message_media_not_assigned") && events.includes("recent_library") && events.includes("recent_import_image") &&
+        missing.diagnostics.screen === "studio", "report includes the operation history and screen");
+      writeFileSync(file, "private chat and credential");
+      await importImage();
+      const format = await waitFor(async () => (await samples())[1], { label: "second cause at same site" });
+      assertEqual(format.diagnostics.events[1], events[1], "same source line");
+      assert(format.diagnostics.events.includes("cause_unsupported_image_format"), "format failure is distinct");
+      const origin = sample => sample.diagnostics.events.find(e => /^origin_[a-f0-9]{12}$/.test(e));
+      assert(origin(missing) && origin(format) && origin(missing) !== origin(format), "two distinct underlying error sites");
+      await importImage();
+      writeFileSync(file, Buffer.alloc(8 * 1024 * 1024 + 1));
+      await importImage();
+      const large = await waitFor(async () => (await samples())[2], { label: "oversized image report" });
+      assert(large.diagnostics.events.includes("cause_input_exceeds8_mib"), "duplicate is suppressed before size failure");
+      for (const sample of [missing, format, large]) {
+        assert(!sample.message && !sample.screenshot_png && !JSON.stringify(sample).includes("private"),
+          "automatic samples exclude names, paths, file content and attachments");
+      }
     } finally {
       await db.end();
     }

@@ -28,6 +28,7 @@ use crate::integrations::twitch::{
 };
 use crate::storage::{TwitchTokenMeta, now_ms};
 use crate::telemetry::Event as Diagnostic;
+use crate::telemetry::details::{Failure, Operation as Op, Step};
 
 use super::i18n::{self, message};
 use super::model::{
@@ -302,7 +303,7 @@ struct Notice {
     detail: String,
     file: &'static str,
     line: u32,
-    diagnostic: Option<(Diagnostic, String)>,
+    diagnostic: Option<(Diagnostic, String, Failure)>,
     context: Option<String>,
 }
 
@@ -332,24 +333,44 @@ impl Notice {
     }
 
     #[track_caller]
-    fn error(title: impl Into<String>, detail: impl Into<String>) -> Self {
-        let location = std::panic::Location::caller();
-        Self {
-            level: Level::Error,
-            title: title.into(),
-            detail: detail.into(),
-            file: location.file(),
-            line: location.line(),
-            diagnostic: Some((Diagnostic::App, String::new())),
-            context: None,
-        }
+    fn error(operation: Op, detail: impl Into<String>) -> Self {
+        let detail = detail.into();
+        Self::failure(Failure::new(operation, "", &detail), String::new(), detail)
     }
 
     #[track_caller]
-    fn start_error(title: &str, error: crate::goofs::error::GoofError) -> Self {
-        let mut notice = Self::error(title, error.message.to_string());
-        notice.diagnostic = Some((Diagnostic::Start, error.tag));
-        notice
+    fn goof_error(operation: Op, error: crate::goofs::error::GoofError) -> Self {
+        Self::failure(
+            Failure::from_error(operation, &error),
+            error.tag,
+            error.message.into(),
+        )
+    }
+
+    #[track_caller]
+    fn detailed_error(operation: Op, error: crate::goofs::error::GoofError) -> Self {
+        let detail = error.to_string();
+        Self::failure(Failure::from_error(operation, &error), error.tag, detail)
+    }
+
+    #[track_caller]
+    fn failure(failure: Failure, tag: String, detail: String) -> Self {
+        let location = std::panic::Location::caller();
+        let category = match failure.operation {
+            Op::CreateInstance | Op::StartInstance | Op::LoadSetup | Op::Rehearse => {
+                Diagnostic::Start
+            }
+            _ => Diagnostic::App,
+        };
+        Self {
+            level: Level::Error,
+            title: failure.operation.title().into(),
+            detail,
+            file: location.file(),
+            line: location.line(),
+            diagnostic: Some((category, tag, failure)),
+            context: None,
+        }
     }
 
     fn warning(title: impl Into<String>, detail: impl Into<String>) -> Self {
@@ -367,8 +388,8 @@ impl Notice {
 
 fn emit_notices(events: &Sender<Event>, notices: Vec<Notice>) {
     for notice in notices {
-        if let Some((event, tag)) = notice.diagnostic {
-            crate::telemetry::error(notice.file, notice.line, event, &tag);
+        if let Some((event, tag, failure)) = notice.diagnostic {
+            crate::telemetry::error(notice.file, notice.line, event, &tag, failure);
             crate::opencode_session::report(
                 notice.file,
                 notice.line,
@@ -527,6 +548,18 @@ impl Worker {
                 line!(),
                 Diagnostic::Creation,
                 job.error_tag.as_deref().unwrap_or_default(),
+                Failure {
+                    retryable: job.error_retryable,
+                    ..Failure::new(
+                        if job.mode == "revise" {
+                            Op::ReviseGoof
+                        } else {
+                            Op::CreateGoof
+                        },
+                        job.error_tag.as_deref().unwrap_or_default(),
+                        job.error.as_deref().unwrap_or_default(),
+                    )
+                },
             );
             let detail = job
                 .error
@@ -709,12 +742,26 @@ impl Worker {
                 .instances
                 .sample(setup, id, &self.samples)
         {
-            return vec![Notice::error("Clip unavailable", e.message.to_string())];
+            return vec![Notice::goof_error(Op::SampleAudio, e)];
         }
         Vec::new()
     }
 
     fn apply(&mut self, command: Command, events: &Sender<Event>) -> Vec<Notice> {
+        let step = match &command {
+            Command::LoadSetup(_) | Command::InspectSetup(_) => Some(Step::LoadSetup),
+            Command::SaveSetup(..) => Some(Step::SaveSetup),
+            Command::Rehearse(..) => Some(Step::Rehearse),
+            Command::InstanceStart { .. } | Command::StartSaved { .. } => Some(Step::StartGoof),
+            Command::CreationStart { .. } => Some(Step::Create),
+            Command::CreationRevise { .. } => Some(Step::Revise),
+            Command::CreationFeedback { .. } => Some(Step::Review),
+            Command::CreationApprove { .. } => Some(Step::Build),
+            _ => None,
+        };
+        if let Some(step) = step {
+            crate::telemetry::step(step);
+        }
         match command {
             Command::Media(change) => {
                 use crate::instances::media::manage::{Change, update};
@@ -727,7 +774,7 @@ impl Worker {
                         }
                         Vec::new()
                     }
-                    Err(e) => vec![Notice::error("Media library", e.message.to_string())],
+                    Err(e) => vec![Notice::goof_error(Op::MediaLibrary, e)],
                 }
             }
             Command::ResetSetup(goof, tree) => {
@@ -740,10 +787,7 @@ impl Worker {
                 };
                 match self.state.services().instances.reset_setup(setup) {
                     Ok(()) => Vec::new(),
-                    Err(e) => vec![Notice::error(
-                        "Could not reset settings",
-                        e.message.to_string(),
-                    )],
+                    Err(e) => vec![Notice::goof_error(Op::ResetSetup, e)],
                 }
             }
             Command::SaveSetup(goof, tree, begin, draft, edits) => {
@@ -755,7 +799,7 @@ impl Worker {
                     .cloned()
                 else {
                     return vec![Notice::error(
-                        "Reopen Configure",
+                        Op::CheckSetupVersion,
                         "The selected version changed.",
                     )];
                 };
@@ -763,13 +807,13 @@ impl Worker {
                 let instances = &self.state.services().instances;
                 for (id, value) in edits {
                     if let Err(e) = instances.edit_setup(&mut setup, &id, value) {
-                        return vec![Notice::error("Settings not saved", e.message.to_string())];
+                        return vec![Notice::goof_error(Op::SaveSetup, e)];
                     }
                 }
                 let changed = match instances.save_setup(&mut setup) {
                     Ok(changed) => changed,
                     Err(e) => {
-                        return vec![Notice::error("Settings not saved", e.message.to_string())];
+                        return vec![Notice::goof_error(Op::SaveSetup, e)];
                     }
                 };
                 if changed
@@ -801,7 +845,7 @@ impl Worker {
                     &serde_json::json!({"instanceId":id,"controlId":key,"value":value}),
                 ) {
                     Ok(_) => Vec::new(),
-                    Err(e) => vec![Notice::error("Control refused", e.message.to_string())],
+                    Err(e) => vec![Notice::goof_error(Op::LiveControl, e)],
                 }
             }
             Command::LoadRewards(_) | Command::SubmitReport(_) => Vec::new(),
@@ -831,7 +875,7 @@ impl Worker {
                         self.setup = Some(setup);
                         Vec::new()
                     }
-                    Err(e) => vec![Notice::start_error("Could not check settings", e)],
+                    Err(e) => vec![Notice::goof_error(Op::LoadSetup, e)],
                 }
             }
             Command::ImportMedia(goof, tree, id, path) => {
@@ -842,6 +886,13 @@ impl Worker {
                 else {
                     return Vec::new();
                 };
+                if let Some(field) = setup.fields.iter().find(|f| f.id == id) {
+                    match field.group.as_str() {
+                        "image" => crate::telemetry::step(Step::ImportImage),
+                        "audio" => crate::telemetry::step(Step::ImportAudio),
+                        _ => (),
+                    }
+                }
                 match self
                     .state
                     .services()
@@ -849,7 +900,7 @@ impl Worker {
                     .import_media(setup, &id, &path)
                 {
                     Ok(()) => self.sample_assignment(&id),
-                    Err(e) => vec![Notice::error("Media not assigned", e.message.to_string())],
+                    Err(e) => vec![Notice::goof_error(Op::ImportMedia, e)],
                 }
             }
             Command::Assign(goof, tree, id, value) => {
@@ -862,7 +913,7 @@ impl Worker {
                 };
                 match self.state.services().instances.assign(setup, &id, value) {
                     Ok(()) => self.sample_assignment(&id),
-                    Err(e) => vec![Notice::error("Setting not saved", e.message.to_string())],
+                    Err(e) => vec![Notice::goof_error(Op::AssignMedia, e)],
                 }
             }
             Command::Rehearse(id, action) => self.rehearse(&id, action),
@@ -1020,10 +1071,7 @@ impl Worker {
                             )]
                         }
                     }
-                    Err(error) => vec![Notice::error(
-                        "The OBS decision failed",
-                        error.message.to_string(),
-                    )],
+                    Err(error) => vec![Notice::goof_error(Op::DecideObsWrite, error)],
                 }
             }
             Command::TwitchConnect { identity } => self.twitch_begin(&identity),
@@ -1134,7 +1182,7 @@ impl Worker {
                         let (key, value) = crate::goofs::panel::control(action);
                         self.rehearse(&id, Action::Control(key, value))
                     }
-                    Err(error) => vec![Notice::error("The action was refused", error.to_string())],
+                    Err(error) => vec![Notice::detailed_error(Op::RunAction, error)],
                 }
             }
             Command::PanelAction {
@@ -1165,7 +1213,7 @@ impl Worker {
                         "Action applied",
                         format!("{panel_id} · {action_id}"),
                     )],
-                    Err(error) => vec![Notice::error("The action was refused", error.to_string())],
+                    Err(error) => vec![Notice::detailed_error(Op::RunAction, error)],
                 }
             }
         }
@@ -1173,7 +1221,7 @@ impl Worker {
 
     fn tts_install(&mut self, model_id: &str) -> Vec<Notice> {
         let Some(spec) = crate::integrations::local_tts::find(model_id) else {
-            return vec![Notice::error("Unknown TTS model", model_id.to_string())];
+            return vec![Notice::error(Op::FindVoice, model_id.to_string())];
         };
         if matches!(
             spec.install,
@@ -1189,10 +1237,7 @@ impl Worker {
                     message("{} · {} MB", &[&spec.name, &spec.size_mb]),
                 )]
             }
-            Err(error) => vec![Notice::error(
-                "The TTS model was not installed",
-                error.to_string(),
-            )],
+            Err(error) => vec![Notice::error(Op::InstallVoice, error.to_string())],
         }
     }
 
@@ -1222,7 +1267,7 @@ impl Worker {
                         ),
                     ));
                 }
-                Err(error) => notices.push(Notice::error("The TTS model was not installed", error)),
+                Err(error) => notices.push(Notice::error(Op::InstallVoice, error)),
             }
         }
         notices
@@ -1230,11 +1275,11 @@ impl Worker {
 
     fn tts_use(&mut self, model_id: &str) -> Vec<Notice> {
         let Some(spec) = crate::integrations::local_tts::find(model_id) else {
-            return vec![Notice::error("Unknown TTS model", model_id.to_string())];
+            return vec![Notice::error(Op::FindVoice, model_id.to_string())];
         };
         if !crate::integrations::local_tts::is_installed(&self.ctx.paths.root, spec) {
             return vec![Notice::error(
-                "The TTS model is not installed",
+                Op::CheckVoice,
                 message("Download {} first", &[&spec.name]),
             )];
         }
@@ -1255,16 +1300,13 @@ impl Worker {
                     message("{} · goofs now speak with it", &[&spec.name]),
                 )]
             }
-            Err(error) => vec![Notice::error(
-                "The TTS model was not selected",
-                error.to_string(),
-            )],
+            Err(error) => vec![Notice::error(Op::SelectVoice, error.to_string())],
         }
     }
 
     fn tts_open_link(&mut self, model_id: &str) -> Vec<Notice> {
         let Some(spec) = crate::integrations::local_tts::find(model_id) else {
-            return vec![Notice::error("Unknown TTS model", model_id.to_string())];
+            return vec![Notice::error(Op::FindVoice, model_id.to_string())];
         };
         let url = spec.download_url.to_string();
         if self.ctx.test_mode {
@@ -1285,7 +1327,7 @@ impl Worker {
             && !crate::rune_ui::shortcuts::valid(value)
         {
             return vec![Notice::error(
-                "The shortcut is invalid",
+                Op::SetShortcut,
                 "Use a chord like mod+q or ctrl+alt+k".to_string(),
             )];
         }
@@ -1296,10 +1338,7 @@ impl Worker {
                 }
                 Vec::new()
             }
-            Err(error) => vec![Notice::error(
-                "The setting was not stored",
-                error.to_string(),
-            )],
+            Err(error) => vec![Notice::error(Op::SaveSetting, error.to_string())],
         }
     }
 
@@ -1312,7 +1351,7 @@ impl Worker {
                     format!("{} · {}", record.id, record.tree_sha256),
                 )]
             }
-            Err(error) => vec![Notice::error("The goof was not copied", error.to_string())],
+            Err(error) => vec![Notice::detailed_error(Op::CopyGoof, error)],
         }
     }
 
@@ -1336,7 +1375,7 @@ impl Worker {
                 self.invalidate();
                 Vec::new()
             }
-            Err(error) => vec![Notice::error("The goof could not start", error.to_string())],
+            Err(error) => vec![Notice::detailed_error(Op::StartCreation, error)],
         }
     }
 
@@ -1359,10 +1398,7 @@ impl Worker {
                 self.invalidate();
                 Vec::new()
             }
-            Err(error) => vec![Notice::error(
-                "The change could not start",
-                error.to_string(),
-            )],
+            Err(error) => vec![Notice::detailed_error(Op::StartRevision, error)],
         }
     }
 
@@ -1379,10 +1415,7 @@ impl Worker {
             }
             Err(error) => {
                 self.invalidate();
-                vec![Notice::error(
-                    "Could not apply your feedback",
-                    error.to_string(),
-                )]
+                vec![Notice::detailed_error(Op::RefineContract, error)]
             }
         }
     }
@@ -1396,10 +1429,7 @@ impl Worker {
                     "Building the goof.".to_string(),
                 )]
             }
-            Err(error) => vec![Notice::error(
-                "The contract was not approved",
-                error.to_string(),
-            )],
+            Err(error) => vec![Notice::detailed_error(Op::ApproveContract, error)],
         }
     }
 
@@ -1410,10 +1440,7 @@ impl Worker {
                 self.invalidate();
                 vec![notice]
             }
-            Err(error) => vec![Notice::error(
-                "The narrower request was not used",
-                error.to_string(),
-            )],
+            Err(error) => vec![Notice::detailed_error(Op::NarrowContract, error)],
         }
     }
 
@@ -1423,10 +1450,7 @@ impl Worker {
                 self.invalidate();
                 vec![Notice::info("Cancelled", job_id.to_string())]
             }
-            Err(error) => vec![Notice::error(
-                "The job was not cancelled",
-                error.to_string(),
-            )],
+            Err(error) => vec![Notice::detailed_error(Op::CancelJob, error)],
         }
     }
 
@@ -1436,7 +1460,7 @@ impl Worker {
                 self.invalidate();
                 vec![Notice::info("Resumed", job.stage.as_str().to_string())]
             }
-            Err(error) => vec![Notice::error("The job was not resumed", error.to_string())],
+            Err(error) => vec![Notice::detailed_error(Op::ResumeJob, error)],
         }
     }
 
@@ -1457,10 +1481,7 @@ impl Worker {
                     "goofId": goof_id,
                     "id": id,
                 })) {
-                    return vec![Notice::start_error(
-                        "The goof could not be instantiated",
-                        error,
-                    )];
+                    return vec![Notice::goof_error(Op::CreateInstance, error)];
                 }
                 id
             }
@@ -1494,7 +1515,7 @@ impl Worker {
                     "Choose Start fresh for an updated bundled example. For other edits, review the goof in Workbench.",
                 )]
             }
-            Err(error) => vec![Notice::start_error("The goof did not start", error)],
+            Err(error) => vec![Notice::goof_error(Op::StartInstance, error)],
         }
     }
 
@@ -1504,10 +1525,7 @@ impl Worker {
                 self.invalidate();
                 vec![Notice::info("Goof stopped", instance_id.to_string())]
             }
-            Err(error) => vec![Notice::error(
-                "The goof did not stop",
-                error.message.to_string(),
-            )],
+            Err(error) => vec![Notice::goof_error(Op::StopInstance, error)],
         }
     }
 
@@ -1526,13 +1544,9 @@ impl Worker {
                 },
                 instance_id.to_string(),
             )],
-            Err(error) => vec![Notice::error(
-                if armed {
-                    "The stream stop was not armed"
-                } else {
-                    "The stream stop was not disarmed"
-                },
-                error.message.to_string(),
+            Err(error) => vec![Notice::goof_error(
+                if armed { Op::ArmStop } else { Op::DisarmStop },
+                error,
             )],
         }
     }
@@ -1545,7 +1559,7 @@ impl Worker {
                     self.rehearsal = Some(session);
                     Vec::new()
                 }
-                Err(e) => vec![Notice::start_error("Could not start rehearsal", e)],
+                Err(e) => vec![Notice::goof_error(Op::Rehearse, e)],
             };
         }
         let Some(session) = self.rehearsal.as_mut().filter(|s| s.view.id == id) else {
@@ -1593,10 +1607,7 @@ impl Worker {
         }
         match obs.placement_action(instance_id, action) {
             Ok(()) => Vec::new(),
-            Err(error) => vec![Notice::error(
-                "Could not finish OBS placement",
-                error.message.to_string(),
-            )],
+            Err(error) => vec![Notice::goof_error(Op::PlaceOverlay, error)],
         }
     }
 
@@ -1616,7 +1627,7 @@ impl Worker {
     fn validate_goof(&mut self, goof_id: &str) -> Vec<Notice> {
         let workspace = match self.workspace() {
             Ok(workspace) => workspace,
-            Err(error) => return vec![Notice::error("The workspace is unavailable", error)],
+            Err(error) => return vec![Notice::error(Op::OpenWorkspace, error)],
         };
         let workspace_dir = workspace.goof_dir(goof_id).ok();
         let (dir, origin) = match workspace_dir {
@@ -1624,14 +1635,14 @@ impl Worker {
             _ => match workspace.builtin_goof_dir(goof_id) {
                 Some(dir) => (dir, GoofOrigin::Builtin),
                 None => {
-                    return vec![Notice::error("The goof is gone", goof_id.to_string())];
+                    return vec![Notice::error(Op::FindGoof, goof_id.to_string())];
                 }
             },
         };
         let record = match GoofRecord::load(&dir, origin) {
             Ok(record) => record,
             Err(error) => {
-                return vec![Notice::error("The goof did not load", error.to_string())];
+                return vec![Notice::detailed_error(Op::LoadGoof, error)];
             }
         };
         self.invalidate();
@@ -1640,28 +1651,28 @@ impl Worker {
                 "The goof is valid",
                 format!("{goof_id} · {}", record.version()),
             )],
-            Err(error) => vec![Notice::error("The goof is not valid", error.to_string())],
+            Err(error) => vec![Notice::detailed_error(Op::ValidateGoof, error)],
         }
     }
 
     fn decide_approval(&mut self, id: &str, allow: bool) -> Vec<Notice> {
         let agent = match self.ensure_agent() {
             Ok(agent) => agent,
-            Err(error) => return vec![Notice::error("The decision failed", error)],
+            Err(error) => return vec![Notice::error(Op::DecideApproval, error)],
         };
         match agent.approve(id, allow, Some("user".to_string())) {
             Ok(turn) => vec![Notice::success(
                 if allow { "Approved" } else { "Denied" },
                 message("{} · {} pending", &[&id, &turn.pending.len()]),
             )],
-            Err(error) => vec![Notice::error("The decision failed", error.to_string())],
+            Err(error) => vec![Notice::error(Op::DecideApproval, error.to_string())],
         }
     }
 
     fn decide_codemode(&mut self, codemode_id: &str, allow: bool) -> Vec<Notice> {
         let agent = match self.ensure_agent() {
             Ok(agent) => agent,
-            Err(error) => return vec![Notice::error("The codemode decision failed", error)],
+            Err(error) => return vec![Notice::error(Op::DecideCodemode, error)],
         };
         match agent.approve_codemode(codemode_id, allow, Some("user".to_string())) {
             Ok(batch) => vec![Notice::success(
@@ -1672,36 +1683,27 @@ impl Worker {
                 },
                 format!("{} · {}", batch.id, batch.status.as_str()),
             )],
-            Err(error) => vec![Notice::error(
-                "The codemode decision failed",
-                error.to_string(),
-            )],
+            Err(error) => vec![Notice::error(Op::DecideCodemode, error.to_string())],
         }
     }
 
     fn cancel_codemode(&mut self, codemode_id: &str) -> Vec<Notice> {
         let agent = match self.ensure_agent() {
             Ok(agent) => agent,
-            Err(error) => return vec![Notice::error("The codemode was not cancelled", error)],
+            Err(error) => return vec![Notice::error(Op::CancelCodemode, error)],
         };
         match agent.cancel_codemode(codemode_id) {
             Ok(batch) => vec![Notice::info(
                 "Codemode cancelled",
                 format!("{} · {}", batch.id, batch.status.as_str()),
             )],
-            Err(error) => vec![Notice::error(
-                "The codemode was not cancelled",
-                error.to_string(),
-            )],
+            Err(error) => vec![Notice::error(Op::CancelCodemode, error.to_string())],
         }
     }
 
     fn set_byok_key(&mut self, kind: &str, vendor: &str, account: &str, key: &str) -> Vec<Notice> {
         if key.trim().is_empty() {
-            return vec![Notice::error(
-                "The key is empty",
-                format!("{kind} · {vendor}"),
-            )];
+            return vec![Notice::error(Op::CheckKey, format!("{kind} · {vendor}"))];
         }
         let key_name = secret_key("goofs/byok", &format!("{vendor}/{account}"), "key");
         match self.ctx.secrets.set(&key_name, key.trim()) {
@@ -1709,7 +1711,7 @@ impl Worker {
                 "Key stored in the keychain",
                 format!("{kind} · {vendor}/{account}"),
             )],
-            Err(error) => vec![Notice::error("The key was not stored", error.to_string())],
+            Err(error) => vec![Notice::error(Op::SaveKey, error.to_string())],
         }
     }
 
@@ -1726,24 +1728,15 @@ impl Worker {
             url.trim().to_string()
         };
         if let Err(error) = self.ctx.storage.set_setting(KEY_OBS_URL, &url) {
-            notices.push(Notice::error(
-                "The OBS URL was not stored",
-                error.to_string(),
-            ));
+            notices.push(Notice::error(Op::SaveObsUrl, error.to_string()));
         }
         if let Err(error) = self.ctx.storage.set_setting(KEY_OBS_MODE, write_mode) {
-            notices.push(Notice::error(
-                "The OBS write mode was not stored",
-                error.to_string(),
-            ));
+            notices.push(Notice::error(Op::SaveObsMode, error.to_string()));
         }
         if let Some(password) = password.filter(|value| !value.is_empty()) {
             let key = secret_key("goofs/obs", "host", "password");
             if let Err(error) = self.ctx.secrets.set(&key, &password) {
-                notices.push(Notice::error(
-                    "The OBS password was not stored",
-                    error.to_string(),
-                ));
+                notices.push(Notice::error(Op::SaveObsPassword, error.to_string()));
             }
         }
         self.probe_obs();
@@ -1905,10 +1898,7 @@ impl Worker {
                 self.probe.obs_detected = true;
                 self.probe.obs_online = false;
                 self.probe.obs_error = Some(error.message.to_string());
-                vec![Notice::error(
-                    "OBS detection failed",
-                    error.message.to_string(),
-                )]
+                vec![Notice::goof_error(Op::DetectObs, error)]
             }
         }
     }
@@ -1959,10 +1949,7 @@ impl Worker {
             }
             Err(error) => {
                 self.probe.obs_error = Some(error.message.to_string());
-                vec![Notice::error(
-                    "Enabling the OBS WebSocket server failed",
-                    error.message.to_string(),
-                )]
+                vec![Notice::goof_error(Op::EnableObs, error)]
             }
         }
     }
@@ -1992,10 +1979,7 @@ impl Worker {
             }
             Err(error) => {
                 self.probe.obs_error = Some(error.message.to_string());
-                vec![Notice::error(
-                    "OBS was not opened",
-                    error.message.to_string(),
-                )]
+                vec![Notice::goof_error(Op::OpenObs, error)]
             }
         }
     }
@@ -2040,10 +2024,7 @@ impl Worker {
             }
             Err(error) => {
                 self.probe.obs_error = Some(error.message.to_string());
-                vec![Notice::error(
-                    "OBS was not restarted",
-                    error.message.to_string(),
-                )]
+                vec![Notice::goof_error(Op::RestartObs, error)]
             }
         }
     }
@@ -2075,10 +2056,7 @@ impl Worker {
                     "Stored connection and detection cleared",
                 )]
             }
-            Err(error) => vec![Notice::error(
-                "The OBS state was not reset",
-                error.message.to_string(),
-            )],
+            Err(error) => vec![Notice::goof_error(Op::ResetObs, error)],
         }
     }
 
@@ -2244,7 +2222,7 @@ impl Worker {
             Ok(oauth) => oauth,
             Err(error) => {
                 self.probe.twitch_error = Some(error.clone());
-                return vec![Notice::error("Twitch cannot start", error)];
+                return vec![Notice::error(Op::ConnectTwitch, error)];
             }
         };
         let _ = self.ctx.storage.set_setting(KEY_TWITCH_IDENTITY, &identity);
@@ -2269,10 +2247,7 @@ impl Worker {
             }
             Err(error) => {
                 self.probe.twitch_error = Some(error.to_string());
-                vec![Notice::error(
-                    "Twitch refused the device code",
-                    error.to_string(),
-                )]
+                vec![Notice::error(Op::RequestDeviceCode, error.to_string())]
             }
         }
     }
@@ -2300,7 +2275,7 @@ impl Worker {
                             user_code,
                             verification_uri,
                         });
-                        return vec![Notice::error("Twitch cannot poll", error)];
+                        return vec![Notice::error(Op::PollTwitch, error)];
                     }
                 };
                 match oauth.poll_device_code(&device_code) {
@@ -2325,7 +2300,7 @@ impl Worker {
                             verification_uri,
                         });
                         self.probe.twitch_error = Some(error.to_string());
-                        vec![Notice::error("Twitch refused the code", error.to_string())]
+                        vec![Notice::error(Op::AuthorizeTwitch, error.to_string())]
                     }
                 }
             }
@@ -2398,7 +2373,7 @@ impl Worker {
             Err(error) => {
                 self.probe.twitch_error = Some(error.to_string());
                 return vec![Notice::error(
-                    "Twitch refused the authorization",
+                    Op::CheckTwitchAuthorization,
                     error.to_string(),
                 )];
             }
@@ -2406,7 +2381,7 @@ impl Worker {
         let oauth = match self.oauth() {
             Ok(oauth) => oauth,
             Err(_) if beta => return self.beta_browser_failed(),
-            Err(error) => return vec![Notice::error("Twitch cannot exchange the code", error)],
+            Err(error) => return vec![Notice::error(Op::ExchangeTwitchCode, error)],
         };
         match oauth.exchange_code(&code, verifier, redirect_uri) {
             Ok(token) if beta => self.beta_token(token),
@@ -2414,7 +2389,7 @@ impl Worker {
             Ok(token) => self.finish_twitch_token(identity, token),
             Err(error) => {
                 self.probe.twitch_error = Some(error.to_string());
-                vec![Notice::error("Twitch refused the code", error.to_string())]
+                vec![Notice::error(Op::AuthorizeTwitch, error.to_string())]
             }
         }
     }
@@ -2422,7 +2397,7 @@ impl Worker {
     fn finish_twitch_token(&mut self, identity: &str, token: TwitchToken) -> Vec<Notice> {
         let store = TwitchTokenStore::new(self.ctx.secrets.clone(), identity.to_string());
         if let Err(error) = store.store(&token) {
-            return vec![Notice::error("The token was not stored", error.to_string())];
+            return vec![Notice::error(Op::SaveToken, error.to_string())];
         }
         let meta = TwitchTokenMeta {
             identity: identity.to_string(),
@@ -2431,10 +2406,7 @@ impl Worker {
             updated_at: now_ms(),
         };
         if let Err(error) = self.ctx.storage.upsert_twitch_token(&meta) {
-            return vec![Notice::error(
-                "The token metadata was not stored",
-                error.to_string(),
-            )];
+            return vec![Notice::error(Op::SaveTokenMetadata, error.to_string())];
         }
         let client_id = twitch_client_id();
         let activation = self
@@ -2456,10 +2428,7 @@ impl Worker {
             }
             Err(error) => {
                 self.probe.twitch_error = Some(error.message.to_string());
-                vec![Notice::error(
-                    "Twitch token stored but the live connection failed",
-                    error.message.to_string(),
-                )]
+                vec![Notice::goof_error(Op::ConnectTwitchLive, error)]
             }
         }
     }
@@ -2486,10 +2455,7 @@ impl Worker {
                 self.state.services().twitch.disconnect();
                 vec![Notice::info("Twitch disconnected", String::new())]
             }
-            Err(error) => vec![Notice::error(
-                "Twitch was not disconnected",
-                error.to_string(),
-            )],
+            Err(error) => vec![Notice::error(Op::DisconnectTwitch, error.to_string())],
         }
     }
 }
@@ -2516,10 +2482,7 @@ impl Worker {
             }
             Err(error) => {
                 self.probe.server_error = Some(error.to_string());
-                vec![Notice::error(
-                    "The server sign-in could not start",
-                    error.to_string(),
-                )]
+                vec![Notice::detailed_error(Op::BeginSignIn, error)]
             }
         }
     }
@@ -2540,10 +2503,7 @@ impl Worker {
                 self.server_pending = false;
                 if let Some(error) = value.get("error").and_then(Value::as_str) {
                     self.probe.server_error = Some(error.to_string());
-                    return vec![Notice::error(
-                        "The server refused the sign-in",
-                        error.to_string(),
-                    )];
+                    return vec![Notice::error(Op::SignIn, error.to_string())];
                 }
                 let account = value.get("account").cloned().unwrap_or(Value::Null);
                 let connected = account
@@ -2559,19 +2519,13 @@ impl Worker {
                         .and_then(Value::as_str)
                         .unwrap_or("the session was not established");
                     self.probe.server_error = Some(error.to_string());
-                    vec![Notice::error(
-                        "The account is not connected",
-                        error.to_string(),
-                    )]
+                    vec![Notice::error(Op::CheckAccount, error.to_string())]
                 }
             }
             Err(error) => {
                 self.server_pending = false;
                 self.probe.server_error = Some(error.to_string());
-                vec![Notice::error(
-                    "The server refused the sign-in",
-                    error.to_string(),
-                )]
+                vec![Notice::detailed_error(Op::SignIn, error)]
             }
         }
     }
@@ -2584,10 +2538,7 @@ impl Worker {
             }
             Err(error) => {
                 self.probe.server_error = Some(error.to_string());
-                vec![Notice::error(
-                    "The account could not be refreshed",
-                    error.to_string(),
-                )]
+                vec![Notice::detailed_error(Op::RefreshAccount, error)]
             }
         }
     }
@@ -2599,7 +2550,7 @@ impl Worker {
                 self.probe.server_error = None;
                 vec![Notice::info("Signed out", String::new())]
             }
-            Err(error) => vec![Notice::error("Sign out failed", error.to_string())],
+            Err(error) => vec![Notice::detailed_error(Op::SignOut, error)],
         }
     }
 
@@ -2632,7 +2583,7 @@ impl Worker {
                     )]
                 }
             }
-            Err(error) => vec![Notice::error("The library sync failed", error.to_string())],
+            Err(error) => vec![Notice::detailed_error(Op::SyncLibrary, error)],
         }
     }
 
@@ -2674,10 +2625,7 @@ impl Worker {
             Ok(result) => {
                 let dir = self.ctx.paths.workspace.join("exports");
                 if let Err(error) = std::fs::create_dir_all(&dir) {
-                    return vec![Notice::error(
-                        "The export directory failed",
-                        error.to_string(),
-                    )];
+                    return vec![Notice::goof_error(Op::PrepareExport, error.into())];
                 }
                 let path = dir.join(format!("{}-{}.goof", result.id, result.version));
                 match std::fs::write(&path, &result.bytes) {
@@ -2685,16 +2633,10 @@ impl Worker {
                         "Goof exported",
                         format!("{} · {}", path.display(), result.package_digest),
                     )],
-                    Err(error) => vec![Notice::error(
-                        "The export was not written",
-                        error.to_string(),
-                    )],
+                    Err(error) => vec![Notice::goof_error(Op::WriteExport, error.into())],
                 }
             }
-            Err(error) => vec![Notice::error(
-                "The goof was not exported",
-                error.to_string(),
-            )],
+            Err(error) => vec![Notice::detailed_error(Op::ExportGoof, error)],
         }
     }
 
@@ -2707,7 +2649,7 @@ impl Worker {
                     message("{} · from {goof_id}", &[&outcome.id, &goof_id]),
                 )]
             }
-            Err(error) => vec![Notice::error("The goof was not forked", error.to_string())],
+            Err(error) => vec![Notice::detailed_error(Op::ForkGoof, error)],
         }
     }
 
@@ -2717,7 +2659,7 @@ impl Worker {
                 self.invalidate();
                 vec![Notice::success("Goof deleted", goof_id.to_string())]
             }
-            Err(error) => vec![Notice::error("The goof was not deleted", error.to_string())],
+            Err(error) => vec![Notice::detailed_error(Op::DeleteGoof, error)],
         }
     }
 
@@ -2727,7 +2669,7 @@ impl Worker {
                 self.invalidate();
                 vec![Notice::success("Goof renamed", record.authoring.name)]
             }
-            Err(error) => vec![Notice::error("The goof was not renamed", error.to_string())],
+            Err(error) => vec![Notice::detailed_error(Op::RenameGoof, error)],
         }
     }
 
@@ -2738,10 +2680,7 @@ impl Worker {
         ) {
             Ok(bytes) => bytes,
             Err(error) => {
-                return vec![Notice::error(
-                    "The package could not be read",
-                    error.to_string(),
-                )];
+                return vec![Notice::detailed_error(Op::ReadPackage, error)];
             }
         };
         match self
@@ -2761,10 +2700,7 @@ impl Worker {
                     vec![Notice::warning("Package staged but its checks failed", id)]
                 }
             }
-            Err(error) => vec![Notice::error(
-                "The package was not staged",
-                error.to_string(),
-            )],
+            Err(error) => vec![Notice::detailed_error(Op::StagePackage, error)],
         }
     }
 
@@ -2773,7 +2709,7 @@ impl Worker {
             match serde_json::from_value(Value::String(decision.to_string())) {
                 Ok(decision) => decision,
                 Err(error) => {
-                    return vec![Notice::error("Unknown import decision", error.to_string())];
+                    return vec![Notice::error(Op::CheckImportDecision, error.to_string())];
                 }
             };
         let service = self.state.services().goofs.clone();
@@ -2794,10 +2730,7 @@ impl Worker {
                     })
                     .collect(),
                 Err(error) => {
-                    return vec![Notice::error(
-                        "The import was not installed",
-                        error.to_string(),
-                    )];
+                    return vec![Notice::detailed_error(Op::InstallImport, error)];
                 }
             }
         } else {
@@ -2825,10 +2758,7 @@ impl Worker {
                     )]
                 }
             }
-            Err(error) => vec![Notice::error(
-                "The import was not installed",
-                error.to_string(),
-            )],
+            Err(error) => vec![Notice::detailed_error(Op::InstallImport, error)],
         }
     }
 
@@ -2840,10 +2770,7 @@ impl Worker {
                 self.probe.pending_import = Some(import_row(session, existing));
                 vec![Notice::info("Curated goof staged", goof_id)]
             }
-            Err(error) => vec![Notice::error(
-                "The curated goof was not staged",
-                error.to_string(),
-            )],
+            Err(error) => vec![Notice::detailed_error(Op::StageCurated, error)],
         }
     }
 
@@ -2882,10 +2809,7 @@ impl Worker {
                     format!("{} · {}", outcome.version, outcome.tree_sha256),
                 )]
             }
-            Err(error) => vec![Notice::error(
-                "The candidate was not accepted",
-                error.to_string(),
-            )],
+            Err(error) => vec![Notice::detailed_error(Op::AcceptCandidate, error)],
         }
     }
 
@@ -2895,10 +2819,7 @@ impl Worker {
                 self.invalidate();
                 vec![Notice::info("Candidate rejected", candidate_id.to_string())]
             }
-            Err(error) => vec![Notice::error(
-                "The candidate was not rejected",
-                error.to_string(),
-            )],
+            Err(error) => vec![Notice::detailed_error(Op::RejectCandidate, error)],
         }
     }
 
@@ -2908,17 +2829,11 @@ impl Worker {
                 .into_iter()
                 .find(|candidate| candidate.id == candidate_id),
             Err(error) => {
-                return vec![Notice::error(
-                    "The preview could not be loaded",
-                    error.to_string(),
-                )];
+                return vec![Notice::detailed_error(Op::LoadPreview, error)];
             }
         };
         let Some(candidate) = candidate else {
-            return vec![Notice::error(
-                "The candidate is gone",
-                candidate_id.to_string(),
-            )];
+            return vec![Notice::error(Op::FindCandidate, candidate_id.to_string())];
         };
         let state = candidate
             .report
@@ -2926,16 +2841,10 @@ impl Worker {
             .as_ref()
             .and_then(|capture| capture.states.get(state_index));
         let Some(shot) = state.and_then(|state| state.screenshot.as_deref()) else {
-            return vec![Notice::error(
-                "The preview has no screenshot",
-                candidate_id.to_string(),
-            )];
+            return vec![Notice::error(Op::FindScreenshot, candidate_id.to_string())];
         };
         let Some(path) = write_preview_png(&candidate, state_index, shot) else {
-            return vec![Notice::error(
-                "The preview screenshot could not be written",
-                candidate_id.to_string(),
-            )];
+            return vec![Notice::error(Op::WriteScreenshot, candidate_id.to_string())];
         };
         let path = path.to_string_lossy().to_string();
         if self.ctx.test_mode || open_browser(&path) {
@@ -2962,10 +2871,7 @@ impl Worker {
                     ),
                 )]
             }
-            Err(error) => vec![Notice::error(
-                "The extension was not installed",
-                error.to_string(),
-            )],
+            Err(error) => vec![Notice::detailed_error(Op::InstallExtension, error)],
         }
     }
 
@@ -2981,10 +2887,7 @@ impl Worker {
                     ),
                 )]
             }
-            Err(error) => vec![Notice::error(
-                "The extension was not reloaded",
-                error.to_string(),
-            )],
+            Err(error) => vec![Notice::detailed_error(Op::ReloadExtension, error)],
         }
     }
 
@@ -3016,10 +2919,7 @@ impl Worker {
                     ),
                 )]
             }
-            Err(error) => vec![Notice::error(
-                "The extension decision failed",
-                error.to_string(),
-            )],
+            Err(error) => vec![Notice::detailed_error(Op::DecideExtension, error)],
         }
     }
 
@@ -3061,10 +2961,7 @@ impl Worker {
         self.invalidate();
         match result {
             Ok(detail) => vec![Notice::success("Capability rotated", detail)],
-            Err(error) => vec![Notice::error(
-                "The capability was not rotated",
-                error.to_string(),
-            )],
+            Err(error) => vec![Notice::error(Op::RotateCapability, error.to_string())],
         }
     }
 }
@@ -3160,6 +3057,7 @@ fn creation_row(job: CreationJob) -> CreationRow {
         result: job.result.unwrap_or(Value::Null),
         error,
         error_tag,
+        error_retryable: job.error.as_ref().map(|e| e.retryable),
         created_at: job.created_at,
         updated_at: job.updated_at,
     }

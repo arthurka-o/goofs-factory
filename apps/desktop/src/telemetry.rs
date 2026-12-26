@@ -3,7 +3,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
-use std::time::{Duration, Instant};
 
 use goofs_protocol::wire_server::{BetaDiagnostics, BetaReportRequest};
 use serde::{Deserialize, Serialize};
@@ -12,6 +11,10 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::integrations::server::{ServerClient, beta_url};
 
+pub(crate) mod details;
+use details::{Failure, Step, label};
+
+const HISTORY: usize = 6;
 static ACTIVE: Mutex<Option<Session>> = Mutex::new(None);
 static RUN: LazyLock<Uuid> = LazyLock::new(Uuid::new_v4);
 
@@ -52,7 +55,47 @@ fn reason(tag: &str) -> Option<&str> {
         | "invalid_request"
         | "verification_failed"
         | "io_error"
-        | "denied" => Some(tag),
+        | "denied"
+        | "model_output"
+        | "stuck"
+        | "route_changed"
+        | "studio_media"
+        | "storage_error"
+        | "not_found"
+        | "not_a_file"
+        | "too_large"
+        | "invalid_path"
+        | "invalid_json"
+        | "invalid_manifest"
+        | "invalid_package"
+        | "invalid_signature"
+        | "invalid_response"
+        | "invalid_job"
+        | "invalid_contract"
+        | "invalid_state"
+        | "invalid_id"
+        | "sidecar_timeout"
+        | "sidecar_unavailable"
+        | "sidecar_failed"
+        | "contract_violation"
+        | "acceptance_invalid"
+        | "build_failed"
+        | "model_error"
+        | "quota_exceeded"
+        | "rate_limited"
+        | "server_error"
+        | "unavailable"
+        | "timeout"
+        | "forbidden"
+        | "consent_required"
+        | "obs_offline"
+        | "obs_rejected"
+        | "obs_write_not_allowed"
+        | "obs_transport"
+        | "obs_error"
+        | "twitch_error"
+        | "panel_compile_failed"
+        | "preview_failed" => Some(tag),
         _ => None,
     }
 }
@@ -75,8 +118,8 @@ struct Session {
     crash_id: Uuid,
     enabled: bool,
     screen: &'static str,
-    reported: Vec<String>,
-    last_error: Vec<(Event, Instant)>,
+    reported: Vec<(String, Option<String>, Failure)>,
+    recent: Vec<Step>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -89,12 +132,23 @@ struct Marker {
     version: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
+    #[serde(default)]
+    failure: Option<Failure>,
+    #[serde(default)]
+    recent: Vec<Step>,
 }
 
 fn site_id(file: &str, line: u32) -> String {
     let name = file.rsplit(['/', '\\']).next().unwrap_or_default();
     let hash = crate::contract::fingerprint_bytes(format!("{name}:{line}").as_bytes());
     hash[..12].to_owned()
+}
+
+fn valid_site(id: &str) -> bool {
+    id.len() == 12
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn valid_version(v: &str) -> bool {
@@ -104,6 +158,16 @@ fn valid_version(v: &str) -> bool {
 }
 
 impl Session {
+    fn record(&mut self, step: Step) {
+        if self.recent.last() == Some(&step) {
+            return;
+        }
+        if self.recent.len() == HISTORY {
+            self.recent.remove(0);
+        }
+        self.recent.push(step);
+    }
+
     fn marker(&self, id: Uuid, site: String) -> Marker {
         let version = crate::build_info::VERSION;
         Marker {
@@ -112,6 +176,8 @@ impl Session {
             site,
             screen: self.screen.into(),
             reason: None,
+            failure: None,
+            recent: self.recent.clone(),
             version: if valid_version(version) {
                 version
             } else {
@@ -138,7 +204,7 @@ impl Session {
 
     fn read_marker(&self, event: Event) -> Option<Marker> {
         let path = self.path(event);
-        if fs::metadata(&path).ok()?.len() > 512 {
+        if fs::metadata(&path).ok()?.len() > 1024 {
             return None;
         }
         let marker: Marker = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
@@ -147,11 +213,13 @@ impl Session {
                 .reason
                 .as_deref()
                 .is_none_or(|tag| reason(tag).is_some())
-            && marker.site.len() == 12
+            && marker.recent.len() <= HISTORY
+            && valid_site(&marker.site)
             && marker
-                .site
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                .failure
+                .as_ref()
+                .and_then(|f| f.origin.as_deref())
+                .is_none_or(valid_site)
             && SCREENS.iter().any(|(_, slug)| *slug == marker.screen))
         .then_some(marker)
     }
@@ -213,7 +281,7 @@ pub(crate) fn connect(state: &AppState) {
         enabled,
         screen: "unknown",
         reported: Vec::new(),
-        last_error: Vec::new(),
+        recent: Vec::new(),
     };
     LazyLock::force(&RUN);
     if let Ok(mut active) = ACTIVE.lock() {
@@ -261,6 +329,8 @@ pub(crate) fn set_enabled(account: &str, enabled: bool) -> bool {
         return true;
     }
     s.generation = Uuid::new_v4();
+    s.recent.clear();
+    s.screen = "unknown";
     if enabled {
         s.enabled = s.clear() && fs::write(&s.consent, b"yes").is_ok();
         s.enabled
@@ -274,40 +344,71 @@ pub(crate) fn screen(label: &str) {
     if let Ok(mut active) = ACTIVE.try_lock()
         && let Some(s) = active.as_mut().filter(|s| s.enabled)
     {
-        s.screen = SCREENS
+        let screen = SCREENS
             .iter()
             .find(|(name, _)| *name == label)
             .map_or("unknown", |(_, slug)| *slug);
+        if s.screen != screen {
+            s.screen = screen;
+            let step = match screen {
+                "dashboard" => Step::Dashboard,
+                "library" => Step::Library,
+                "studio" => Step::Studio,
+                "settings" => Step::Settings,
+                "workbench" => Step::Workbench,
+                _ => return,
+            };
+            s.record(step);
+        }
     }
 }
 
-pub(crate) fn error(file: &'static str, line: u32, event: Event, tag: &str) {
+pub(crate) fn step(step: Step) {
+    if let Ok(mut active) = ACTIVE.try_lock()
+        && let Some(s) = active.as_mut().filter(|s| s.enabled)
+    {
+        s.record(step);
+    }
+}
+
+pub(crate) fn error(file: &'static str, line: u32, event: Event, tag: &str, failure: Failure) {
     let Ok(mut active) = ACTIVE.lock() else {
         return;
     };
     let Some(s) = active.as_mut().filter(|s| s.enabled) else {
         return;
     };
-    if s.reported.len() >= 5
-        || s.last_error
-            .iter()
-            .any(|(kind, t)| *kind == event && t.elapsed() < Duration::from_secs(60))
-    {
-        return;
-    }
     let site = site_id(file, line);
-    if s.reported.contains(&site) {
+    let reason = reason(tag).map(str::to_owned);
+    let key = (site.clone(), reason.clone(), failure.clone());
+    if s.reported.len() >= 5 || s.reported.contains(&key) {
         return;
     }
-    s.reported.push(site.clone());
-    s.last_error.push((event, Instant::now()));
+    s.reported.push(key);
     let mut marker = s.marker(Uuid::new_v4(), site);
-    marker.reason = reason(tag).map(str::to_owned);
+    marker.reason = reason;
+    marker.failure = Some(failure);
     // Keep only the latest sample per category, scoped to this beta server and account.
     if let Ok(bytes) = serde_json::to_vec(&marker) {
         let _ = fs::write(s.path(event), bytes);
     }
     upload(s, marker, event);
+}
+
+fn words(events: &mut Vec<String>, prefix: &str, text: &'static str) {
+    let mut line = prefix.to_owned();
+    for word in text
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+    {
+        if line.len() + word.len() + 1 > 64 {
+            events.push(line);
+            line = prefix.to_owned();
+        }
+        line.push('_');
+        line.push_str(&word.to_ascii_lowercase());
+    }
+    events.push(line);
 }
 
 fn upload(session: &Session, marker: Marker, event: Event) {
@@ -320,6 +421,35 @@ fn upload(session: &Session, marker: Marker, event: Event) {
     let server = session.server.clone();
     let mut events = vec![event.code().to_owned(), format!("site_{}", marker.site)];
     events.extend(marker.reason);
+    if let Some(failure) = marker.failure {
+        events.push(format!("op_{}", label(failure.operation)));
+        words(&mut events, "message", failure.operation.title());
+        if let Some(message) = failure.message {
+            words(&mut events, "detail", message.text());
+        }
+        if let Some(origin) = failure.origin {
+            events.push(format!("origin_{origin}"));
+        }
+        if let Some(cause) = failure.cause {
+            events.push(format!("cause_{}", label(cause)));
+        }
+        if let Some(retryable) = failure.retryable {
+            events.push(
+                if retryable {
+                    "retryable"
+                } else {
+                    "not_retryable"
+                }
+                .into(),
+            );
+        }
+    }
+    events.extend(
+        marker
+            .recent
+            .into_iter()
+            .map(|step| format!("recent_{}", label(step))),
+    );
     let report = BetaReportRequest {
         report_id: marker.id.to_string(),
         kind: if event == Event::Panic {

@@ -249,6 +249,7 @@ pub struct CreationRow {
     pub result: Value,
     pub error: Option<String>,
     pub error_tag: Option<String>,
+    pub error_retryable: Option<bool>,
     pub created_at: i64,
     pub updated_at: i64,
 }

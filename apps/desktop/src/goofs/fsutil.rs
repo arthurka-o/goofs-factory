@@ -256,8 +256,11 @@ pub fn tree_sha256_of(root: &Path, skip: Skip<'_>) -> GoofResult<(String, Vec<Fi
 
 /// Reads one file with a size bound.
 pub fn read_bounded(path: &Path, max: u64) -> GoofResult<Vec<u8>> {
-    let meta = std::fs::metadata(path)
-        .map_err(|error| GoofError::new("io_error", format!("{}: {error}", path.display())))?;
+    let read_failure = |error: std::io::Error| {
+        GoofError::new("io_error", format!("{}: {error}", path.display()))
+            .with_cause(crate::goofs::error::Cause::io(error.kind()))
+    };
+    let meta = std::fs::metadata(path).map_err(read_failure)?;
     if !meta.is_file() {
         return Err(GoofError::new("not_a_file", "path is not a regular file")
             .with_path(path.display().to_string()));
@@ -267,12 +270,11 @@ pub fn read_bounded(path: &Path, max: u64) -> GoofResult<Vec<u8>> {
             .with_path(path.display().to_string())
             .with_expected(format!("<= {max} bytes")));
     }
-    let file = std::fs::File::open(path)
-        .map_err(|error| GoofError::new("io_error", format!("{}: {error}", path.display())))?;
+    let file = std::fs::File::open(path).map_err(read_failure)?;
     let mut bytes = Vec::with_capacity(meta.len() as usize);
     file.take(max + 1)
         .read_to_end(&mut bytes)
-        .map_err(|error| GoofError::new("io_error", format!("{}: {error}", path.display())))?;
+        .map_err(read_failure)?;
     if bytes.len() as u64 > max {
         return Err(GoofError::new("too_large", "file exceeds the size budget")
             .with_path(path.display().to_string()));

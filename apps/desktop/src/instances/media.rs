@@ -1,5 +1,6 @@
 //! Streamer media is copied into the profile, separate from the signed package and shared asset catalog.
 use super::*;
+use crate::goofs::error::Cause;
 #[path = "media_manage.rs"]
 pub mod manage;
 use crate::goofs::fsutil::{read_bounded, resolve_confined, write_atomic};
@@ -15,6 +16,7 @@ pub struct Item {
     pub asset: BootAsset,
 }
 
+#[track_caller]
 fn error(message: &str) -> GoofError {
     GoofError::new("studio_media", message)
 }
@@ -61,25 +63,42 @@ pub(crate) fn read(core: &AppCore, asset: &BootAsset) -> GoofResult<Vec<u8>> {
 }
 
 pub(super) fn import(core: &AppCore, source: &Path, group: &str) -> GoofResult<Item> {
-    if !source.is_absolute() || !source.symlink_metadata().is_ok_and(|m| m.is_file()) {
-        return Err(error("Choose a regular file on this computer."));
+    let invalid = "Choose a regular file on this computer.";
+    if !source.is_absolute() {
+        return Err(error(invalid).with_cause(Cause::NotRegularFile));
     }
-    let raw = read_bounded(source, MAX_GOOF_ASSET_BYTES)
-        .map_err(|_| error("Choose a readable file up to 8 MiB."))?;
+    let metadata = source
+        .symlink_metadata()
+        .map_err(|e| error(invalid).with_cause(Cause::io(e.kind())))?;
+    if !metadata.is_file() {
+        return Err(error(invalid).with_cause(Cause::NotRegularFile));
+    }
+    let raw = read_bounded(source, MAX_GOOF_ASSET_BYTES).map_err(|e| {
+        let cause = match e.tag.as_str() {
+            "too_large" => Cause::InputExceeds8Mib,
+            _ => e.cause.unwrap_or(Cause::FileReadFailed),
+        };
+        error("Choose a readable file up to 8 MiB.").with_cause(cause)
+    })?;
     let (mime, bytes) = match group {
         "audio" => (
             "audio/wav",
-            wav(&raw).ok_or_else(|| error("Choose a mono or stereo MP3 or 16-bit PCM WAV that fits in 8 MiB after decoding."))?,
+            wav(&raw).ok_or_else(|| {
+                let cause = if raw.starts_with(b"RIFF") {
+                    Cause::WavConversionFailed
+                } else if raw.starts_with(b"ID3") || raw.first() == Some(&0xff) && raw.get(1).is_some_and(|b| b & 0xe0 == 0xe0) {
+                    Cause::Mp3ConversionFailed
+                } else {
+                    Cause::UnsupportedAudioFormat
+                };
+                error("Choose a mono or stereo MP3 or 16-bit PCM WAV that fits in 8 MiB after decoding.").with_cause(cause)
+            })?,
         ),
-        "image" => (
-            "image/png",
-            png_image(&raw)
-                .ok_or_else(|| error("Choose a static PNG or JPEG up to 4096 × 4096 pixels."))?,
-        ),
-        _ => return Err(error("Choose an audio or image slot.")),
+        "image" => ("image/png", png_image(&raw)?),
+        _ => return Err(error("Choose an audio or image slot.").with_cause(Cause::InvalidSlot)),
     };
     if bytes.len() as u64 > MAX_GOOF_ASSET_BYTES {
-        return Err(error("The converted file exceeds 8 MiB."));
+        return Err(error("The converted file exceeds 8 MiB.").with_cause(Cause::OutputExceeds8Mib));
     }
     let mut items = library(core)?;
     let hash = fingerprint_bytes(&bytes);
@@ -128,14 +147,16 @@ const MAX_OUTPUT: usize = MAX_GOOF_ASSET_BYTES as usize;
 const WAV_HEADER_BYTES: usize = 44;
 const MAX_PCM_SAMPLES: usize = (MAX_OUTPUT - WAV_HEADER_BYTES) / 2;
 
-fn png_image(bytes: &[u8]) -> Option<Vec<u8>> {
+fn png_image(bytes: &[u8]) -> GoofResult<Vec<u8>> {
+    let invalid =
+        |cause| error("Choose a static PNG or JPEG up to 4096 × 4096 pixels.").with_cause(cause);
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return png_bytes(bytes);
+        return png_bytes(bytes).ok_or_else(|| invalid(Cause::PngConversionFailed));
     }
     if bytes.starts_with(&[0xFF, 0xD8]) {
-        return jpeg_image(bytes);
+        return jpeg_image(bytes).ok_or_else(|| invalid(Cause::JpegConversionFailed));
     }
-    None
+    Err(invalid(Cause::UnsupportedImageFormat))
 }
 
 fn image_dimensions_ok(width: u32, height: u32) -> bool {

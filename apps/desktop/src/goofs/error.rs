@@ -5,10 +5,60 @@ use serde_json::Value;
 
 use crate::contract::ErrorEnvelope;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Cause {
+    FileNotFound,
+    PermissionDenied,
+    NotRegularFile,
+    FileReadFailed,
+    IoFailure,
+    InputExceeds8Mib,
+    OutputExceeds8Mib,
+    UnsupportedImageFormat,
+    PngConversionFailed,
+    JpegConversionFailed,
+    WavConversionFailed,
+    Mp3ConversionFailed,
+    UnsupportedAudioFormat,
+    LibraryFull,
+    InvalidLibrary,
+    InvalidSlot,
+    SetupVersionChanged,
+    InstalledGoofFailedChecks,
+    MissingCheckedLogic,
+    DuplicateChatTrigger,
+    BudgetExceeded,
+    RequestTimedOut,
+    ConnectionRefused,
+    InvalidResponse,
+    AccessDenied,
+    NotConfigured,
+    VerificationFailed,
+    ServiceUnavailable,
+    DatabaseLocked,
+}
+
+impl Cause {
+    pub(crate) fn io(kind: std::io::ErrorKind) -> Self {
+        match kind {
+            std::io::ErrorKind::NotFound => Self::FileNotFound,
+            std::io::ErrorKind::PermissionDenied => Self::PermissionDenied,
+            std::io::ErrorKind::ConnectionRefused => Self::ConnectionRefused,
+            std::io::ErrorKind::TimedOut => Self::RequestTimedOut,
+            _ => Self::IoFailure,
+        }
+    }
+}
+
 /// A failure with a stable tag the UI and the test channel can branch on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoofError {
+    #[serde(skip)]
+    pub(crate) origin: Option<&'static std::panic::Location<'static>>,
+    #[serde(skip)]
+    pub(crate) cause: Option<Cause>,
     pub tag: String,
     pub message: Box<str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -25,8 +75,11 @@ pub type GoofResult<T> = Result<T, GoofError>;
 
 impl GoofError {
     /// Builds an error with a tag and a message.
+    #[track_caller]
     pub fn new(tag: impl Into<String>, message: impl Into<Box<str>>) -> Self {
         Self {
+            origin: Some(std::panic::Location::caller()),
+            cause: None,
             tag: tag.into(),
             message: message.into(),
             path: None,
@@ -34,6 +87,11 @@ impl GoofError {
             retryable: false,
             log_ref: None,
         }
+    }
+
+    pub(crate) fn with_cause(mut self, cause: Cause) -> Self {
+        self.cause = Some(cause);
+        self
     }
 
     /// Adds the field path the error refers to.
@@ -98,6 +156,8 @@ impl std::error::Error for GoofError {}
 impl From<ErrorEnvelope> for GoofError {
     fn from(envelope: ErrorEnvelope) -> Self {
         Self {
+            origin: None,
+            cause: None,
             tag: envelope.tag,
             message: envelope.message.into_boxed_str(),
             path: envelope.path,
@@ -120,7 +180,7 @@ impl From<goofs_protocol::ContractError> for GoofError {
 
 impl From<std::io::Error> for GoofError {
     fn from(error: std::io::Error) -> Self {
-        Self::new("io_error", error.to_string())
+        Self::new("io_error", error.to_string()).with_cause(Cause::io(error.kind()))
     }
 }
 
