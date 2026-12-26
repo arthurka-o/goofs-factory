@@ -127,6 +127,22 @@ async function upgradeShipped(profile) {
   assert.equal(statSync(panel).mtimeMs, originalTime);
   console.log(`v0.3.6: adopted unversioned SQLite at schema ${after.version}; restart reused the compiled panel`);
 
+  async function checkReset(desktop, instanceId, otherId, otherMeter) {
+    const other = await desktop.rpc("instances.get", { instanceId: otherId });
+    assert.equal(other.state.meter, otherMeter);
+    // Starting a run drains pending actions, so dispatch only after the target resumes.
+    const action = await desktop.rpc("panel.dispatch", { panelId: goofId, actionId: "action.reset" });
+    assert.equal(action.queued, true);
+    const drained = await desktop.rpc("panel.drainActions", { panelId: goofId });
+    assert.deepEqual(drained.errors, []);
+    assert.equal(drained.applied, 1);
+    assert.deepEqual(drained.actions, ["action.reset"]);
+    const reset = await desktop.rpc("instances.state", { instanceId });
+    assert.equal(reset.controls.reset, true);
+    assert.equal(reset.state.meter, 0);
+    assert.deepEqual(await desktop.rpc("instances.get", { instanceId: otherId }), other);
+  }
+
   const desktop = await startDesktop({ profile, keepProfile: true });
   try {
     const listed = (await desktop.rpc("goofs.list")).goofs.find(g => g.id === goofId);
@@ -142,11 +158,9 @@ async function upgradeShipped(profile) {
       const resumed = await desktop.rpc("instances.start", { instanceId });
       assert.equal(resumed.state.meter, meter);
       assert.deepEqual(readFileSync(join(profile, "instances", instanceId, "view.js")), view);
+      if (instanceId === "late") await checkReset(desktop, instanceId, "early", 17);
       await desktop.rpc("instances.stop", { instanceId });
     }
-    const action = await desktop.rpc("panel.dispatch", { panelId: goofId, actionId: "action.reset" });
-    assert.equal(action.queued, true);
-    await desktop.rpc("panel.drainActions", { panelId: goofId });
   } finally { await desktop.close(); }
   checkFiles();
   assert.equal(statSync(panel).mtimeMs, originalTime);
@@ -154,6 +168,13 @@ async function upgradeShipped(profile) {
   rmSync(panel);
   await start(profile, true);
   checkFiles();
+  const rebuilt = await startDesktop({ profile, keepProfile: true });
+  try {
+    const resumed = await rebuilt.rpc("instances.start", { instanceId: "early" });
+    assert.equal(resumed.state.meter, 17);
+    await checkReset(rebuilt, "early", "late", 0);
+    await rebuilt.rpc("instances.stop", { instanceId: "early" });
+  } finally { await rebuilt.close(); }
   console.log("v0.3.6: rebuilt missing panel from saved source; compiled bytes match");
   return after;
 }
