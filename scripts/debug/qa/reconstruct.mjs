@@ -12,6 +12,7 @@ const HEX = /^[0-9a-f]{64}$/;
 const TERMINAL = new Set(["done", "answered", "failed", "blocked", "cancelled", "interrupted"]);
 const APPROVE = { create: "Approve & build", revise: "Approve change" };
 const CHECKS = {
+  review: "repro.review", approval: "repro.approval", writes: "repro.writes",
   base: "repro.base", contract: "repro.contract", digest: "repro.digest", verifier: "repro.verifier",
   candidate: "repro.candidate", outcome: "repro.outcome", delivery: "repro.delivery", running: "repro.running",
 };
@@ -55,6 +56,12 @@ function verification(events, root) {
     return [payload.round, payload.ok, payload.checksOk, payload.testsOk, payload.digestMatches,
       payload.failureCount, failures, payload.missingCount, payload.missing];
   });
+}
+
+function writes(messages) {
+  return messages.filter(row => row.role === "tool").map(row => JSON.parse(row.content))
+    .filter(row => row.tool === "workspace.write")
+    .map(({ ok, resource, value }) => [ok, resource, value.path, value.bytes, value.digest]);
 }
 
 function installedMap(listed) {
@@ -142,6 +149,7 @@ export async function reconstruct(inspection, executeCase) {
   if (!description) return blocked(jobId, substitutions, "job_description_missing");
   if (mode === "revise" && !goofId) return blocked(jobId, substitutions, "revision_seed_unsupported");
 
+  const review = mode === "create" ? result.review ?? [] : [];
   const recordedItems = activeItems(contract);
   const recordedRounds = verification(events, inputs.candidate.root);
   const recordedDelivered = events.filter((event) => event?.kind === "delivered");
@@ -157,7 +165,7 @@ export async function reconstruct(inspection, executeCase) {
     jobId,
     substitutions,
     inputs: {
-      scripts: sha256(JSON.stringify(scripts)), contract: sha256(JSON.stringify(recordedItems)),
+      scripts: sha256(JSON.stringify(scripts)), review: sha256(JSON.stringify(review)), contract: sha256(JSON.stringify(recordedItems)),
       acceptance: expectedDigest ?? sha256("none"), base: pinned ?? sha256("none"),
       workspace: digest(inputs.workspace?.digest) ?? sha256("none"), candidate: expectedCandidate ?? sha256("none"),
       messages: sha256(JSON.stringify(inputs.sessionMessages ?? [])), steps: sha256(JSON.stringify(inputs.agentSteps ?? [])),
@@ -165,7 +173,8 @@ export async function reconstruct(inspection, executeCase) {
     },
     required: [
       ...(mode === "revise" ? [CHECKS.base] : []),
-      CHECKS.contract, CHECKS.digest, CHECKS.verifier, CHECKS.candidate, CHECKS.outcome, CHECKS.delivery, CHECKS.running,
+      ...(review.length ? [CHECKS.review] : []),
+      CHECKS.contract, CHECKS.approval, CHECKS.writes, CHECKS.digest, CHECKS.verifier, CHECKS.candidate, CHECKS.outcome, CHECKS.delivery, CHECKS.running,
     ],
     async run({ session, check }) {
       await session("reconstructed", scripts, async (desktop, restart) => {
@@ -231,9 +240,22 @@ export async function reconstruct(inspection, executeCase) {
           return { ok: itemsOk && revisionOk, actual: itemsOk ? (revisionOk ? "match" : "revision") : "items" };
         };
 
+        // Only the submitted text survives edits to a suggested reply.
+        for (let i = 2; i < review.length; i += 2) {
+          const pitched = await waitJob(value => (value.stage === "brainstorming" && value.result?.review?.length === i) ||
+            value.stage === "awaiting_contract" || TERMINAL.has(value.stage), "brainstorm");
+          if (pitched.stage !== "brainstorming" || !same(pitched.result.review, review.slice(0, i))) {
+            check(CHECKS.review, false, "match", "turn " + i / 2);
+          }
+          await screen("reply", value => value.creation.some(row => row.id === currentId && row.stage === "brainstorming"));
+          await rpc("ui.setInput", { key: "creation.feedback." + currentId, value: review[i].text });
+          await button("send reply", "Send reply");
+          await rpc("ui.click", { target: "role:button:Send reply" });
+        }
         const pending = await waitJob((value) => value.stage === "awaiting_contract" || TERMINAL.has(value.stage), "contract");
+        if (review.length) check(CHECKS.review, same(pending.result?.review, review));
         const matched = contractMatch(pending);
-        check(CHECKS.contract, pending.stage === "awaiting_contract" && matched.ok, "match",
+        check(CHECKS.contract, pending.stage === "awaiting_contract" && !pending.contract?.approvedAt && matched.ok, "match",
           pending.stage !== "awaiting_contract" ? stage(pending.stage) : matched.actual);
         const approve = APPROVE[mode];
         await button("approve", approve);
@@ -246,6 +268,13 @@ export async function reconstruct(inspection, executeCase) {
         const eventsResult = await rpc("creation.events", { jobId: currentId });
         if (!Array.isArray(eventsResult?.events)) throw Object.assign(new Error("events"), { reason: "creation_events_invalid", exitCode: 2 });
         const eventsNow = eventsResult.events;
+        const approvals = eventsNow.filter(event => event.kind === "contract_approved");
+        const approved = approvals.length === 1 && approvals[0].payload.revision === contract.revision &&
+          finished.contract?.approvedAt != null && contractMatch(finished).ok;
+        check(CHECKS.approval, approved, "match", approved ? "match" : "mismatch");
+        const builder = await rpc("agent.session.get", { sessionId: finished.result.sessionId });
+        const ordered = same(writes(inputs.sessionMessages), writes(builder.messages));
+        check(CHECKS.writes, ordered, "match", ordered ? "match" : "mismatch");
         const rounds = verification(eventsNow, join(desktop.profile, "candidates", goofId, finished.result?.candidateId ?? "missing"));
         const mismatch = recordedRounds.findIndex((round, index) => !same(round, rounds[index]));
         const roundsMatch = mismatch < 0 && rounds.length === recordedRounds.length;

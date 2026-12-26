@@ -3,6 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { executeCase } from "../../scripts/debug/qa/run.mjs";
 import * as phrase from "../../scripts/debug/scenarios/qa/phrase-revision.mjs";
 import { repoRoot } from "../lib/desktop.mjs";
@@ -17,23 +18,61 @@ function state(report, result) {
   return (report?.firstIssue ?? report?.reasons?.[0] ?? report?.status ?? "no-report") + ":" + checks + ":" + (result?.status ?? "no-exit");
 }
 
+// Scripted replies omit the native provider's assistant row and call IDs.
+function linkCalls(db, session, tools) {
+  const rows = db.prepare("SELECT id, created_at FROM session_messages WHERE session_id = ? AND role = 'tool' ORDER BY created_at, rowid").all(session);
+  assert(rows.length === tools.length, "each builder call has a tool receipt");
+  const calls = tools.map(({ tool, ...args }, i) => ({ id: "call-" + i, name: tool, arguments: args }));
+  db.prepare("INSERT INTO session_messages (id, session_id, role, content, created_at, calls_json) VALUES ('builder-calls', ?, 'assistant', '', ?, ?)")
+    .run(session, rows[0].created_at - 1, JSON.stringify(calls));
+  const link = db.prepare("UPDATE session_messages SET call_id = ? WHERE id = ?");
+  rows.forEach((row, i) => link.run(calls[i].id, row.id));
+}
+
 export async function checkRevisionHistory({ runDebug, removeEvidence }) {
+  const creation = structuredClone(phrase.creation);
+  const selected = "Match a chat message";
+  const choice = "Use a countdown";
+  const edited = choice + " of five seconds";
+  creation.interpret[0].cardDescription = "A matching chat message starts the countdown.";
+  creation.interpret[0].expectPrompt = [selected, edited];
+  creation.interpret.unshift(
+    { outcome: "brainstorm", reply: "What starts the game?", choices: [selected, "Press a button"] },
+    { outcome: "brainstorm", reply: "How should the game end?", choices: ["Immediately", choice], expectPrompt: [selected] },
+  );
   const agent = structuredClone(phrase.agent);
   agent[1].tool_calls[0].content = "export const broken = ;";
   agent.push({ tool_calls: [agent[1].tool_calls[1]] });
-  const required = ["base.created", "revision.failed", "inspect.base", "inspect.revision", "reconstruct.revision", "reconstruct.base", "base.changed"];
+  const required = ["base.created", "revision.failed", "inspect.base", "inspect.revision", "reconstruct.revision", "reconstruct.base",
+    "base.changed", "receipt.missing", "reply.missing", "write.changed", "write.unlinked"];
   const { report, exitCode } = await executeCase({
     id: "qa-revision", inputs: {}, required,
-    run: ({ session, check }) => session("revision", { creation: phrase.creation, agent }, async (desktop) => {
-      const build = async (method, params) => {
-        const job = await desktop.rpc(method, params);
+    run: ({ session, check }) => session("revision", { creation, agent }, async (desktop) => {
+      const create = async () => {
+        await desktop.rpc("ui.start");
+        await desktop.rpc("ui.setInput", { key: "dashboard.prompt", value: phrase.basePrompt });
+        await desktop.rpc("ui.click", { target: "Send idea" });
+        const job = await waitFor(async () => {
+          const snap = await desktop.rpc("ui.snapshot", { waitMs: 100 });
+          return snap.creation.find(row => row.stage === "brainstorming");
+        }, { timeout: 15000, label: "brainstorm" });
+        await desktop.rpc("ui.click", { target: "role:button:" + selected });
+        await desktop.rpc("ui.click", { target: "Send reply" });
+        await waitFor(async () => (await desktop.rpc("ui.snapshot", { waitMs: 100 })).elements.some(e => e.role === "button" && e.name === choice),
+          { timeout: 15000, label: "second brainstorm" });
+        await desktop.rpc("ui.click", { target: "role:button:" + choice });
+        await desktop.rpc("ui.setInput", { key: "creation.feedback." + job.id, value: edited });
+        await desktop.rpc("ui.click", { target: "Send reply" });
+        return job;
+      };
+      const build = async (job) => {
         const get = () => desktop.rpc("creation.get", { jobId: job.id });
-        await waitFor(async () => (await get()).stage === "awaiting_contract", { timeout: 15000, label: method });
+        await waitFor(async () => (await get()).stage === "awaiting_contract", { timeout: 15000, label: "contract" });
         await desktop.rpc("creation.approve", { jobId: job.id });
         return waitFor(async () => {
           const current = await get();
           return ["done", "failed"].includes(current.stage) ? current : null;
-        }, { timeout: 35000, label: method + " result" });
+        }, { timeout: 35000, label: "build result" });
       };
       const cli = (args) => { const result = runDebug(args); return { result, report: reportOf(result) }; };
       const inspect = (job, id) => {
@@ -48,25 +87,46 @@ export async function checkRevisionHistory({ runDebug, removeEvidence }) {
         } finally { if (made?.runId) removeEvidence(made); }
       };
 
-      const base = await build("creation.start", { description: phrase.basePrompt });
-      const revision = await build("creation.revise", { goofId: base.result.goofId, message: phrase.revisionPrompt });
+      const base = await build(await create());
+      const revision = await build(await desktop.rpc("creation.revise", { goofId: base.result.goofId, message: phrase.revisionPrompt }));
       await desktop.close();
       check("base.created", base.stage === "done", "done", base.stage);
       // The broken view fails verification twice, so the revision ends stuck.
       check("revision.failed", revision.stage === "failed" && revision.error?.tag === "stuck", "failed/stuck", revision.stage + "/" + (revision.error?.tag ?? "none"));
-      inspect(base, "inspect.base");
       inspect(revision, "inspect.revision");
       reconstruct(revision, "reconstruct.revision");
-      // A successful create proves delivery and a running instance, not just a candidate.
-      reconstruct(base, "reconstruct.base", (made) => ["repro.delivery", "repro.running"].every((id) => (made.checks ?? []).some((entry) => entry.id === id && entry.status === "pass")));
+
+      const refuse = (job, id, reason) => {
+        const { result, report } = cli(["qa", "run", "--job", job.id, "--mode", "reconstructed", "--profile", desktop.profile]);
+        try {
+          check(id, result.status === 2 && report?.status === "blocked" && report.firstIssue === reason && report.reasons?.includes(reason) && report.checks?.length === 0 && !report.runId,
+            "blocked before execution", state(report, result));
+        } finally { if (report?.runId) removeEvidence(report); }
+      };
+      const db = new DatabaseSync(join(desktop.profile, "goofs.db"));
+      try {
+        refuse(base, "write.unlinked", "write_digest_mismatch");
+        linkCalls(db, base.result.sessionId, agent[0].tool_calls);
+        inspect(base, "inspect.base");
+        const checkpoints = ["repro.review", "repro.approval", "repro.writes", "repro.candidate", "repro.delivery", "repro.running"];
+        reconstruct(base, "reconstruct.base", made => made.substitutions.includes("agent.write_from_linked_call") &&
+          ![selected, edited].some(text => JSON.stringify(made).includes(text)) &&
+          checkpoints.every(id => made.checks.some(entry => entry.id === id && entry.status === "pass")));
+        const { calls_json } = db.prepare("SELECT calls_json FROM session_messages WHERE id = 'builder-calls'").get();
+        db.exec("UPDATE session_messages SET calls_json = json_set(calls_json, '$[0].arguments.content', '{}') WHERE id = 'builder-calls'");
+        refuse(base, "write.changed", "write_digest_mismatch");
+        db.prepare("UPDATE session_messages SET calls_json = ? WHERE id = 'builder-calls'").run(calls_json);
+        db.prepare("UPDATE creation_jobs SET result_json = json_remove(result_json, '$.review[2]') WHERE id = ?").run(base.id);
+        refuse(base, "reply.missing", "review_history_mismatch");
+        db.prepare("UPDATE creation_jobs SET result_json = ? WHERE id = ?").run(JSON.stringify(base.result), base.id);
+        db.prepare("DELETE FROM session_messages WHERE rowid = (SELECT rowid FROM session_messages WHERE session_id = ? AND role = 'tool' ORDER BY rowid LIMIT 1)")
+          .run(base.result.sessionId);
+        refuse(base, "receipt.missing", "tool_receipt_mismatch");
+      } finally { db.close(); }
 
       const logic = join(desktop.profile, "workspace", "goofs", base.result.goofId, "logic.ts");
-      if (existsSync(logic)) writeFileSync(logic, readFileSync(logic, "utf8") + "\n// qa changed base\n");
-      const { result: blockedResult, report: blocked } = cli(["qa", "run", "--job", revision.id, "--mode", "reconstructed", "--profile", desktop.profile]);
-      try {
-        check("base.changed", blockedResult?.status === 2 && blocked?.status === "blocked" && blocked.firstIssue === "base_changed" &&
-          blocked.reasons?.includes("base_changed") && blocked.checks?.length === 0, "blocked before checks", state(blocked, blockedResult));
-      } finally { if (blocked?.runId) removeEvidence(blocked); }
+      writeFileSync(logic, readFileSync(logic, "utf8") + "\n// qa changed base\n");
+      refuse(revision, "base.changed", "base_changed");
     }),
   });
   try {

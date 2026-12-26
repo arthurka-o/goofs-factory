@@ -9,7 +9,7 @@ function interpret(request, contract) {
   const active = activeItems(contract);
   const fields = ({ text, outward }) => ({ text, outward });
   if (jobMode(request) === "create") {
-    return { outcome: "contract", name: contract.name, reason: "", viewerOverlay: contract.viewerOverlay,
+    return { outcome: "contract", name: contract.name, cardDescription: contract.cardDescription ?? "", reason: "", viewerOverlay: contract.viewerOverlay,
       items: [...active.values()].map(fields) };
   }
   const base = request.baseContract;
@@ -25,11 +25,34 @@ function interpret(request, contract) {
   return delta;
 }
 
-// A final file only reconstructs a particular write when the saved tool receipt agrees byte for byte.
-function recoverCall(message, files) {
+// Native call IDs are unique within one assistant turn, not across the session.
+function toolReceipts(messages) {
+  const receipts = [];
+  let pending = [];
+  for (const row of messages) {
+    if (row.role !== "tool") {
+      if (pending.length) return null;
+      if (row.role !== "assistant" || row.calls_json == null) continue;
+      pending = JSON.parse(row.calls_json);
+      if (!Array.isArray(pending) || !pending.length ||
+          pending.some(call => typeof call?.id !== "string" || !call.id.trim()) ||
+          new Set(pending.map(call => call.id)).size !== pending.length) return null;
+      continue;
+    }
+    const native = pending.shift();
+    if ((row.call_id ?? undefined) !== native?.id) return null;
+    receipts.push({ message: JSON.parse(row.content), native });
+  }
+  return pending.length ? null : receipts;
+}
+
+// A later write or the host's card description can supersede an earlier write.
+function recoverCall(message, files, native) {
   const { tool, resource, value } = message;
   if (tool === "workspace.write") {
-    const saved = files.get(resource);
+    if (native && (native.name !== "write_file" || native.arguments?.path !== resource ||
+        typeof native.arguments.content !== "string")) return { reason: "tool_receipt_mismatch" };
+    const saved = native ? Buffer.from(native.arguments.content) : files.get(resource);
     if (!saved || value.path !== resource) return { reason: "write_source_missing" };
     const content = saved.toString("utf8");
     if (value.bytes !== saved.length || sha256Hex(saved) !== value.digest || !Buffer.from(content).equals(saved)) {
@@ -39,29 +62,74 @@ function recoverCall(message, files) {
   }
   if (tool === "build.finish" && typeof value.summary === "string" &&
       Array.isArray(value.caveats) && value.caveats.every(entry => typeof entry === "string")) {
+    if (native && native.name !== "finish") return { reason: "tool_receipt_mismatch" };
     return { tool: "finish", summary: value.summary, caveats: value.caveats };
   }
   return { reason: "unsupported_call" };
 }
 
-export function deriveScripts({ request, contract, events, artifacts, sessionMessages, agentSteps }) {
-  try {
-    const stages = events.filter(row => row.kind === "model_call").map(row => JSON.parse(row.payload_json).stage);
-    const acceptance = stages.filter(stage => stage === "acceptance").length;
-    if (stages.filter(stage => stage === "interpret").length !== 1 || acceptance > 1 ||
-        stages.some(stage => !["title", "interpret", "acceptance"].includes(stage))) {
-      return { reason: "unsupported_creation_turns" };
+function creationTurns(request, contract, result, events) {
+  const turns = [];
+  const order = [];
+  for (const row of events) {
+    const payload = JSON.parse(row.payload_json);
+    if (row.kind === "model_call") {
+      if (payload.stage !== "title") order.push(payload.stage);
+    } else if (row.kind === "interpreted") {
+      if (payload.outcome !== "brainstorm") return { reason: "unsupported_creation_turns" };
+      order.push("brainstorm");
+    } else if (["contract_ready", "contract_approved", "acceptance_frozen"].includes(row.kind)) {
+      if (payload.revision !== contract.revision) return { reason: "approval_revision_mismatch" };
+      order.push(row.kind);
     }
+  }
+  const count = order.filter(stage => stage === "brainstorm").length;
+  const acceptance = order.includes("acceptance");
+  const expected = [...Array(count).fill(["interpret", "brainstorm"]).flat(), "interpret", "contract_ready", "contract_approved"];
+  if (acceptance) expected.push("acceptance");
+  expected.push("acceptance_frozen");
+  if (JSON.stringify(order) !== JSON.stringify(expected) || (count && jobMode(request) !== "create")) {
+    return { reason: "unsupported_creation_turns" };
+  }
+
+  const review = result.review ?? [];
+  if (jobMode(request) === "create" && (!Array.isArray(review) || review.length !== (count ? 2 * count + 1 : 0) ||
+      (count && (review[0]?.role !== "user" || review[0].text !== request.description)))) {
+    return { reason: "review_history_mismatch" };
+  }
+  const validText = (text, max) => typeof text === "string" && text.length && text === text.trim() && [...text].length <= max;
+  for (let i = 1; i <= count * 2; i += 2) {
+    const assistant = review[i];
+    const user = review[i + 1];
+    const choices = assistant?.choices;
+    if (assistant?.role !== "assistant" || !validText(assistant.text, 1000) ||
+        user?.role !== "user" || !validText(user.text, 2000) ||
+        (choices !== undefined && (!Array.isArray(choices) || choices.length < 2 || choices.length > 4 ||
+          new Set(choices).size !== choices.length || choices.some(text => !validText(text, 80) || /\p{Cc}/u.test(text))))) {
+      return { reason: "review_history_mismatch" };
+    }
+    turns.push({ outcome: "brainstorm", reply: assistant.text, choices });
+  }
+  turns.push(interpret(request, contract));
+  return { turns, acceptance };
+}
+
+export function deriveScripts({ request, contract, result, events, artifacts, sessionMessages, agentSteps }) {
+  try {
+    const { turns, acceptance, reason } = creationTurns(request, contract, result, events);
+    if (reason) return { reason };
     const source = contract.acceptanceSource;
     if (!source || !artifacts.acceptance.source.equals(Buffer.from(source)) ||
         (!acceptance && request.baseContract?.acceptanceSource !== source)) {
       return { reason: "frozen_source_mismatch" };
     }
-    const creation = { interpret: [interpret(request, contract)], acceptance: acceptance ? [{ source }] : [] };
+    const creation = { interpret: turns, acceptance: acceptance ? [{ source }] : [] };
     const substitutions = ["creation.interpret_from_contract", "agent.turns_from_model_call_steps",
       acceptance ? "creation.acceptance_from_contract" : "creation.acceptance_reused"];
-    if (stages.includes("title")) substitutions.push("creation.title_omitted");
-    const messages = sessionMessages.filter(row => row.role === "tool").map(row => JSON.parse(row.content));
+    if (turns.length > 1) substitutions.push("creation.brainstorm_from_review", "creation.submitted_replies_from_review");
+    if (events.some(row => row.kind === "model_call" && JSON.parse(row.payload_json).stage === "title")) substitutions.push("creation.title_omitted");
+    const receipts = toolReceipts(sessionMessages);
+    if (!receipts) return { reason: "tool_receipt_mismatch" };
     const agent = [];
     let cursor = 0;
     let pending = [];
@@ -77,17 +145,18 @@ export function deriveScripts({ request, contract, events, artifacts, sessionMes
         continue;
       }
       if (row.kind !== "tool_call") return { reason: "unsupported_agent_step" };
-      const message = messages[cursor++];
+      const { message, native } = receipts[cursor++] ?? {};
       if (!message || !pending.length || pending.shift() !== step.tool || step.tool !== message.tool ||
           step.resource !== message.resource || step.ok !== true || message.ok !== true) {
         return { reason: "tool_receipt_mismatch" };
       }
-      const call = recoverCall(message, artifacts.candidate.files);
+      const call = recoverCall(message, artifacts.candidate.files, native);
       if (call.reason) return call;
-      substitutions.push(call.tool === "finish" ? "agent.finish_from_tool_result" : "agent.write_from_candidate_digest");
+      substitutions.push(call.tool === "finish" ? "agent.finish_from_tool_result" :
+        native ? "agent.write_from_linked_call" : "agent.write_from_candidate_digest");
       agent.at(-1).tool_calls.push(call);
     }
-    if (pending.length || cursor !== messages.length || agent.at(-1)?.tool_calls.at(-1)?.tool !== "finish") {
+    if (pending.length || cursor !== receipts.length || agent.at(-1)?.tool_calls.at(-1)?.tool !== "finish") {
       return { reason: "incomplete_tool_history" };
     }
     return { scripts: { creation, agent }, substitutions: [...new Set(substitutions)] };
