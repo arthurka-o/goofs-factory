@@ -209,6 +209,14 @@ pub struct GoofService {
     check_cancel: Option<Arc<AtomicBool>>,
 }
 
+fn target_changed(goof_id: &str) -> GoofError {
+    GoofError::new(
+        "tree_changed",
+        "The goof changed while this build was running. Review the current version and try again.",
+    )
+    .with_path(goof_id)
+}
+
 impl GoofService {
     /// Opens the workspace of a core, seeds the built-in goofs and wires the default hooks.
     pub fn new(core: &AppCore) -> GoofResult<Self> {
@@ -590,17 +598,9 @@ impl GoofService {
 
     /// Validates a goof without touching it.
     pub fn validate(&self, goof_id: &str) -> GoofResult<ValidationReport> {
-        self.validate_with_seed(goof_id, 0)
-    }
-
-    pub(crate) fn validate_with_seed(
-        &self,
-        goof_id: &str,
-        seed: u64,
-    ) -> GoofResult<ValidationReport> {
-        self.runtime_consent(goof_id)?;
         let record = self.record(goof_id)?;
-        let candidate = self.check_scratch(&record, false, seed)?;
+        self.runtime_consent_for(&record)?;
+        let candidate = self.check_scratch(&record, false, 0)?;
         let mut report_data = candidate.report.clone();
         let mut status = candidate.status;
         let manifest = match self.generated_manifest(&candidate) {
@@ -1477,14 +1477,51 @@ impl GoofService {
         Ok(candidate)
     }
 
-    /// Copies a workspace goof into a staged revision candidate.
-    pub fn create_revision_candidate(&self, goof_id: &str) -> GoofResult<Candidate> {
-        let _guard = self.inner.locks.try_acquire(&format!("goof:{goof_id}"))?;
+    pub(crate) fn revision_target(
+        &self,
+        goof_id: &str,
+        expected: Option<&str>,
+    ) -> GoofResult<GoofRecord> {
         let dir = self.inner.workspace.goof_dir(goof_id)?;
         if !dir.is_dir() {
-            return Err(GoofError::new("not_found", "workspace goof is missing").with_path(goof_id));
+            return Err(target_changed(goof_id));
         }
         let record = GoofRecord::load(&dir, GoofOrigin::Workspace)?;
+        if expected.is_some_and(|tree| tree != record.tree_sha256) {
+            return Err(target_changed(goof_id));
+        }
+        Ok(record)
+    }
+
+    pub(crate) fn check_revision_base(
+        &self,
+        revision: &Candidate,
+        seed: u64,
+    ) -> GoofResult<(GoofRecord, CandidateReport)> {
+        let id = &revision.goof_id;
+        let tree = revision
+            .base_tree_sha256
+            .as_deref()
+            .ok_or_else(|| target_changed(id))?;
+        let base = self.revision_target(id, Some(tree))?;
+        self.runtime_consent_for(&base)?;
+        let checked = self.check_scratch(&base, false, seed)?;
+        let _ = fsutil::remove_tree(&checked.root);
+        // A compiler failure produces neither frames nor a digest. A rendered copy must match even if the original was restored mid-check.
+        if checked.report.preview.is_some() && checked.report.tree_sha256 != tree {
+            return Err(target_changed(id));
+        }
+        Ok((self.revision_target(id, Some(tree))?, checked.report))
+    }
+
+    /// Copies a workspace goof into a staged revision candidate.
+    pub(crate) fn create_revision_candidate(
+        &self,
+        goof_id: &str,
+        expected: Option<&str>,
+    ) -> GoofResult<Candidate> {
+        let _guard = self.inner.locks.try_acquire(&format!("goof:{goof_id}"))?;
+        let record = self.revision_target(goof_id, expected)?;
         let mut candidate = self
             .inner
             .candidates
@@ -1847,10 +1884,7 @@ impl GoofService {
             _ => true,
         };
         if !target_matches {
-            return Err(GoofError::new(
-                "tree_changed",
-                "The goof changed while this build was running. Review the current version and try again.",
-            ).with_path(candidate.goof_id));
+            return Err(target_changed(&candidate.goof_id));
         }
         let backup = if existing {
             Some(self.archive_goof(&candidate.goof_id)?)

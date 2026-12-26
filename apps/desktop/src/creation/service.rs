@@ -1039,6 +1039,14 @@ impl CreationService {
             })?;
             let now = now_ms();
             let approved = contract.approve(now)?;
+            // The checker may pause acceptance before a revision candidate exists.
+            if job.mode == CreationMode::Revise {
+                let base = self.goofs.revision_target(job.target_id(), None)?;
+                merge_result_value(
+                    &mut job.result,
+                    json!({ "baseTreeSha256": base.tree_sha256 }),
+                );
+            }
             job.contract = Some(approved);
             job.transition(JobStage::Accepting, now)?;
             job.updated_at = now;
@@ -1737,6 +1745,13 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
         } else {
             None
         };
+        let base_tree = job
+            .result
+            .as_ref()
+            .and_then(|r| r["baseTreeSha256"].as_str());
+        if let Some(tree) = base_tree {
+            self.goofs.revision_target(job.target_id(), Some(tree))?;
+        }
         // An overlay-only revision keeps the frozen acceptance tests unchanged.
         let reusable_source = base_contract.as_ref().and_then(|base| {
             let plan = acceptance::revision_plan(base, &contract);
@@ -1865,7 +1880,7 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
                     id.clone()
                 }
                 None if revision => {
-                    let candidate = self.goofs.create_revision_candidate(&goof_id)?;
+                    let candidate = self.goofs.create_revision_candidate(&goof_id, base_tree)?;
                     candidate_id = Some(candidate.id.clone());
                     self.goofs.write_candidate_file(
                         &candidate.id,
@@ -2118,10 +2133,23 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
                 GoofError::new("invalid_job", "the job has no staged candidate").with_path(job_id)
             })?;
         let candidate = self.goofs.candidate(&candidate_id)?;
-        // A styling change cannot be verified without the installed frames, even after a restart.
-        let visual_base = styling_only
-            .then(|| build::visual_baseline(&goofs, &goof_id))
-            .transpose()?;
+        let (visual_base, locked, editable_view) = if styling_only {
+            let (installed, report) = goofs.check_revision_base(&candidate, 1)?;
+            let base = build::visual_baseline(report)?;
+            let view = installed.authoring.files().view;
+            let locked = installed
+                .files
+                .into_iter()
+                .map(|file| file.path)
+                .filter(|path| path != &view)
+                .collect();
+            (Some(base), locked, Some(view))
+        } else if revision {
+            goofs.revision_target(&goof_id, candidate.base_tree_sha256.as_deref())?;
+            (None, Vec::new(), None)
+        } else {
+            (None, vec![build::ACCEPTANCE_TEST_FILE.to_string()], None)
+        };
         let view_sdk = if contract.viewer_overlay == Some(false) {
             ""
         } else {
@@ -2141,21 +2169,6 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
             }),
         )
         .ok();
-        let (locked, editable_view) = if styling_only {
-            let installed = self.goofs.record(&goof_id)?;
-            let view = installed.authoring.files().view;
-            let locked = installed
-                .files
-                .into_iter()
-                .map(|file| file.path)
-                .filter(|path| path != &view)
-                .collect();
-            (locked, Some(view))
-        } else if revision {
-            (Vec::new(), None)
-        } else {
-            (vec![build::ACCEPTANCE_TEST_FILE.to_string()], None)
-        };
         let allowed_tools = crate::agent::build_tool_names();
         let agent = AgentService::build_scoped(
             &self.core,

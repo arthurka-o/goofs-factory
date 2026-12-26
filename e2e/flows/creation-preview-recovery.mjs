@@ -190,12 +190,14 @@ async function checkRecovery(viewerOverlay) {
       const installedTree = async () => (await desktop.rpc("goofs.list")).goofs
         .find(g => g.id === done.result.goofId).treeSha256;
       const originalTree = await installedTree();
-      const revision = writeScripts(profile, {
-        interpret: [{ outcome: "delta", visualChange: { direction: "Give the score a green background.", redesign: false } }],
+      const { bytesBase64 } = await desktop.rpc("goofs.export", { goofId: done.result.goofId });
+      const background = (color, hex) => writeScripts(profile, {
+        interpret: [{ outcome: "delta", visualChange: { direction: `Give the score a ${color} background.`, redesign: false } }],
       }, [{ tool_calls: [
-        { tool: "write_file", path: "view.tsx", content: view.replace("<div>", '<div style={{background:"#00ff00",width:120}}>') },
-        { tool: "finish", summary: "Green score", caveats: [] },
+        { tool: "write_file", path: "view.tsx", content: view.replace("<div>", `<div style={{background:"${hex}",width:120}}>`) },
+        { tool: "finish", summary: `${color} score`, caveats: [] },
       ] }]);
+      const revision = background("green", "#00ff00");
       checker.hide();
       await reopen(revision);
       await screen("Open goof");
@@ -237,6 +239,21 @@ async function checkRecovery(viewerOverlay) {
       const comparison = await screen("Couldn’t preview the current overlay");
       assert(comparison.texts.includes("Resume build") && comparison.texts.some(t => t.includes("Your goof is unchanged.")),
         "the installed goof is safe and the change can resume");
+      const compiler = join(profile, "resources", "sidecar.mjs");
+      const held = join(profile, "offline-sidecar.mjs");
+      renameSync(compiler, held);
+      try {
+        await desktop.rpc("creation.resume", { jobId: revisionId });
+        const retry = await waitFor(async () => {
+          const current = await get();
+          return ["done", "failed", "interrupted"].includes(current.stage) && current;
+        }, { timeout: 30000, label: "compiler missing during comparison" });
+        assert(retry.stage === "interrupted" && retry.error?.tag === "visual_baseline_failed" &&
+          !retry.result.sessionId && await installedTree() === originalTree,
+          "a missing comparison digest is not evidence that the goof changed");
+      } finally {
+        renameSync(held, compiler);
+      }
       await reopen(revision);
       await screen("Couldn’t preview the current overlay");
       await click("Resume build");
@@ -250,10 +267,56 @@ async function checkRecovery(viewerOverlay) {
         await installedTree() !== originalTree &&
         readFileSync(join(profile, "workspace", "goofs", done.result.goofId, "view.tsx"), "utf8").includes("#00ff00"),
         "resume installs the approved change");
+
+      const { goofId } = done.result;
+      const green = await desktop.rpc("goofs.export", { goofId });
+      for (const [stage, archive] of [["accepting", bytesBase64], ["building", green.bytesBase64]]) {
+        await reopen({ ...background("blue", "#0000ff"), ...checker.env });
+        await replaceDuringPause(desktop, checker, goofId, stage, archive);
+      }
     }
   } finally {
     await desktop.close();
   }
+}
+
+async function replaceDuringPause(desktop, checker, goofId, stage, bytesBase64) {
+  const installed = async () => (await desktop.rpc("goofs.list")).goofs.find(g => g.id === goofId);
+  const base = await installed();
+  const { id: jobId } = await desktop.rpc("creation.revise", { goofId, message: "Give the score a blue background." });
+  const job = () => desktop.rpc("creation.get", { jobId });
+  await waitFor(async () => (await job()).stage === "awaiting_contract", { label: "blue background approval" });
+  checker.hold();
+  await desktop.rpc("creation.approve", { jobId });
+  await checker.breakAt(stage, job);
+  const paused = await waitFor(async () => {
+    const current = await job();
+    return current.stage === "interrupted" && current;
+  }, { timeout: 30000, label: `pause the revision during ${stage}` });
+  assert(paused.result.interruptedStage === stage && Boolean(paused.result.candidateId) === (stage === "building") &&
+    paused.contract.approvedAt && !paused.result.sessionId, "pause before and after the candidate is staged");
+  checker.restore();
+
+  const staged = await desktop.rpc("goofs.import", { bytesBase64 });
+  assert(staged.ok, "the replacement score validates");
+  await desktop.rpc("goofs.importDecide", {
+    sessionId: staged.id, decision: "replace_archive",
+    consents: staged.preview.requiredPermissions.map(({ action, resource }) => ({ action, resource, effect: "allow" })),
+  });
+  const replacement = await installed();
+  assert(!replacement.stale && replacement.version === base.version && replacement.treeSha256 !== base.treeSha256,
+    "import replaced the score without changing the version");
+  await desktop.rpc("creation.resume", { jobId });
+  const result = await waitFor(async () => {
+    const current = await job();
+    return ["done", "failed", "interrupted"].includes(current.stage) && current;
+  }, { timeout: 60000, label: "resume against a different installation" });
+  const { agentSteps, events } = await desktop.rpc("creation.trace", { jobId });
+  const calls = agentSteps.filter(step => step.kind === "model_call").length;
+  assert(result.stage === "failed" && result.error?.tag === "tree_changed" && !result.result.sessionId &&
+    calls === 0 && !events.some(e => ["build_started", "verification", "delivered"].includes(e.kind)) &&
+    (await installed()).treeSha256 === replacement.treeSha256,
+    `refuse to resume ${stage} on a different tree: ${result.stage}, ${result.error?.tag}, builder calls: ${calls}`);
 }
 
 async function cancelCheck(stage) {

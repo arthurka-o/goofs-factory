@@ -2615,6 +2615,7 @@ pub(crate) fn safe_error_label(tag: &str) -> &'static str {
         | "acceptance_invalid"
         | "incomplete_build"
         | "visual_baseline_failed"
+        | "tree_changed"
         | "not_found"
         | "conflict"
         | "busy" => "validation",

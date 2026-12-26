@@ -255,8 +255,7 @@ pub(super) struct VisualBaseline {
     preview: PreviewCapture,
 }
 
-pub(super) fn visual_baseline(goofs: &GoofService, goof_id: &str) -> GoofResult<VisualBaseline> {
-    let report = goofs.validate_with_seed(goof_id, 1)?.report;
+pub(super) fn visual_baseline(report: CandidateReport) -> GoofResult<VisualBaseline> {
     if report.preview_status == "unavailable" && report.checks.view_bundle.is_some() {
         return Err(crate::goofs::preview::unavailable());
     }
