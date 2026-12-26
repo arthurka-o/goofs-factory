@@ -15,10 +15,13 @@ const profile = windows ? join(root, "Goofs Factory") : join(root, "goofs-factor
 const env = { ...process.env, HOME: root, LOCALAPPDATA: root, USERPROFILE: root, XDG_STATE_HOME: root, XDG_DATA_HOME: root };
 for (const key of ["GOOFS_WORKSPACE", "GOOFS_CURATED_GOOFS", "NODE_PATH"]) delete env[key];
 let exe = resolve(process.argv[2]);
+const checkOverlay = () => execFileSync(exe, ["--check-overlay"], { cwd: root, env, timeout: 60_000, windowsHide: true });
 if (!windows) {
   // Launch AppRun directly so the test owns the process even on runners without FUSE.
   execFileSync(exe, ["--appimage-extract"], { cwd: root, stdio: "ignore", timeout: 60000 });
   exe = join(root, "squashfs-root/AppRun");
+  assert(checkOverlay().toString().trim() === "Overlay check passed", "fresh AppImage renders the probe");
+  assert(!existsSync(join(root, "goofs-factory-beta")), "checking the mounted renderer leaves first launch to the app");
 }
 if (process.env.GOOFS_CHANGELOG) {
   const binary = windows ? exe : join(root, "squashfs-root/usr/bin/goofs-factory");
@@ -43,7 +46,7 @@ try {
   const resources = join(profile, "resources", version);
   if (windows) checkWindowsRuntime(exe, resources);
   else assert(!existsSync(join(resources, "verifier")), "AppImage checker stays outside versioned profile resources");
-  execFileSync(exe, ["--check-overlay"], { cwd: root, env, timeout: 60_000, windowsHide: true });
+  checkOverlay();
   checkPackagedVerifier(windows ? join(resources, "verifier") : join(root, "squashfs-root/usr/share/goofs-factory/verifier"));
   for (const file of ["library.pub", "update.pub", "sidecar.mjs", "goofs/tomato-throw/goof.json"]) {
     assert(existsSync(join(resources, file)), "packaged " + file);

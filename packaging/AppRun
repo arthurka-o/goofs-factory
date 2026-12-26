@@ -17,6 +17,7 @@ fi
 # Rune replays the profile argument on relaunch. Keep the original argument list intact.
 explicit=false
 pending=false
+check_only=false
 for arg in "$@"; do
   if "$pending"; then
     value="$arg"
@@ -26,6 +27,7 @@ for arg in "$@"; do
       --) break ;;
       --profile) pending=true; continue ;;
       --profile=*) value="${arg#--profile=}" ;;
+      --check-overlay) check_only=true; continue ;;
       --version|-V|--help|-h|--apply-update) exec "$BIN" "$@" ;;
       *) continue ;;
     esac
@@ -37,6 +39,9 @@ for arg in "$@"; do
   explicit=true
 done
 if "$pending"; then echo "Missing --profile value" >&2; exit 2; fi
+if ! "$explicit"; then set -- --profile "$PROFILE" "$@"; fi
+# A renderer probe uses the mounted checker and can run alongside first-time staging.
+if "$check_only"; then exec "$BIN" "$@"; fi
 if [ "@CHANNEL@" = beta ]; then mkdir -p "$GOOFS_WORKSPACE"; fi
 RES="$PROFILE/resources/@VERSION@"
 if [ ! -d "$RES" ]; then
@@ -49,5 +54,4 @@ if [ ! -d "$RES" ]; then
   rm -rf "$staged"
   trap - EXIT
 fi
-if "$explicit"; then exec "$BIN" "$@"; fi
-exec "$BIN" --profile "$PROFILE" "$@"
+exec "$BIN" "$@"
