@@ -233,7 +233,7 @@ export default defineGoof<State>({
 });
 `;
 
-const BINGO_ITEM_TEXT = "Two chat suggestions wait until I pick the second for a square, mark it, then reset.";
+const BINGO_ITEM_TEXT = "After two chat suggestions, I pick the second for the on-screen square, press Mark square, then Reset board.";
 const BINGO_GOOF_ID = "pick-a-chat-bingo-square";
 const BINGO_TEST = `export const scenarios = [
   {
@@ -794,6 +794,47 @@ async function caseDraftConflict() {
   } finally { await restarted.close(); }
 }
 
+const manualStep = "Choose Try a situation → Step through to replay the manual controls.";
+
+async function checkDelivery(desktop, behavior, step, outward = false) {
+  await desktop.rpc("ui.start");
+  await desktop.rpc("ui.resize", { width: 1280, height: 800 });
+  await desktop.rpc("ui.click", { target: "Workbench" });
+  const wait = (predicate, label) => waitFor(async () => {
+    const snapshot = await desktop.rpc("ui.snapshot", { waitMs: 80 });
+    return predicate(snapshot) ? snapshot : null;
+  }, { timeout: 15000, label });
+  const ready = await wait(s => s.texts.includes("Your goof is ready") && s.texts.includes("Open goof"), "installed goof");
+  assert(ready.texts.includes(behavior) && ready.texts.includes(step), "delivery pairs the approved rule with its rehearsal step");
+  assertEqual(ready.texts.includes("Requires permission for live use"), outward, "live permission stays distinct");
+  await desktop.rpc("settings.set", { key: "ui.language", value: "ru" });
+  const translated = step === manualStep
+    ? "Выберите «Попробовать ситуацию» → «По шагам», чтобы проверить ручное управление."
+    : "Выберите «+ Событие» → «Баллы канала». Введите название награды и нажмите «Отправить событие».";
+  const ru = await wait(s => s.texts.includes(translated), "Russian rehearsal step");
+  assertEqual(ru.texts.includes("Для работы в эфире нужно разрешение"), outward, "live permission stays distinct in Russian");
+  assert(ru.texts.includes(behavior) && !ru.instances.length, "language changes preserve the approved wording and start nothing");
+  await desktop.rpc("settings.set", { key: "ui.language", value: "en" });
+  await wait(s => s.texts.includes("Open goof"), "return to English");
+  const click = name => desktop.rpc("ui.click", { target: "role:button:" + name });
+  await click("Open goof");
+  await wait(s => s.screen === "Goof Studio" && s.rehearsal && s.texts.includes("Try a situation"), "private runner ready");
+  return { wait, click };
+}
+
+async function caseOutwardDelivery() {
+  const phrase = await import("../../scripts/debug/scenarios/qa/phrase-revision.mjs");
+  await withDesktop(phrase.creation, phrase.agent, async desktop => {
+    const { id } = await desktop.rpc("creation.start", { description: phrase.basePrompt });
+    await waitStage(desktop, id, "awaiting_contract");
+    await desktop.rpc("creation.approve", { jobId: id });
+    const { contract } = await waitStage(desktop, id, "done", 60000);
+    await checkDelivery(desktop, contract.items[0].text, manualStep, true);
+    const practice = await desktop.rpc("ui.snapshot", { waitMs: 120 });
+    assert(!practice.instances.length && !practice.texts.includes("Send example"), "private practice stays off air and hides the game phrase");
+  });
+}
+
 async function caseTwitchAcceptance() {
   const source = `export const scenarios = [
     { id: "item-1", steps: [{ event: { type: "custom", name: "twitch.redemption", payload: { redemptionId: "r1" } },
@@ -835,6 +876,13 @@ async function caseTwitchAcceptance() {
       assert(rounds[1].failures.some(f => f.includes("twitch.events.read")), "live activity needs a grant");
       const saved = JSON.parse(readFileSync(join(desktop.profile, "workspace/goofs/reward-counter/goof.json"), "utf8"));
       assertEqual(saved.description, "Each Twitch redemption raises the score.", "a builder manifest rewrite keeps the card");
+      const { click, wait } = await checkDelivery(desktop, saved.description,
+        "Choose + Event → Channel Points. Enter the reward title, then choose Send event.");
+      await click("+ Event");
+      await click("Channel Points");
+      await desktop.rpc("ui.setInput", { key: "practice.detail", value: "Bonus" });
+      await click("Send event");
+      await wait(s => s.rehearsal?.feedback.includes("Bonus"), "private reward redemption");
     }
   );
 }
@@ -1679,6 +1727,15 @@ async function caseManualBingoControl() {
       assert(manifest.name === "Chat Bingo", "the delivered manifest keeps the generated name");
       assert(readFileSync(join(profile, "workspace", "goofs", BINGO_GOOF_ID, "logic.test.ts"), "utf8") === BINGO_TEST.trim(), "the frozen acceptance test was installed unchanged");
 
+      const { click, wait } = await checkDelivery(desktop, BINGO_ITEM_TEXT, manualStep);
+      await click("Try a situation");
+      await click("Step through");
+      await wait(s => s.rehearsal?.messages === 1 && s.rehearsal.next, "manual scenario starts in rehearsal");
+      await click("Next step");
+      await wait(s => s.rehearsal?.messages === 2 && s.rehearsal.next, "two suggestions ready");
+      await click("Next step");
+      await wait(s => s.rehearsal?.controls.pick === "second" && s.rehearsal.next, "manual pick in rehearsal");
+
       await desktop.rpc("instances.create", { goofId: BINGO_GOOF_ID, id: "bingo-check" });
       await desktop.rpc("instances.start", { instanceId: "bingo-check" });
       const initial = await desktop.rpc("instances.state", { instanceId: "bingo-check" });
@@ -1792,19 +1849,19 @@ async function caseCreationNarrowLayout() {
 
 async function caseRussianDelivery() {
   const name = "Счётчик сообщений";
-  const card = "Каждое сообщение в чате добавляет очко на экране.";
+  const card = "Команда !score в чате добавляет очко на экране.";
   const prompt = "Хочу счётчик сообщений на экране.";
-  const behavior = "Когда зритель пишет в чат, счётчик на экране увеличивается на один.";
+  const behavior = "Когда зритель пишет !score в чат, счётчик на экране увеличивается на один.";
   const contract = contractAnswer([{ text: behavior, outward: false }], name);
   const summary = "Send a message to see the counter increase.";
   const caveat = "The overlay preview is a static capture.";
   await withDesktop(
     {
       interpret: [{ ...contract, cardDescription: card.replace(" в ", "\nв "), viewerOverlay: true, expectPrompt: ["Workbench language: Russian."] }],
-      acceptance: [{ source: TWO_CHAT_TEST }],
+      acceptance: [{ source: TWO_CHAT_TEST.replaceAll(/body: "(hello|yo)"/g, 'body: "!score"') }],
     },
     [{ tool_calls: [
-      { tool: "write_file", path: "logic.ts", content: FIXED_LOGIC },
+      { tool: "write_file", path: "logic.ts", content: FIXED_LOGIC.replace('event.type === "chat"', 'event.type === "chat" && event.message.body === "!score"') },
       { tool: "write_file", path: "view.tsx", content: 'export default function View({ state }: { state: { score: number } }) { return <div style={{ color: "#ffffff" }}>Чат {state.score}</div>; }' },
       { tool: "finish", summary, caveats: [caveat] },
     ] }],
@@ -1828,6 +1885,9 @@ async function caseRussianDelivery() {
       const delivered = await screen("Ваш гуф готов");
       assert(delivered.includes(name) && delivered.includes(behavior) && delivered.includes("Открыть гуф"),
         "delivery keeps the approved Russian wording and the way into Studio");
+      assert(delivered.includes("Отправьте «!score» в чат на репетиции.") &&
+        delivered.some(t => t.includes("После запуска гуфа проверьте размещение оверлея в OBS.")),
+        "delivery explains the verified command and keeps the OBS step");
       assert(!delivered.includes(summary) && !delivered.includes(caveat), "delivery omits technical notes");
       assert(delivered.includes(prompt), "Workbench keeps the original request");
       for (const [target, section] of [["Назад на Главную", "your"], ["Библиотека", "library"]]) {
@@ -1839,6 +1899,13 @@ async function caseRussianDelivery() {
         }, { timeout: 10000, label: target + " card" });
         assert(texts.includes(card) && !texts.includes(prompt), target + " shows the generated card rather than the request");
       }
+      await desktop.rpc("ui.click", { target: "role:button:Открыть " + name });
+      await screen("Отправить пример");
+      await desktop.rpc("ui.click", { target: "role:button:Отправить пример" });
+      await waitFor(async () => {
+        const s = await desktop.rpc("ui.snapshot", { waitMs: 80 });
+        return s.rehearsal?.messages === 1 && s.texts.some(t => t.includes("score: 1")) && !s.instances.length;
+      }, { timeout: 10000, label: "the Russian example triggers the private counter" });
     }
   );
 }
@@ -2019,6 +2086,7 @@ async function caseCreationUi() {
       assert(done.texts.includes("Your goof is ready"), "the creation UI shows the delivered goof");
       assert(done.texts.includes(doneJob.items[0].text) && !done.texts.includes("built the counter"),
         "delivery shows the approved behaviour rather than the builder's notes");
+      assert(done.texts.includes("Viewers won’t see an overlay."), "delivery explains the private result");
       assertEqual(buttons(done, "Open goof").length, 1, "delivery offers a single route into Studio");
       assert(buttons(done, "Back to Dashboard").length === 1, "delivery keeps the return path");
       const namedManifest = JSON.parse(readFileSync(join(desktop.profile, "workspace", "goofs", "chats-raise-the-score", "goof.json"), "utf8"));
@@ -2274,6 +2342,7 @@ export default async function run() {
   await caseBuildRepairAndDeniedTestWrite();
   await caseDraftConflict();
   await caseTwitchAcceptance();
+  await caseOutwardDelivery();
   await caseValidationFeedbackAndMetrics();
   await caseIncompleteBuild();
   await caseStuck();

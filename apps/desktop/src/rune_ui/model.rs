@@ -187,6 +187,7 @@ pub struct GoofRow {
     pub lineage: Option<String>,
     /// Whether the goof renders an overlay; None until a manifest says.
     pub visual: Option<bool>,
+    pub practice_input: Option<crate::instances::rehearsal::PracticeInput>,
     pub example: Option<(String, String)>,
 }
 
@@ -675,6 +676,7 @@ pub fn wire_name<T: serde::Serialize>(value: &T) -> String {
 }
 
 fn goof_row(record: &GoofRecord) -> GoofRow {
+    let (practice_input, example) = crate::instances::rehearsal::practice_examples(record);
     GoofRow {
         grants: record.authoring.permissions.clone(),
         consent_error: None,
@@ -713,7 +715,8 @@ fn goof_row(record: &GoofRecord) -> GoofRow {
             .as_ref()
             .map(|lineage| format!("{} from {}", lineage.kind, lineage.parent_id)),
         visual: goof_visual(record),
-        example: crate::instances::rehearsal::chat_example(record),
+        practice_input,
+        example,
     }
 }
 

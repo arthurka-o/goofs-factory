@@ -443,7 +443,35 @@ fn scenarios(record: &GoofRecord) -> Vec<Scenario> {
     read().unwrap_or_default()
 }
 
-pub fn chat_example(record: &GoofRecord) -> Option<(String, String)> {
+#[derive(Clone, Copy, Debug)]
+pub enum PracticeInput {
+    Chat,
+    Reward,
+    Control,
+    Situation,
+}
+
+pub fn practice_examples(record: &GoofRecord) -> (Option<PracticeInput>, Option<(String, String)>) {
+    let cases = scenarios(record);
+    let first = cases
+        .iter()
+        .find(|case| !case.steps.is_empty())
+        .map(|case| {
+            let events = || case.steps.iter().filter_map(|step| step.event.as_ref());
+            if events().any(|e| e["type"] == "control") {
+                PracticeInput::Control
+            } else if events().any(|e| e["type"] == "custom" && e["name"] == "twitch.redemption") {
+                PracticeInput::Reward
+            } else if events().any(|e| e["type"] == "chat") {
+                PracticeInput::Chat
+            } else {
+                PracticeInput::Situation
+            }
+        });
+    (first, chat_example(record, cases))
+}
+
+fn chat_example(record: &GoofRecord, cases: Vec<Scenario>) -> Option<(String, String)> {
     if record
         .authoring
         .permissions
@@ -452,7 +480,7 @@ pub fn chat_example(record: &GoofRecord) -> Option<(String, String)> {
     {
         return None;
     }
-    for case in scenarios(record) {
+    for case in cases {
         for step in &case.steps {
             let Some(event) = &step.event else { continue };
             if event["type"] == "chat" {

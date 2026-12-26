@@ -6,7 +6,7 @@ use crate::rune_ui::widgets::text;
 use rune::{El, col, el, row};
 use serde_json::Value;
 
-use crate::rune_ui::model::CreationRow;
+use crate::rune_ui::model::{CreationRow, GoofRow};
 use crate::rune_ui::screens::Screen;
 use crate::rune_ui::theme::{H1, H3, MD, Pal, ROW_RADIUS, Tone, UI_SMALL};
 use crate::rune_ui::widgets::{
@@ -481,6 +481,31 @@ fn warning(pal: &Pal, message: &str) -> El {
         .min_w(0.0)
 }
 
+fn practice_step(job: &CreationRow, goof: &GoofRow) -> Option<String> {
+    use crate::instances::rehearsal::PracticeInput;
+
+    if goof.stale || job.result_text("version") != Some(goof.version.as_str()) {
+        return None;
+    }
+    Some(match (goof.practice_input?, &goof.example) {
+        (PracticeInput::Reward, _) => {
+            tr("Choose + Event → Channel Points. Enter the reward title, then choose Send event.")
+                .into()
+        }
+        (PracticeInput::Control, _) => {
+            tr("Choose Try a situation → Step through to replay the manual controls.").into()
+        }
+        (PracticeInput::Chat, Some((_, example)))
+            if job
+                .active_items()
+                .any(|i| i.text.contains(example.as_str())) =>
+        {
+            message("Send “{example}” in the rehearsal chat.", &[example])
+        }
+        _ => tr("Choose Try a situation → Play to see the result.").into(),
+    })
+}
+
 fn delivered_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let hint = if job.viewer_overlay == Some(true) {
         tr(
@@ -490,12 +515,13 @@ fn delivered_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         tr("Installed. Choose Rehearse in Studio to try it privately.")
     };
     let mut out = titled_card(pal, tr("Your goof is ready"), Some(hint));
-    // The streamer approved this wording. Builder notes describe implementation and verification.
-    if let Some(item) = job
-        .active_items()
-        .find(|item| job.mode != "revise" || change_marker(job, &item.id).is_some())
-    {
-        out = out.child(prose(pal, &item.text));
+    let goof = state
+        .snapshot
+        .goofs
+        .iter()
+        .find(|g| Some(&g.id) == job.goof_id.as_ref());
+    if let Some(step) = goof.and_then(|g| practice_step(job, g)) {
+        out = out.child(prose(pal, &step));
     }
     let mut actions = row()
         .w_full()
@@ -503,7 +529,8 @@ fn delivered_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         .gap(8.0)
         .items_center()
         .flex_wrap();
-    if let Some(goof_id) = super::workbench::installed_id(state, job.goof_id.as_deref()) {
+    if let Some(goof) = goof {
+        let goof_id = goof.id.clone();
         actions = actions
             .child(button(pal, tr("Open goof")).on_press(move |s: &mut Ui| s.open_goof(&goof_id)));
     }
@@ -511,7 +538,33 @@ fn delivered_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         neutral_button(pal, tr("Back to Dashboard"))
             .on_press(move |s: &mut Ui| s.goto(Screen::Dashboard)),
     );
-    out.child(actions)
+    out = out.child(actions).child(divider(pal));
+    if let Some(visual) = job.viewer_overlay {
+        out = if visual {
+            out.child(row().child(badge(pal, tr("Viewer overlay"), Tone::Info)))
+        } else {
+            out.child(prose(pal, tr("Viewers won’t see an overlay.")))
+        };
+    }
+    for outward in [false, true] {
+        let mut items = job
+            .active_items()
+            .filter(|item| item.outward == outward)
+            .peekable();
+        if items.peek().is_none() {
+            continue;
+        }
+        let title = if outward {
+            tr("Requires permission for live use")
+        } else {
+            tr("What happens")
+        };
+        out = out.child(text(title).font(H3).color(pal.text).w_full().wrap());
+        for item in items {
+            out = out.child(prose(pal, &item.text));
+        }
+    }
+    out
 }
 
 pub fn outcome_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
