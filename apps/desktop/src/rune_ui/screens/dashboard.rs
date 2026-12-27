@@ -1,8 +1,10 @@
 //! The dashboard: the workspace landing page.
 
+use std::sync::LazyLock;
+
 use crate::rune_ui::i18n::{message, tr};
 use crate::rune_ui::widgets::{button_state, neutral_button, text, text_area};
-use rune::{El, Icon, Key, TextStyle, col, el, row};
+use rune::{El, Key, Pixels, TextStyle, col, el, row};
 
 use crate::rune_ui::cards::{self, CONTENT_MAX_W, CardData, GRID_GAP, PAGE_PAD_X};
 use crate::rune_ui::model::MAX_GOOFS;
@@ -11,7 +13,16 @@ use crate::rune_ui::{Layout, Ui};
 
 const HERO_TITLE: TextStyle = TextStyle::new(22.0, 650.0).lh(28.0).tracking(-0.5);
 
-static TURTLE: Icon = Icon::svg("turtle", include_str!("../../../../../assets/turtle.svg"));
+fn turtle(size: f32) -> El {
+    static ICON: LazyLock<Pixels> = LazyLock::new(|| {
+        let image = rune::image::png_rgba8(crate::rune_ui::APP_ICON).expect("bundled app icon");
+        let (w, h) = image.dimensions();
+        Pixels::from_rgba(w, h, image.into_raw())
+    });
+    el().size(size, size)
+        .pixels_fit(&ICON, rune::SurfaceFit::Fit)
+        .a11y_hidden()
+}
 
 /// The dashboard of the workspace.
 pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
@@ -96,7 +107,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
             .w_full()
             .min_w(0.0)
             .gap(14.0)
-            .child(rune::icon(&TURTLE, 84.0).a11y_hidden())
+            .child(turtle(84.0))
             .child(greeting.w_full())
     } else {
         row()
@@ -105,7 +116,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
             .min_w(0.0)
             .gap(20.0)
             .items_center()
-            .child(rune::icon(&TURTLE, 104.0).shrink().a11y_hidden())
+            .child(turtle(104.0).shrink())
             .child(greeting.grow(1.0).min_w(0.0))
     };
 

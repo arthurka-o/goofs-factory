@@ -17,7 +17,14 @@ let exe = resolve(process.argv[2]);
 if (!windows) {
   // Launch AppRun directly so the test owns the process even on runners without FUSE.
   execFileSync(exe, ["--appimage-extract"], { cwd: root, stdio: "ignore", timeout: 60000 });
-  exe = join(root, "squashfs-root/AppRun");
+  const app = join(root, "squashfs-root");
+  exe = join(app, "AppRun");
+  for (const size of [16, 24, 32, 48, 64, 128, 256, 1024]) {
+    const icon = readFileSync(join(app, `usr/share/icons/hicolor/${size}x${size}/apps/goofs-factory.png`));
+    assert(icon.readUInt32BE(16) === size && icon.readUInt32BE(20) === size, `${size}px launcher icon`);
+    assert(icon.equals(readFileSync(new URL(`../assets/icons/${size}.png`, import.meta.url))), `${size}px artwork`);
+    if (size === 256) assert(icon.equals(readFileSync(join(app, "goofs-factory.png"))), "AppImage icon");
+  }
 }
 if (process.env.GOOFS_CHANGELOG) {
   const binary = windows ? exe : join(root, "squashfs-root/usr/bin/goofs-factory");

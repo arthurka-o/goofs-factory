@@ -44,6 +44,7 @@ pub use theme::Pal;
 
 /// The size of the window the app opens with.
 const WINDOW: (f32, f32) = (1280.0, 800.0);
+const APP_ICON: &[u8] = include_bytes!("../../../../assets/icons/256.png");
 
 /// Breakpoint below which the sidebar collapses into a top navigation strip.
 pub const NARROW_WIDTH: f32 = 760.0;
@@ -1381,6 +1382,12 @@ pub async fn run_native(state: AppState, args: Vec<String>) -> Result<()> {
         on_key: Some(on_key),
         ..AppSpec::without_init("Goofs Factory", WINDOW, view)
     };
+    #[cfg(windows)]
+    rune::set_app_icon_resource(1);
+    #[cfg(not(windows))]
+    if let Err(error) = rune::set_app_icon(APP_ICON) {
+        tracing::warn!(%error, "could not set the window icon");
+    }
     let app = App::new(spec)
         .init(|| state)
         .on_frame_encoded(move |frame| {
