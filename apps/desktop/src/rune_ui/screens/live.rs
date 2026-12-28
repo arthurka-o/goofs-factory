@@ -3,6 +3,7 @@ use super::{
     Sheet, activity, setup,
     studio::{self, Split},
 };
+use crate::desktop::placement::PlacementState;
 use crate::integrations::twitch::{TwitchEventKind, scopes_for_binding};
 use crate::rune_ui::{
     Command, Layout, PanelTarget, SettingsPage, Ui, Workspace,
@@ -172,9 +173,10 @@ impl<'a> Requirements<'a> {
         }
     }
 
-    pub(super) fn visual(&self) -> bool {
+    pub(super) fn uses_overlay(&self) -> bool {
         self.access()
             .map_or(self.goof.visual != Some(false), |a| a.visual)
+            || self.has_action(|name| matches!(name, "audio.play" | "tts.speak"))
     }
 }
 
@@ -353,6 +355,64 @@ impl Checks<'_> {
             .child(rule(p))
     }
 
+    fn overlay(&self, run: &InstanceRow) -> El {
+        let p = self.p;
+        let id = run.id.clone();
+        let placed = &run.placement;
+        let open = move |s: &mut Ui| placement::open(s, id.clone());
+        match &placed.state {
+            PlacementState::Unplaced => self.line(
+                Glyph::Alert,
+                p.warning_fg,
+                tr("OBS overlay"),
+                if run.access.as_ref().is_some_and(|a| !a.visual) {
+                    tr("Viewers hear this goof through an OBS Browser Source.")
+                } else {
+                    tr("Add this goof to a scene so viewers can see it.")
+                },
+                Some(surface::primary(p, tr("Place overlay"), true).on_press(open)),
+            ),
+            PlacementState::Unverified(reason) => self.line(
+                Glyph::Alert,
+                p.warning_fg,
+                tr("Check scene in OBS"),
+                &reason.as_ref().map_or_else(
+                    || tr("Check for an existing Browser Source before adding one.").to_owned(),
+                    |cause| {
+                        message(
+                            "Tracking stopped. {} Check the browser source in OBS.",
+                            &[&tr(cause)],
+                        )
+                    },
+                ),
+                Some(link(p, tr("Overlay setup")).on_press(|s: &mut Ui| {
+                    s.studio_sheet = Some(Sheet::Manual);
+                })),
+            ),
+            PlacementState::Following => {
+                let id = run.id.clone();
+                self.line(
+                    Glyph::Select,
+                    p.success_fg,
+                    &message("Placed in {}", &[&placed.scene]),
+                    &placement::target(placed),
+                    Some(
+                        link(p, tr("Stop following"))
+                            .help(tr("Stopping tracking leaves the Browser Source in OBS."))
+                            .on_press(move |s: &mut Ui| placement::stop(s, id.clone())),
+                    ),
+                )
+            }
+            PlacementState::Failed(reason) => self.line(
+                Glyph::Alert,
+                p.danger_fg,
+                tr("Couldn’t add overlay"),
+                tr(reason),
+                Some(surface::secondary(p, tr("Try again"), Some(Glyph::Rotate)).on_press(open)),
+            ),
+        }
+    }
+
     fn connections(&self, s: &Ui, g: &GoofRow, live: Option<&InstanceRow>) -> El {
         let p = self.p;
         let services = &s.snapshot.integrations;
@@ -425,7 +485,7 @@ impl Checks<'_> {
         let settings = |label: &str, page| {
             Some(link(p, label).on_press(move |s: &mut Ui| s.goto_settings(page)))
         };
-        let overlay = requirements.visual() || live.is_some_and(|i| i.placement.following);
+        let overlay = requirements.uses_overlay();
         if overlay || requirements.needs("obs") {
             let online = services.obs.online;
             let (icon, color, title) = if online {
@@ -464,44 +524,8 @@ impl Checks<'_> {
             };
             out = out.child(self.line(icon, color, title, hint, action));
         }
-        if overlay {
-            let (icon, color, hint, action) = if let Some(i) = live {
-                let id = i.id.clone();
-                let placed = &i.placement;
-                if placed.following {
-                    (
-                        Glyph::Select,
-                        p.success_fg,
-                        format!("{} · {}", placed.scene, placement::target(placed)),
-                        link(p, tr("Stop following"))
-                            .help(tr("Stopping tracking leaves the Browser Source in OBS."))
-                            .on_press(move |s: &mut Ui| placement::stop(s, id.clone())),
-                    )
-                } else {
-                    let hint = if placed.status.starts_with("Tracking stopped") {
-                        placed.status.clone()
-                    } else {
-                        tr("Not placed by Goofs Factory.").into()
-                    };
-                    (
-                        Glyph::Monitor,
-                        p.icon_base,
-                        hint,
-                        link(p, tr("Place overlay"))
-                            .child(glyph(Glyph::Arrow, 14., p.text_accent))
-                            .on_press(move |s: &mut Ui| placement::open(s, id.clone())),
-                    )
-                }
-            } else {
-                (
-                    Glyph::Monitor,
-                    p.icon_base,
-                    tr("Add it to OBS after starting.").into(),
-                    link(p, tr("How to place it"))
-                        .on_press(|s: &mut Ui| s.studio_sheet = Some(Sheet::PlacementHelp)),
-                )
-            };
-            out = out.child(self.line(icon, color, tr("OBS overlay"), &hint, Some(action)));
+        if overlay && let Some(run) = live {
+            out = out.child(self.overlay(run));
         }
         if requirements.needs("tts") && !services.tts_ready() {
             out = out.child(self.line(

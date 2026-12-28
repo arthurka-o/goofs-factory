@@ -89,15 +89,25 @@ pub(super) fn setup_menu_open(s: &Ui) -> bool {
     s.screen == Screen::Studio && s.workspace == super::Workspace::Configure && setup::menu_open(s)
 }
 
-pub(super) fn run_status(state: &Ui, i: &super::model::InstanceRow) -> (&'static str, bool) {
-    let Some(goof) = i
+fn run_requirements<'a>(
+    state: &'a Ui,
+    i: &'a super::model::InstanceRow,
+) -> Option<live::Requirements<'a>> {
+    let goof = i
         .live_only
         .as_deref()
-        .or_else(|| state.snapshot.library_goof(&i.goof_id))
-    else {
+        .or_else(|| state.snapshot.library_goof(&i.goof_id))?;
+    Some(live::Requirements::new(goof, Some(i)))
+}
+
+pub(super) fn uses_overlay(state: &Ui, i: &super::model::InstanceRow) -> bool {
+    run_requirements(state, i).is_some_and(|requirements| requirements.uses_overlay())
+}
+
+pub(super) fn run_status(state: &Ui, i: &super::model::InstanceRow) -> (&'static str, bool) {
+    let Some(requirements) = run_requirements(state, i) else {
         return (tr("Running"), false);
     };
-    let requirements = live::Requirements::new(goof, Some(i));
     let check = requirements.twitch_check(state);
     if check.manual_only {
         return (tr("Manual only"), true);
@@ -105,7 +115,7 @@ pub(super) fn run_status(state: &Ui, i: &super::model::InstanceRow) -> (&'static
     if let Some(warning) = check.warning {
         return (warning.title(), true);
     }
-    if requirements.visual() && !i.placement.following {
+    if requirements.uses_overlay() && !i.placement.following() {
         return (tr("Check OBS placement"), true);
     }
     if check.required {

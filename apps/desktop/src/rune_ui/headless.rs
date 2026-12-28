@@ -653,7 +653,7 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
                 "sources": instance.placement.sources,
                 "preview": instance.placement.preview,
                 "status": instance.placement.status,
-                "following": instance.placement.following,
+                "following": instance.placement.following(),
             },
         })).collect::<Vec<_>>(),
         "curated": ui.snapshot.curated.iter().map(|row| row.id.clone()).collect::<Vec<_>>(),

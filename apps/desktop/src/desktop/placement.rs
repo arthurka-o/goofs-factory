@@ -12,6 +12,15 @@ use super::{
 use crate::goofs::error::{GoofError, GoofResult};
 
 #[derive(Debug, Clone, Default)]
+pub enum PlacementState {
+    #[default]
+    Unplaced,
+    Unverified(Option<String>),
+    Following,
+    Failed(String),
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct PlacementView {
     pub instance_id: String,
     pub scenes: Vec<String>,
@@ -22,7 +31,13 @@ pub struct PlacementView {
     pub region: [f32; 4],
     pub selected: Option<i64>,
     pub status: String,
-    pub following: bool,
+    pub state: PlacementState,
+}
+
+impl PlacementView {
+    pub fn following(&self) -> bool {
+        matches!(self.state, PlacementState::Following)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -37,6 +52,7 @@ pub enum PlacementAction {
         region: [f32; 4],
     },
     Stop,
+    CopiedUrl,
 }
 
 #[derive(Clone, Default)]
@@ -244,14 +260,36 @@ impl ObsRuntime {
         action: PlacementAction,
     ) -> GoofResult<()> {
         if matches!(action, PlacementAction::Stop) {
-            self.clear_placement(id);
+            let mut placements = self.placements.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(slot) = placements.get_mut(id) {
+                *slot = Placement::default();
+                slot.view.state = PlacementState::Unverified(None);
+            }
             return Ok(());
         }
+        let adding = matches!(action, PlacementAction::Add { .. });
+        let result = self.place(id, action);
+        if adding && let Err(err) = &result {
+            let mut placements = self.placements.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(slot) = placements.get_mut(id).filter(|p| !p.view.following()) {
+                slot.view.state = PlacementState::Failed(err.message.to_string());
+            }
+        }
+        result
+    }
+
+    fn place(self: &Arc<Self>, id: &str, action: PlacementAction) -> GoofResult<()> {
         let url = self.placement_url(id)?;
         let mut p = {
             let mut placements = self.placements.lock().unwrap_or_else(|e| e.into_inner());
             let current = placements.entry(id.to_owned()).or_default();
-            if current.view.following {
+            if matches!(action, PlacementAction::CopiedUrl) {
+                if !current.view.following() {
+                    current.view.state = PlacementState::Unverified(None);
+                }
+                return Ok(());
+            }
+            if current.view.following() {
                 return Err(error("Stop following before changing the source."));
             }
             // Invalidate the previous preview before any fallible OBS read.
@@ -429,7 +467,7 @@ impl ObsRuntime {
                 };
                 let browser = link.attach(self, &items, &name)?;
                 let rect = link.sync(self, &browser, true)?;
-                p.view.following = true;
+                p.view.state = PlacementState::Following;
                 if let Some(target) = &link.target {
                     p.view.status = format!("Following {} in {}.", target.name, link.scene);
                 } else {
@@ -440,7 +478,7 @@ impl ObsRuntime {
                 }
                 follow = Some((link, browser));
             }
-            PlacementAction::Stop => unreachable!(),
+            PlacementAction::Stop | PlacementAction::CopiedUrl => unreachable!(),
         }
         {
             let mut placements = self.placements.lock().unwrap_or_else(|e| e.into_inner());
@@ -481,21 +519,12 @@ impl ObsRuntime {
                                 }
                             }
                             Err(err) => {
-                                current.view.following = false;
+                                current.view.state =
+                                    PlacementState::Unverified(Some(err.message.to_string()));
                                 current.view.preview = None;
                                 current.view.selected = None;
                                 current.target = None;
-                                current.view.status = if link.target.is_some() {
-                                    format!(
-                                        "Tracking stopped. {} Check the browser source in OBS.",
-                                        err.message
-                                    )
-                                } else {
-                                    format!(
-                                        "Tracking stopped for the whole scene. {} Check the browser source in OBS.",
-                                        err.message
-                                    )
-                                };
+                                current.view.status = err.message.to_string();
                                 return;
                             }
                         }
