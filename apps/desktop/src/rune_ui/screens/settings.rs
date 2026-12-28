@@ -881,8 +881,9 @@ fn updates_card(state: &Ui, pal: &Pal) -> El {
         ),
         Status::Installing => tr("Installing update…").to_owned(),
         Status::Retry => tr("Update failed.").to_owned(),
-        Status::RestartRequired => tr("Restart Goofs Factory.").to_owned(),
-        Status::ManualUpdate => tr("Update Goofs Factory manually.").to_owned(),
+        Status::RestartRequired => tr("Update failed. Restart Goofs Factory.").to_owned(),
+        Status::ManualUpdate => tr("Update failed. Update Goofs Factory manually.").to_owned(),
+        Status::Installed => tr("Restart Goofs Factory.").to_owned(),
     };
     let mut out = titled_card(pal, tr("Updates"), Some(&detail))
         .child(version_row(pal, crate::build_info::VERSION));

@@ -14,6 +14,7 @@ pub enum Status {
     Downloading,
     Ready(String),
     Installing,
+    Installed,
     Retry,
     RestartRequired,
     ManualUpdate,
@@ -107,7 +108,7 @@ pub fn start(profile: &Path) {
                         let mut status = state();
                         if matches!(
                             *status,
-                            Status::Ready(_) | Status::Installing | Status::RestartRequired
+                            Status::Ready(_) | Status::Installing | Status::Installed
                         ) {
                             last = std::time::SystemTime::now();
                             continue;
@@ -154,7 +155,7 @@ fn stage(platform: &dyn Platform) -> Result<Status, Failure> {
     })?;
     let version = match offer {
         Some(Target::Restart(version)) => version,
-        Some(Target::Installed(_)) => return Ok(Status::RestartRequired),
+        Some(Target::Installed(_)) => return Ok(Status::Installed),
         Some(Target::External { .. }) => return Ok(Status::ManualUpdate),
         None => return Ok(Status::Current),
     };

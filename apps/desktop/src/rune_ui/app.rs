@@ -629,7 +629,7 @@ fn update_footer(state: &Ui, pal: &Pal) -> El {
         Status::Checking => tr("Checking…"),
         Status::Downloading => tr("Downloading…"),
         Status::Installing => tr("Installing…"),
-        Status::RestartRequired => tr("Restart required"),
+        Status::Installed | Status::RestartRequired => tr("Restart required"),
         Status::Retry => tr("Retry update"),
         Status::ManualUpdate => tr("Manual update"),
         Status::Ready(next) => {
@@ -667,6 +667,15 @@ fn update_footer(state: &Ui, pal: &Pal) -> El {
                 crate::updater::check();
                 s.goto_settings(SettingsPage::Updates);
             });
+    }
+    if matches!(
+        status,
+        Status::Retry | Status::RestartRequired | Status::ManualUpdate
+    ) {
+        return col()
+            .w_full()
+            .child(text(tr("Update failed.")).font(UI_SMALL).color(pal.text))
+            .child(line);
     }
     line
 }

@@ -111,7 +111,7 @@ async function exercise() {
   const x = (...args) => command("xdotool", args, env);
   const openUpdates = async () => {
     const win = await waitFor(() => x("search", "--onlyvisible", "--name", "Goofs Factory"), { label: "visible Rune window" });
-    x("windowfocus", win.split("\n")[0], "mousemove", "1236", "29", "click", "1");
+    x("windowfocus", win.split("\n")[0], "key", "ctrl+comma");
     await delay(400);
     x("mousemove", "120", "434", "click", "1");
     await delay(400);
