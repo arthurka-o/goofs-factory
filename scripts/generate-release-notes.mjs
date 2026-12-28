@@ -22,7 +22,10 @@ function plain(text) {
 export function change(pr) {
   const body = pr.body ?? "";
   const section = (body.split(/^##[ \t]+What changed[ \t]*\r?$/im)[1] ?? body).split(/^##[ \t]/m)[0];
-  return { pr: pr.number, title: plain(pr.title).slice(0, 150), description: plain(section).slice(0, 900) };
+  return {
+    pr: pr.number, title: plain(pr.title).slice(0, 150), description: plain(section).slice(0, 900),
+    minor: pr.labels?.some(label => label.name === "minor-fix") ?? false,
+  };
 }
 
 async function generate(batch, token) {
@@ -34,7 +37,7 @@ async function generate(batch, token) {
       requestId, idempotencyKey: requestId, operation: "llm.complete", model: "default", maxTokens: 4096,
       input: { _tag: "llm.complete", messages: [
         { role: "system", content: system },
-        { role: "user", content: JSON.stringify(batch) },
+        { role: "user", content: JSON.stringify(batch, ["pr", "title", "description"]) },
       ] },
     }),
   });
@@ -72,21 +75,33 @@ function decision(version, pr, results) {
 
 export async function collect(version, history, prs, translate) {
   validate(history);
-  const entries = [];
+  let entries = [];
+  const minor = new Set();
   for (let i = 0; i < prs.length; i += 10) {
     const batch = prs.slice(i, i + 10);
     const results = await translate(batch);
     const decisions = batch.map(({ pr }) => decision(version, pr, results));
     const retry = batch.filter((_, index) => decisions[index] === undefined);
     const repaired = retry.length ? await translate(retry).catch(() => []) : [];
-    for (const [index, { pr }] of batch.entries()) {
+    for (const [index, { pr, minor: marked }] of batch.entries()) {
       const entry = decisions[index] === undefined ? decision(version, pr, repaired) : decisions[index];
       if (entry === undefined) {
         console.warn(`::warning::Omitting invalid bilingual summary for PR #${pr} after retry. See the GitHub changelog.`);
       } else if (entry) {
         entries.push(entry);
+        if (marked && entry.kind === "fixed") minor.add(entry);
       }
     }
+  }
+  if (minor.size > 1) {
+    // Keep a contributing PR's ID for the desktop's seen list.
+    const [first] = minor;
+    entries = entries.filter(entry => !minor.has(entry));
+    entries.push({
+      id: first.id, version, kind: "fixed", grouped: true,
+      en: { title: "Other bug fixes", body: "See the full list of changes on GitHub." },
+      ru: { title: "Другие исправления", body: "Полный список изменений доступен на GitHub." },
+    });
   }
   const all = [...entries, ...history];
   validate(all);

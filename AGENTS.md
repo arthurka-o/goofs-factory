@@ -15,6 +15,9 @@ Implement only the scope of the current task.
   evidence instead and say why screenshots don't apply.
 - Start each PR's “What changed” with the tester-visible effect in plain language.
   `scripts/generate-release-notes.mjs` uses that section and the PR title to write both translations.
+- Apply the GitHub label `minor-fix` only when every visible change is a small fix that
+  requires no action from the streamer. Leave important, mixed or uncertain PRs unlabelled
+  so they keep their own entry.
 - Send Arthur the PR link, address feedback in the same PR and leave the merge to him.
 
 ## Working here

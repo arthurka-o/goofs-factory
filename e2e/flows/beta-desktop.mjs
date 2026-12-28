@@ -180,10 +180,13 @@ export default async function run() {
     const prs = [
       change({ number: 103, title: "ci: cache build tools" }),
       change({ number: 102, title: "feat: show release notes", body: "## What changed\nCatch up on updates.\n## Verification\nTest details" }),
+      change({ number: 105, title: "Fix button spacing", labels: [{ name: "minor-fix" }] }),
+      change({ number: 104, title: "Fix a typo", labels: [{ name: "minor-fix" }] }),
     ];
-    const notes = await collect("0.3.7", fixture.slice(1), prs, async batch => {
+    const notes = await collect("0.3.7", fixture.slice(2), prs, async batch => {
       assertEqual(batch[1].description, "Catch up on updates.", "send only the PR summary");
-      return [{ pr: 103, kind: "internal" }, { pr: 102, ...fixture[0] }];
+      return [{ pr: 103, kind: "internal" }, { pr: 102, ...fixture[0] },
+        ...[105, 104].map(pr => ({ pr, ...fixture[0], kind: "fixed" }))];
     });
     assertEqual(notes, fixture, "packaged history includes translated changes and skips internal PRs");
     const dialog = s => s.elements.some(e => e.key === "changelog-dialog");
@@ -303,8 +306,13 @@ export default async function run() {
     env.GOOFS_OBS_RUNNING = "0";
     await start();
     const update = await screen("Russian release notes", dialog);
+    const checkOrder = (snapshot, lang) => {
+      const titles = [notes[0], notes[2], notes[1]].map(note => note[lang].title);
+      assertEqual(snapshot.texts.filter(text => titles.includes(text)), titles, "one group after all individual changes");
+    };
+    checkOrder(update, "ru");
     assert(update.account.connected && update.texts.includes("Что нового") &&
-      notes.slice(0, 2).every(entry => update.texts.includes(entry.ru.title) && update.texts.includes(entry.ru.body)),
+      notes.every(entry => update.texts.includes(entry.ru.title) && update.texts.includes(entry.ru.body)),
     "skipped updates show new and older notes in the saved language");
     await desktop.rpc("ui.key", { key: "Escape" });
     await screen("dismissed notes", s => !dialog(s));
@@ -315,7 +323,8 @@ export default async function run() {
     await general();
     await click("What’s new");
     const history = await screen("reopened notes", dialog);
-    assert(history.texts.includes(notes[0].en.title) && history.texts.includes(notes[0].en.body),
+    checkOrder(history, "en");
+    assert(notes.slice(0, 2).every(entry => history.texts.includes(entry.en.title) && history.texts.includes(entry.en.body)),
       "General settings reopens notes in English");
     await click("Done");
     await screen("back to General", s => !dialog(s) && s.texts.includes("Language"));
