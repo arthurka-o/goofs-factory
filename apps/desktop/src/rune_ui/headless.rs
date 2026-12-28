@@ -5,7 +5,7 @@ use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rune::{App, AppSpec, Env, Key, KeyEvent, Runtime};
+use rune::{App, ChromeInsets, Env, Key, KeyEvent, Runtime};
 use serde_json::{Value, json};
 
 use crate::core::AppState;
@@ -41,6 +41,7 @@ enum Request {
     Resize {
         width: f32,
         height: f32,
+        chrome: ChromeInsets,
         reply: Sender<Result<Value, String>>,
     },
     SetInput {
@@ -93,10 +94,11 @@ impl HeadlessHandle {
     }
 
     /// Resizes the headless viewport and returns the settled snapshot.
-    pub fn resize(&self, width: f32, height: f32) -> Result<Value, String> {
+    fn resize(&self, width: f32, height: f32, chrome: ChromeInsets) -> Result<Value, String> {
         self.request(|reply| Request::Resize {
             width,
             height,
+            chrome,
             reply,
         })
     }
@@ -134,12 +136,13 @@ pub fn start(
             let language = ctx.language();
             let bridge = Bridge::start(&runtime, state, ctx);
             let initial = Ui::new(bridge, language);
-            let spec = AppSpec {
-                setup: Some(super::setup),
-                poll: Some(super::poll),
-                on_key: Some(super::on_key),
-                ..AppSpec::without_init("Goofs Factory", WINDOW, super::view)
-            };
+            if super::capture_preview() {
+                initial
+                    .preview
+                    .visible
+                    .store(true, std::sync::atomic::Ordering::Release);
+            }
+            let spec = super::spec();
             let app = App::new(spec).init(|| initial).tab_visits_controls(true);
             let mut rt = app.headless_runtime(WINDOW, Env::new(true, 1.0));
             rt.frame(0.0);
@@ -182,15 +185,23 @@ pub fn start(
                     Ok(Request::Resize {
                         width,
                         height,
+                        chrome,
                         reply,
                     }) => {
-                        let outcome = resize_viewport(&mut rt, width, height);
+                        let outcome = resize_viewport(&mut rt, width, height, chrome);
                         let _ = reply.send(outcome);
                     }
                     Ok(Request::SetInput { key, value, reply }) => {
                         rt.update(|state, _| {
                             if key == "composer" || key == "studio.change" {
-                                state.composer.text = value;
+                                if let Some(id) = state
+                                    .workbench_selected
+                                    .as_deref()
+                                    .and_then(|k| k.strip_prefix("changes:"))
+                                {
+                                    let field = Ui::change_key(id);
+                                    *state.input_mut(&field) = rune::TextEdit::new(value);
+                                }
                             } else if key == "dashboard.prompt" || key == "dashboard_prompt" {
                                 state.dashboard_prompt.text = value;
                             } else if key == "palette" || key == "palette.query" {
@@ -264,6 +275,34 @@ fn field_ink(rt: &mut Runtime<Ui>, key: &str) -> Result<Value, String> {
         .ok_or_else(|| format!("no measurable text in {key}"))
 }
 
+fn preview_frame(rt: &mut Runtime<Ui>) -> Option<Value> {
+    if !super::capture_preview()
+        || rt.state.workspace != super::Workspace::Rehearse
+        || rt.state.screen != super::Screen::Studio
+    {
+        return None;
+    }
+    let rehearsal = rt.state.snapshot.rehearsal.as_ref().filter(|r| r.visual)?;
+    let status = rt.state.preview.status(&rehearsal.id);
+    let mut frame = json!({"status":format!("{status:?}")});
+    if status == super::preview::Status::Ready
+        && let Ok(pixels) = rt.capture_subtree_pixels("rehearsal-overlay")
+    {
+        pixels.with_rgba(|w, h, bytes| {
+            let count = bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px| px[3] > 0)
+                .count();
+            frame["width"] = w.into();
+            frame["height"] = h.into();
+            frame["visiblePixels"] = count.into();
+        });
+    }
+    Some(frame)
+}
+
 fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
     let deadline = Instant::now() + Duration::from_millis(wait_ms.min(2000));
     loop {
@@ -277,6 +316,7 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
         rt.state.snapshot.integrations.twitch.user_code.as_deref() == Some(&*copy)
     });
     let shell = rt.take_shell_request().map(|shell| format!("{shell:?}"));
+    let preview = preview_frame(rt);
     let (viewport_width, viewport_height) = rt.window_viewport();
     let elements = rt.elements();
     let max_right = elements
@@ -353,7 +393,8 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
                 && element.rect[3] > 0.0
                 && element.test_id.as_deref() != Some("secure-field")
         })
-        .take(400)
+        // A full activity feed has 40 rows. Keep its newest entries and the controls below it inspectable.
+        .take(1024)
         .map(|(index, element)| {
             json!({
                 "index": index,
@@ -510,6 +551,7 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
     pending.sort();
     let texts: Vec<String> = elements
         .iter()
+        .filter(|element| !element.exiting && element.test_id.as_deref() != Some("secure-field"))
         .filter_map(|element| element.text.clone().or_else(|| element.label.clone()))
         .filter(|text| !text.trim().is_empty())
         .take(300)
@@ -633,8 +675,12 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
             "email": ui.snapshot.integrations.server.email,
         },
         "rehearsal": ui.snapshot.rehearsal,
+        "inlinePreview": preview,
+        "previewHelpers": super::preview::helper_pids(),
+        "workspace":format!("{:?}",ui.workspace),
         "obsConnected": ui.snapshot.integrations.obs.online,
         "twitchConnected": ui.snapshot.integrations.twitch.connected,
+        "twitchScopes": ui.snapshot.integrations.twitch.scopes,
         "updateReady": matches!(ui.snapshot.update, crate::updater::Status::Ready(_)),
         "texts": texts,
         "elements": element_rows,
@@ -732,11 +778,20 @@ fn press_key(rt: &mut Runtime<Ui>, key: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn resize_viewport(rt: &mut Runtime<Ui>, width: f32, height: f32) -> Result<Value, String> {
+fn resize_viewport(
+    rt: &mut Runtime<Ui>,
+    width: f32,
+    height: f32,
+    chrome: ChromeInsets,
+) -> Result<Value, String> {
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
         return Err("width and height must be positive numbers".to_string());
     }
+    if chrome.leading < 0. || chrome.trailing < 0. || chrome.leading + chrome.trailing >= width {
+        return Err("chrome insets must leave room for the titlebar".to_string());
+    }
     rt.set_viewport((width, height), 1.0);
+    rt.set_chrome_insets(chrome);
     rt.frame(1.0 / 60.0);
     rt.settle_all();
     rt.frame(1.0 / 60.0);
@@ -1059,7 +1114,14 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
             let ui = guard
                 .as_ref()
                 .ok_or_else(|| RpcError::new("not_configured", "start the headless UI first"))?;
-            ui.resize(width, height)
+            let inset =
+                |key: &str| params.get(key).and_then(Value::as_f64).unwrap_or_default() as f32;
+            let chrome = ChromeInsets::new(
+                inset("chromeLeading"),
+                inset("chromeTrailing"),
+                super::app::titlebar_height(),
+            );
+            ui.resize(width, height, chrome)
                 .map_err(|error| RpcError::new("ui_error", error))
         });
     }

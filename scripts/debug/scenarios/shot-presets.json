@@ -6,16 +6,14 @@
     "library": {
       "query": "Go to Library"
     },
+    "workbench": {
+      "query": "Go to Workbench"
+    },
     "studio": {
       "query": "Chat Chaos Meter"
     },
-    "creation-review": {
-      "seed": "creation",
-      "fixture": "ui-creation-review.creation.json",
-      "prompt": "Each chat message should be read with TTS. Each user should have 10 seconds internal cooldown.",
-      "platforms": [
-        "twitch"
-      ]
+    "attention": {
+      "query": "Open alerts"
     },
     "settings-general": {
       "query": "Settings: General"
@@ -49,6 +47,15 @@
     },
     "settings-workspace": {
       "query": "Settings: Workspace"
+    },
+    "creation-review": {
+      "seed": "creation",
+      "query": "Go to Workbench",
+      "fixture": "ui-creation-review.creation.json",
+      "prompt": "Give chat a shared score. Add one point for each message.",
+      "platforms": [
+        "twitch"
+      ]
     }
   }
 }

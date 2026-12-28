@@ -94,17 +94,41 @@ export default async function run() {
       const s = await screen(name,s => button(s,name));
       await desktop.rpc("ui.click",{target:"path:"+button(s,name).path});
     };
-    await click("Saved tomatoes");
-    await click("Resume");
+    await click("Search goofs and commands");
+    await screen("search saved instances", s => s.palette);
+    await desktop.rpc("ui.setInput", { key: "palette", value: "Saved tomatoes" });
+    await click("Open Saved tomatoes");
+    const resume = async () => {
+      const ready = await screen("resume the selected saved run", s =>
+        s.focus.instanceId === saved.instanceId && s.texts.includes("Resume Saved tomatoes?") &&
+        button(s, "Start fresh") && s.elements.some(e => e.key === "start-goof" && !e.disabled));
+      if (ready.toasts.length) await desktop.rpc("ui.key", { key: "Escape" });
+      await click("Resume with manual controls");
+    };
+    const running = s => s.focus.instanceId === saved.instanceId && button(s, "Stop live goof") &&
+      s.instances.some(i => i.id === saved.instanceId && i.status === "running");
+    await resume();
     await screen("Resume explains how to recover", s => s.toasts.some(t => t.detail.includes("Start fresh")));
-    assert(!existsSync(generated) && (await desktop.rpc("instances.get",saved)).state.hits === 1,
+    assert(!existsSync(generated) && (await desktop.rpc("instances.get", saved)).state.hits === 1,
       "Resume leaves the saved run and missing manifest untouched");
-    await click("Start fresh");
-    const prompt = await screen("confirm fresh start",s => s.confirm?.label === "Start fresh");
-    const dialog = prompt.elements.find(e => e.role === "alertdialog");
-    const accept = prompt.elements.find(e => e.name === "Start fresh" && e.role === "button" && e.path.startsWith(dialog.path+"/"));
-    await desktop.rpc("ui.click",{target:"path:"+accept.path});
-    await screen("revalidate refreshed example", s => button(s, "Stop live goof"));
+    await desktop.rpc("ui.key", { key: "Escape" });
+    const fresh = async action => {
+      await click("Start fresh");
+      const prompt = await screen("confirm fresh start for the selected run", s =>
+        s.confirm?.label === "Start fresh" && s.confirm.body.includes("Saved tomatoes"));
+      const dialog = prompt.elements.find(e => e.role === "alertdialog");
+      assert(dialog, "recovery requires explicit confirmation");
+      const choice = prompt.elements.find(e => e.role === "button" && !e.disabled && e.name === action &&
+        e.path.startsWith(dialog.path + "/"));
+      assert(choice, `recovery prompt offers ${action}`);
+      await desktop.rpc("ui.click", { target: "path:" + choice.path });
+      await screen("recovery prompt closed", s => !s.confirm);
+    };
+    await fresh("Cancel");
+    assert(!existsSync(generated) && (await desktop.rpc("instances.get", saved)).state.hits === 1,
+      "cancelling recovery leaves both the missing manifest and saved progress untouched");
+    await fresh("Start fresh");
+    await screen("revalidate refreshed example", running);
     const other = await desktop.rpc("goofs.readiness", sibling);
     assert(other.status === "needs_reset" && other.reasons.includes("example_updated"),
       "refreshing one saved run keeps the other run from using outdated controls");
@@ -113,8 +137,8 @@ export default async function run() {
     assert(manifest.fingerprints.treeSha256 === tomato.treeSha256, "generated manifest belongs to the updated copy");
     assert((await desktop.rpc("instances.get",saved)).state.hits === 0, "fresh state replaces progress after confirmation");
     await click("Stop live goof");
-    await click("Resume");
-    await screen("updated example resumes",s => button(s,"Stop live goof"));
+    await resume();
+    await screen("updated example resumes", running);
   } finally {
     await desktop.close();
     rmSync(curated, { recursive: true, force: true });

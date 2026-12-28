@@ -2,33 +2,21 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { assertWorkProfile, copyProfile, defaultProfileDir } from "./debug/desktop.mjs";
+import shotPresets from "./debug/scenarios/shot-presets.json" with { type: "json" };
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const repoRoot = resolve(new URL("..", import.meta.url).pathname);
 
-export const settingsQueries = {
-  "settings-general": "settings: general",
-  "settings-appearance": "settings: appearance",
-  "settings-shortcuts": "settings: shortcuts",
-  "settings-twitch": "settings: twitch",
-  "settings-obs": "settings: obs",
-  "settings-models": "settings: models & voice",
-  "settings-updates": "settings: server & updates",
-  "settings-extensions": "settings: extensions",
-  "settings-service": "settings: local service",
-  "settings-workspace": "settings: workspace",
-};
+const unseededQueries = Object.entries(shotPresets.presets)
+  .filter(([, preset]) => !preset.seed)
+  .map(([name, preset]) => [name, preset.query]);
 
-export function shotQueries(studioGoof = "Chat Chaos Meter") {
-  return {
-    dashboard: null,
-    library: "go to library",
-    studio: studioGoof,
-    attention: "go to needs attention",
-    ...settingsQueries,
-  };
+export const settingsQueries = Object.fromEntries(unseededQueries.filter(([name]) => name.startsWith("settings-")));
+
+export function shotQueries(studioGoof = shotPresets.presets.studio.query) {
+  return { ...Object.fromEntries(unseededQueries), studio: studioGoof };
 }
 
 export function cargoEnv() {
@@ -130,8 +118,7 @@ export function runCli(rawArgs = process.argv.slice(2)) {
   assertWorkProfile(workProfile, sourceProfile);
   const port = option("port", "41099");
   const size = option("size", "1280x800");
-  const studioGoof = option("studio-goof", "Chat Chaos Meter");
-  const queries = shotQueries(studioGoof);
+  const queries = shotQueries(option("studio-goof"));
   const allScreens = Object.keys(queries);
   const requested = option("screens", "all");
   const screens = requested === "all" ? allScreens : requested.split(",").map((name) => name.trim()).filter(Boolean);

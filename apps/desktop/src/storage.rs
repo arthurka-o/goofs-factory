@@ -66,6 +66,17 @@ pub struct InstanceRecord {
     pub updated_at: i64,
 }
 
+impl InstanceRecord {
+    // A persisted running flag requests recovery. Only an active runner can confirm that it succeeded.
+    pub(crate) fn inactive_status(&self) -> &str {
+        if self.status == "running" {
+            "stopped"
+        } else {
+            &self.status
+        }
+    }
+}
+
 /// Durable state of an instance, revisioned.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DurableStateRecord {
@@ -396,6 +407,13 @@ impl Storage {
         Ok(value)
     }
 
+    pub(crate) fn write_profile<T>(
+        &self,
+        write: impl FnOnce(&ProfileWriter<'_>) -> StorageResult<T>,
+    ) -> StorageResult<T> {
+        self.with_transaction(|conn| write(&ProfileWriter(conn)))
+    }
+
     /// Stores a setting value.
     pub fn set_setting(&self, key: &str, value: &str) -> StorageResult<()> {
         self.with_writer(|conn| upsert_setting(conn, key, value))
@@ -403,12 +421,7 @@ impl Storage {
 
     /// Reads a setting value.
     pub fn setting(&self, key: &str) -> StorageResult<Option<String>> {
-        self.with_writer(|conn| {
-            let mut stmt = conn.prepare("SELECT value FROM settings WHERE key = ?1")?;
-            let value: Option<String> =
-                stmt.query_row(params![key], |row| row.get(0)).optional()?;
-            Ok(value)
-        })
+        self.with_writer(|conn| ProfileWriter(conn).setting(key))
     }
 
     /// Lists every setting.
@@ -441,6 +454,22 @@ impl Storage {
                 ],
             )?;
             Ok(())
+        })
+    }
+
+    // A readiness check can outlast a start, a stop or a new save. Only mark the row we checked.
+    pub(crate) fn set_checked_status(
+        &self,
+        before: &InstanceRecord,
+        status: &str,
+    ) -> StorageResult<bool> {
+        self.with_writer(|conn| {
+            let changed = conn.execute(
+                "UPDATE instances SET status = ?1, updated_at = ?2
+                 WHERE id = ?3 AND goof_id = ?4 AND status = ?5 AND updated_at = ?6 AND created_at = ?7",
+                params![status, now_ms(), before.id, before.goof_id, before.status, before.updated_at, before.created_at],
+            )?;
+            Ok(changed != 0)
         })
     }
 
@@ -510,15 +539,7 @@ impl Storage {
     ) -> StorageResult<()> {
         let state_json = serde_json::to_string(state)?;
         self.with_writer(|conn| {
-            conn.execute(
-                "INSERT INTO durable_state (instance_id, goof_id, state_json, fingerprint, revision, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, 1, ?5)
-                 ON CONFLICT(instance_id) DO UPDATE SET state_json = excluded.state_json,
-                    fingerprint = excluded.fingerprint, revision = durable_state.revision + 1,
-                    updated_at = excluded.updated_at",
-                params![instance_id, goof_id, state_json, fingerprint, now_ms()],
-            )?;
-            Ok(())
+            upsert_durable_state(conn, instance_id, goof_id, &state_json, fingerprint)
         })
     }
 
@@ -548,23 +569,7 @@ impl Storage {
 
     /// Records the workspace copy of a goof.
     pub fn upsert_goof_workspace(&self, record: &GoofWorkspaceRecord) -> StorageResult<()> {
-        self.with_writer(|conn| {
-            conn.execute(
-                "INSERT INTO goof_workspace (goof_id, version, digest, lineage, path, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                 ON CONFLICT(goof_id) DO UPDATE SET version = excluded.version, digest = excluded.digest,
-                    lineage = excluded.lineage, path = excluded.path, updated_at = excluded.updated_at",
-                params![
-                    record.goof_id,
-                    record.version,
-                    record.digest,
-                    record.lineage,
-                    record.path,
-                    record.updated_at
-                ],
-            )?;
-            Ok(())
-        })
+        self.with_writer(|conn| ProfileWriter(conn).upsert_goof_workspace(record))
     }
 
     /// Reads the workspace copy of a goof.
@@ -920,22 +925,7 @@ impl Storage {
 
     /// Inserts or updates a scenario.
     pub fn upsert_scenario(&self, record: &ScenarioRecord) -> StorageResult<()> {
-        self.with_writer(|conn| {
-            conn.execute(
-                "INSERT INTO scenarios (id, goof_id, name, definition_json, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(id) DO UPDATE SET goof_id = excluded.goof_id, name = excluded.name,
-                    definition_json = excluded.definition_json, updated_at = excluded.updated_at",
-                params![
-                    record.id,
-                    record.goof_id,
-                    record.name,
-                    record.definition_json,
-                    record.updated_at
-                ],
-            )?;
-            Ok(())
-        })
+        self.with_writer(|conn| ProfileWriter(conn).upsert_scenario(record))
     }
 
     /// Lists the scenarios of a goof.
@@ -1210,25 +1200,7 @@ impl Storage {
 
     /// Records a hash-bound consent.
     pub fn record_consent(&self, record: &ConsentRecord) -> StorageResult<()> {
-        self.with_writer(|conn| {
-            conn.execute(
-                "INSERT INTO consents (id, subject_type, subject_id, digest, action, resource, effect, granted_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT(id) DO UPDATE SET digest = excluded.digest, effect = excluded.effect,
-                    granted_at = excluded.granted_at",
-                params![
-                    record.id,
-                    record.subject_type,
-                    record.subject_id,
-                    record.digest,
-                    record.action,
-                    record.resource,
-                    record.effect,
-                    record.granted_at
-                ],
-            )?;
-            Ok(())
-        })
+        self.with_writer(|conn| ProfileWriter(conn).record_consent(record))
     }
 
     /// Lists the consents of a subject.
@@ -1540,6 +1512,142 @@ pub(crate) fn insert_message(conn: &Connection, record: &MessageRecord) -> rusql
         ],
     )?;
     Ok(())
+}
+
+pub(crate) fn upsert_durable_state(
+    conn: &Connection,
+    instance_id: &str,
+    goof_id: &str,
+    state_json: &str,
+    fingerprint: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO durable_state (instance_id, goof_id, state_json, fingerprint, revision, updated_at)
+         VALUES (?1, ?2, ?3, ?4, 1, ?5)
+         ON CONFLICT(instance_id) DO UPDATE SET state_json = excluded.state_json,
+            fingerprint = excluded.fingerprint, revision = durable_state.revision + 1,
+            updated_at = excluded.updated_at",
+        params![instance_id, goof_id, state_json, fingerprint, now_ms()],
+    )?;
+    Ok(())
+}
+
+pub(crate) struct ProfileWriter<'a>(&'a Connection);
+
+impl ProfileWriter<'_> {
+    pub(crate) fn set_setting(&self, key: &str, value: &str) -> rusqlite::Result<()> {
+        upsert_setting(self.0, key, value)
+    }
+
+    pub(crate) fn still_stopped(
+        &self,
+        row: &InstanceRecord,
+        revision: Option<i64>,
+    ) -> rusqlite::Result<bool> {
+        self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM instances WHERE id = ?1 AND goof_id = ?2
+             AND created_at = ?3 AND updated_at = ?4 AND status = ?5 AND status != 'running'
+             AND (SELECT revision FROM durable_state WHERE instance_id = ?1) IS ?6)",
+            params![
+                row.id,
+                row.goof_id,
+                row.created_at,
+                row.updated_at,
+                row.status,
+                revision
+            ],
+            |r| r.get(0),
+        )
+    }
+
+    pub(crate) fn reset_progress(
+        &self,
+        row: &InstanceRecord,
+        state: &str,
+        fingerprint: &str,
+        contract: &str,
+    ) -> rusqlite::Result<()> {
+        let now = now_ms();
+        upsert_durable_state(self.0, &row.id, &row.goof_id, state, contract)?;
+        self.0.execute(
+            "UPDATE instances SET state_json = ?2, state_fingerprint = ?3, updated_at = ?4 WHERE id = ?1",
+            params![row.id, state, fingerprint, now],
+        )?;
+        self.0.execute(
+            "UPDATE settings SET value = json_set(value, '$.initialState', json(?2)), updated_at = ?3
+             WHERE key = 'instance.boot.' || ?1",
+            params![row.id, state, now],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn upsert_goof_workspace(
+        &self,
+        record: &GoofWorkspaceRecord,
+    ) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT INTO goof_workspace (goof_id, version, digest, lineage, path, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(goof_id) DO UPDATE SET version = excluded.version, digest = excluded.digest,
+                lineage = excluded.lineage, path = excluded.path, updated_at = excluded.updated_at",
+            params![
+                record.goof_id,
+                record.version,
+                record.digest,
+                record.lineage,
+                record.path,
+                record.updated_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn upsert_scenario(&self, record: &ScenarioRecord) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT INTO scenarios (id, goof_id, name, definition_json, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET goof_id = excluded.goof_id, name = excluded.name,
+                definition_json = excluded.definition_json, updated_at = excluded.updated_at",
+            params![
+                record.id,
+                record.goof_id,
+                record.name,
+                record.definition_json,
+                record.updated_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn record_consent(&self, record: &ConsentRecord) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT INTO consents (id, subject_type, subject_id, digest, action, resource, effect, granted_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(id) DO UPDATE SET digest = excluded.digest, effect = excluded.effect,
+                granted_at = excluded.granted_at",
+            params![
+                record.id,
+                record.subject_type,
+                record.subject_id,
+                record.digest,
+                record.action,
+                record.resource,
+                record.effect,
+                record.granted_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn setting(&self, key: &str) -> rusqlite::Result<Option<String>> {
+        self.0
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()
+    }
 }
 
 /// Upserts one setting on an open connection.

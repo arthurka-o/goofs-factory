@@ -29,6 +29,10 @@ function handleChat(ctx: GoofContext<State, JsonObject>, state: State, body: str
   state.chatCount += 1;
   state.command = body.slice(0, 64);
   switch (state.command) {
+    case "bad-state":
+    case "full-budget":
+      ctx.clock.schedule(state.command, 60000);
+      break;
     case "once":
       ctx.clock.schedule("once", 120);
       break;
@@ -66,6 +70,13 @@ async function handleTimer(ctx: GoofContext<State, JsonObject>, state: State, id
   state.lastTimerId = id.slice(0, 64);
   state.lastTimerAt = atMs;
   switch (id) {
+    case "bad-state":
+      state.chatCount = -1;
+      break;
+    case "full-budget":
+      // The final setState below is the 64th write of the timer's tick.
+      for (let i = 0; i < 63; i++) await ctx.setState({ lastTimerAt: i });
+      break;
     case "countdown":
       state.countdownFired += 1;
       state.remaining = Math.max(0, state.remaining - 1);

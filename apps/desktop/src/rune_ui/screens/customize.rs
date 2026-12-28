@@ -1,168 +1,298 @@
-//! The creation view: one goof being described, approved and built from the Dashboard prompt.
+//! One creation or revision, from the first question through delivery.
 
-use crate::creation::jobs::JobStage;
-use crate::rune_ui::i18n::{message, tr};
-use crate::rune_ui::widgets::text;
-use rune::{El, col, el, row};
+mod conversation;
+mod plan;
+
+use rune::{El, ScrollSpec, col, el, row};
 use serde_json::Value;
 
-use crate::rune_ui::model::CreationRow;
-use crate::rune_ui::screens::Screen;
-use crate::rune_ui::theme::{H1, H3, MD, Pal, ROW_RADIUS, Tone, UI_SMALL};
+use super::workbench;
+use crate::creation::{jobs::JobStage, service::requires_answer};
+use crate::rune_ui::i18n::{message, tr};
+use crate::rune_ui::model::{CreationRow, GoofRow};
+use crate::rune_ui::surface::{self, Glyph, body, glyph, small, txt};
+use crate::rune_ui::theme::{H3, Pal, Tone, UI_SMALL};
 use crate::rune_ui::widgets::{
-    Clickable, badge, button, button_state, card, divider, neutral_button, neutral_button_state,
-    prose, status_dot, titled_card, waiting_dots,
+    Clickable, badge, button, button_state, divider, neutral_button_state, prose, status_dot, text,
+    titled_card, waiting_dots,
 };
-use crate::rune_ui::{Command, Ui};
+use crate::rune_ui::{Layout, Screen, Ui};
 
-const COL_W: f32 = 760.0;
+pub(super) use conversation::conversation;
 
-/// The interactive creation detail reused by the Workbench right pane.
-pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
-    let mut body = col().w_full().min_w(0.0).gap(10.0);
-    let (kind, title) = job_titles(job);
-    let show_name = matches!(job.stage, JobStage::AwaitingContract | JobStage::Done);
-    let title = if job.stage == JobStage::Brainstorming {
-        tr("Explore ideas")
-    } else if show_name {
-        job.name
-            .as_deref()
-            .filter(|name| !name.trim().is_empty())
-            .unwrap_or(kind)
-    } else {
-        title
-    };
-    let mut header = col()
-        .w_full()
-        .min_w(0.0)
-        .gap(4.0)
-        .child(
-            text(title)
-                .font(H1)
-                .color(pal.text)
-                .w_full()
-                .min_w(0.0)
-                .wrap()
-                .role("heading")
-                .level(2),
-        )
-        .child(
-            text(job.description.clone())
-                .font(UI_SMALL)
-                .color(pal.text_muted)
-                .w_full()
-                .min_w(0.0)
-                .wrap(),
-        );
-    if !show_name && job.stage != JobStage::Brainstorming {
-        let mut meta = row()
-            .w_full()
-            .min_w(0.0)
-            .gap(6.0)
-            .items_center()
-            .flex_wrap()
-            .child(stage_badge(pal, job.stage));
-        if job.stage.is_terminal()
-            && let Some(goof_id) = super::workbench::installed_id(state, job.goof_id.as_deref())
-        {
-            meta = meta.child(
-                button(pal, tr("Open goof")).on_press(move |s: &mut Ui| s.open_goof(&goof_id)),
-            );
-        }
-        header = header.child(meta);
-    }
-    body = body.child(header);
-
-    match job.stage {
-        JobStage::Interpreting => {
-            body = body.child(waiting_card(
-                pal,
-                tr("Understanding your request…"),
-                tr("Thinking through what could work on your stream."),
-                "creation-interpreting",
-            ));
-        }
-        JobStage::Brainstorming => {
-            body = body.child(brainstorm_card(state, pal, job));
-        }
-        JobStage::Accepting => {
-            body = body.child(waiting_card(
-                pal,
-                tr("Writing the acceptance tests…"),
-                tr("Every approved sentence gets a scenario the build must pass."),
-                "creation-accepting",
-            ));
-        }
-        JobStage::Building | JobStage::Verifying => {
-            body = body.child(waiting_card(
-                pal,
-                if job.stage == JobStage::Verifying {
-                    tr("Checking the build…")
-                } else {
-                    tr("Building your goof…")
-                },
-                tr("The builder works on a private copy; your goof changes when it passes."),
-                "creation-building",
-            ));
-        }
-        JobStage::AwaitingContract => {
-            body = body.child(contract_card(state, pal, job));
-        }
-        JobStage::Blocked => {
-            body = body.child(outcome_card(state, pal, job));
-        }
-        JobStage::Answered => {
-            body = body.child(answer(pal, job)).child(
-                row().child(
-                    neutral_button(pal, tr("Back to Dashboard"))
-                        .on_press(|s: &mut Ui| s.goto(Screen::Dashboard)),
-                ),
-            );
-        }
-        JobStage::Done => {
-            body = body.child(delivered_card(state, pal, job));
-        }
-        JobStage::Failed => {
-            body = body.child(failed_card(state, pal, job));
-        }
-        JobStage::Interrupted => {
-            body = body.child(interrupted_card(state, pal, job));
-        }
-        JobStage::Cancelled => {
-            body = body.child(
-                titled_card(pal, tr("Cancelled"), Some(tr("Nothing was changed."))).child(
-                    button(pal, tr("Back to Dashboard"))
-                        .on_press(|s: &mut Ui| s.goto(Screen::Dashboard)),
-                ),
-            );
-        }
-    }
-    if job.stage.is_active() {
-        let cancel_id = job.id.clone();
-        let cancel_key = format!("creation-cancel:{}", job.id);
-        body = body.child(
-            row()
-                .w_full()
-                .min_w(0.0)
-                .gap(8.0)
-                .items_center()
-                .child(el().grow(1.0))
-                .child(
-                    neutral_button_state(pal, tr("Cancel"), state.is_pending(&cancel_key))
-                        .on_press(move |s: &mut Ui| {
-                            s.dispatch(
-                                format!("creation-cancel:{}", cancel_id),
-                                Command::CreationCancel {
-                                    job_id: cancel_id.clone(),
-                                },
-                            );
-                        }),
-                ),
-        );
-    }
-    body.max_w(COL_W).w_full().min_w(0.0)
+#[derive(Clone, Copy)]
+struct Metrics {
+    small: bool,
+    compact: bool,
+    short: bool,
+    stacked: bool,
 }
 
+impl Metrics {
+    fn new(l: Layout) -> Self {
+        Self {
+            small: l.width <= 855.,
+            compact: l.width <= 1020.,
+            short: l.height <= 754.,
+            stacked: l.width <= 680.,
+        }
+    }
+
+    fn size(self, regular: f32, compact: f32, small: f32) -> f32 {
+        if self.small {
+            small
+        } else if self.compact {
+            compact
+        } else {
+            regular
+        }
+    }
+
+    fn indent(self) -> f32 {
+        if self.small { 35. } else { 46. }
+    }
+}
+
+fn question(job: &CreationRow) -> bool {
+    job.stage == JobStage::Brainstorming || requires_answer(&job.result)
+}
+
+pub(super) fn plan_name(job: &CreationRow) -> Option<&str> {
+    job.result["draftPlan"]["name"]
+        .as_str()
+        .or(job.name.as_deref())
+        .filter(|s| !s.trim().is_empty())
+}
+
+pub(super) fn review(state: &Ui, p: &Pal, job: &CreationRow, layout: Layout) -> El {
+    let l = Metrics::new(layout);
+    let width = layout.surface_width().min(1060.);
+    let top = if l.small {
+        31.
+    } else if l.short {
+        30.
+    } else {
+        (layout.height * 0.065).clamp(34., 86.)
+    };
+    let thread = conversation::thread(state, p, job, l, false);
+    let plan = plan::sheet(state, p, job, l);
+    let scroll = |pane: &str| {
+        col()
+            .min_w(0.)
+            .min_h(0.)
+            .pt(top)
+            .pb(32.)
+            .key(format!("workbench-{pane}:{}:{}", job.id, job.updated_at))
+            .scroll(ScrollSpec::default())
+    };
+    if l.stacked {
+        return scroll("stack")
+            .grow(1.)
+            .shrink()
+            .w_full()
+            .gap(26.)
+            .child(thread)
+            .child(plan);
+    }
+    let gap = if l.compact {
+        l.size(0., 34., 24.)
+    } else {
+        (layout.width * 0.06).clamp(40., 92.)
+    };
+    let plan_width = (width - gap) / (1. + l.size(1.26, 1.16, 1.13));
+    row()
+        .w_full()
+        .min_w(0.)
+        .min_h(0.)
+        .grow(1.)
+        .shrink()
+        .justify_center()
+        .gap(gap)
+        .child(scroll("thread").w(width - gap - plan_width).child(thread))
+        .child(scroll("plan").w(plan_width).child(plan))
+}
+
+// Studio supplies the request above this embedded editor and owns the scroll area.
+pub fn contract_card(state: &Ui, p: &Pal, job: &CreationRow) -> El {
+    let l = Metrics {
+        small: true,
+        compact: true,
+        short: true,
+        stacked: true,
+    };
+    col()
+        .w_full()
+        .min_w(0.)
+        .gap(20.)
+        .child(conversation::thread(state, p, job, l, true))
+        .child(plan::sheet(state, p, job, l))
+}
+
+fn actions() -> El {
+    row().w_full().min_w(0.).gap(8.).flex_wrap().items_center()
+}
+
+fn muted(p: &Pal, label: &str) -> El {
+    row()
+        .min_h(40.)
+        .items_center()
+        .radius(5.)
+        .clickable(p, label)
+        .hover(p.hover)
+        .press(p.pressed)
+        .child(
+            txt(label, 13.5, 540., 17.55, -0.168, p.text_muted)
+                .min_w(0.)
+                .shrink()
+                .wrap(),
+        )
+}
+
+fn primary(p: &Pal, label: &str, enabled: bool, compact: bool) -> El {
+    let n = if compact { 13.5 } else { 14. };
+    row()
+        .min_h(40.)
+        .min_w(0.)
+        .justify_center()
+        .items_center()
+        .px(if compact { 12. } else { 17. })
+        .py(6.)
+        .gap(8.)
+        .radius(7.)
+        .clickable(p, label)
+        .hover(p.hover)
+        .press(p.pressed)
+        .fill(if enabled { p.accent } else { p.layer3 })
+        .disabled(!enabled)
+        .child(
+            txt(
+                label,
+                n,
+                550.,
+                n * 1.3,
+                -0.012 * n,
+                if enabled {
+                    p.text_contrast
+                } else {
+                    p.text_faint
+                },
+            )
+            .min_w(0.)
+            .shrink()
+            .wrap(),
+        )
+}
+
+fn cancel(state: &Ui, p: &Pal, job: &CreationRow) -> El {
+    let id = job.id.clone();
+    muted(p, tr("Cancel draft"))
+        .key(format!("creation-cancel:{id}"))
+        .disabled(
+            state.workbench.sending(job)
+                || state.is_pending(&format!("creation-cancel:{id}"))
+                || state.is_pending(&format!("creation-approve:{id}")),
+        )
+        .on_press(move |s: &mut Ui| {
+            s.open_confirm(
+                "Cancel this draft?",
+                "This ends work on this draft. Your installed goofs stay as they are.",
+                "Discard draft",
+                format!("creation-cancel:{id}"),
+                crate::rune_ui::Command::CreationCancel { job_id: id.clone() },
+            )
+        })
+}
+
+pub(super) fn detail(state: &Ui, p: &Pal, job: &CreationRow) -> El {
+    let (kind, title) = job_titles(job);
+    let mut out = col()
+        .w_full()
+        .min_w(0.)
+        .gap(14.)
+        .child(surface::subheading(
+            p,
+            plan_name(job)
+                .filter(|_| job.stage != JobStage::Answered)
+                .unwrap_or(title),
+        ))
+        .child(body(job.description.clone(), p.text_muted).w_full().wrap());
+    let mut meta = actions().child(stage_badge(state, p, job));
+    if job.stage == JobStage::Done
+        && let Some(version) = job.result_text("version")
+    {
+        meta = meta.child(small(format!("{kind} · {version}"), p.text_muted));
+    }
+    if job.result["review"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty())
+    {
+        meta = meta.child(workbench::conversation_button(p, &job.id));
+    }
+    if job.stage.is_active() {
+        let id = job.id.clone();
+        meta = meta.child(el().grow(1.)).child(
+            neutral_button_state(
+                p,
+                tr("Cancel"),
+                state.is_pending(&format!("creation-cancel:{id}")),
+            )
+            .on_press(move |s: &mut Ui| s.creation_cancel(&id)),
+        );
+    } else if job.stage.is_terminal()
+        && job.stage != JobStage::Done
+        && let Some(goof) = installed(state, job)
+    {
+        let id = goof.id.clone();
+        meta = meta.child(button(p, tr("Open goof")).on_press(move |s: &mut Ui| s.open_goof(&id)));
+    }
+    out = out.child(meta);
+    let detail = match job.stage {
+        JobStage::Interpreting => waiting_card(
+            p,
+            tr("Understanding your request…"),
+            tr("Thinking through what could work on your stream."),
+            "creation-interpreting",
+        ),
+        JobStage::Accepting => waiting_card(
+            p,
+            tr("Writing the acceptance tests…"),
+            tr("Every approved sentence gets a scenario the build must pass."),
+            "creation-accepting",
+        ),
+        JobStage::Building | JobStage::Verifying => waiting_card(
+            p,
+            if job.stage == JobStage::Verifying {
+                tr("Checking the build…")
+            } else {
+                tr("Building your goof…")
+            },
+            tr("The builder works on a private copy; your goof changes when it passes."),
+            "creation-building",
+        ),
+        JobStage::Blocked => outcome_card(state, p, job),
+        JobStage::Answered => answer(p, job).child(row().child(home(p))),
+        JobStage::Done => delivered_card(state, p, job),
+        JobStage::Failed => failed_card(state, p, job),
+        JobStage::Interrupted => interrupted_card(state, p, job),
+        JobStage::Cancelled => {
+            titled_card(p, tr("Cancelled"), Some(tr("Nothing was changed."))).child(home(p))
+        }
+        JobStage::Brainstorming | JobStage::AwaitingContract => contract_card(state, p, job),
+    };
+    out.child(detail)
+}
+
+fn home(p: &Pal) -> El {
+    surface::secondary(p, tr("Back to Home"), None).on_press(|s: &mut Ui| s.goto(Screen::Dashboard))
+}
+
+fn installed<'a>(state: &'a Ui, job: &CreationRow) -> Option<&'a GoofRow> {
+    state
+        .snapshot
+        .goofs
+        .iter()
+        .find(|g| Some(&g.id) == job.goof_id.as_ref())
+}
 fn waiting_card(pal: &Pal, title: &str, hint: &str, key: impl Into<String>) -> El {
     titled_card(pal, title, Some(hint)).child(
         row()
@@ -173,293 +303,6 @@ fn waiting_card(pal: &Pal, title: &str, hint: &str, key: impl Into<String>) -> E
             .child(waiting_dots(pal, key))
             .child(text(tr("Working…")).font(UI_SMALL).color(pal.text_muted)),
     )
-}
-
-/// The review turns of a creation chat, as message bubbles.
-fn review_chat(pal: &Pal, job: &CreationRow) -> Vec<El> {
-    let mut out = Vec::new();
-    if let Some(review) = job.result.get("review").and_then(Value::as_array) {
-        for (i, message) in review.iter().enumerate() {
-            let role = message.get("role").and_then(Value::as_str).unwrap_or("");
-            let body = message.get("text").and_then(Value::as_str).unwrap_or("");
-            if body.trim().is_empty() || (i == 0 && role == "user" && body == job.description) {
-                continue;
-            }
-            if i + 1 == review.len()
-                && role == "assistant"
-                && (job.stage == JobStage::Brainstorming || message["choices"].is_array())
-            {
-                out.push(
-                    text(body)
-                        .font(H3)
-                        .color(pal.text)
-                        .w_full()
-                        .min_w(0.)
-                        .wrap()
-                        .role("heading")
-                        .level(3),
-                );
-                continue;
-            }
-            let (label, tone) = if role == "user" {
-                (tr("You"), Tone::Info)
-            } else {
-                (tr("Goofs"), Tone::Success)
-            };
-            out.push(
-                col()
-                    .w_full()
-                    .min_w(0.0)
-                    .gap(3.0)
-                    .padding(8.0)
-                    .radius(ROW_RADIUS)
-                    .fill(pal.layer2)
-                    .border(1.0, pal.border_muted)
-                    .child(row().child(badge(pal, label, tone)))
-                    .child(
-                        text(body.to_string())
-                            .font(UI_SMALL)
-                            .color(pal.text)
-                            .w_full()
-                            .min_w(0.0)
-                            .wrap(),
-                    ),
-            );
-        }
-    }
-    out
-}
-
-/// The reply field and its action for a creation chat.
-fn feedback_box(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
-    let brainstorming = job.stage == JobStage::Brainstorming;
-    let choices = job
-        .result
-        .get("review")
-        .and_then(Value::as_array)
-        .and_then(|turns| turns.last())
-        .filter(|turn| turn["role"] == "assistant")
-        .and_then(|turn| turn["choices"].as_array());
-    let (placeholder, input_label) = if choices.is_some() {
-        (tr("Or type your own answer"), tr("Your answer"))
-    } else if brainstorming {
-        (tr("Type your reply"), tr("Your answer"))
-    } else {
-        (
-            tr("Describe any changes (optional)"),
-            tr("Tell me what to add or change"),
-        )
-    };
-    let key = format!("creation.feedback.{}", job.id);
-    let input = state.input(&key);
-    let draft = !input.text.trim().is_empty();
-    let edit_key = key.clone();
-    let mut out = col().w_full().min_w(0.0).gap(8.0);
-    if let Some(choices) = choices {
-        let custom = draft && !choices.iter().any(|choice| choice == &input.text);
-        for (index, choice) in choices.iter().filter_map(Value::as_str).enumerate() {
-            let selected = input.text == choice;
-            let answer = choice.to_string();
-            let field = key.clone();
-            out = out.child(
-                row()
-                    .w_full()
-                    .min_w(0.)
-                    .px(10.)
-                    .py(7.)
-                    .radius(ROW_RADIUS)
-                    .fill(if selected {
-                        pal.info_bg
-                    } else {
-                        pal.button_neutral
-                    })
-                    .border(
-                        1.,
-                        if selected {
-                            pal.accent
-                        } else {
-                            pal.border_base
-                        },
-                    )
-                    .hover(pal.hover)
-                    .clickable(pal, choice)
-                    .key(format!("{key}.choice.{index}"))
-                    .checked(selected)
-                    .disabled(custom)
-                    .child(
-                        text(choice)
-                            .font(MD)
-                            .color(if custom { pal.text_muted } else { pal.text })
-                            .w_full()
-                            .min_w(0.)
-                            .wrap(),
-                    )
-                    .on_press(move |s: &mut Ui| {
-                        s.inputs
-                            .insert(field.clone(), rune::TextEdit::new(answer.clone()));
-                    }),
-            );
-        }
-    }
-    out = out.child(
-        crate::rune_ui::widgets::text_area(input, 56.0)
-            .key(key.clone())
-            .w_full()
-            .min_w(0.0)
-            .px(8.0)
-            .py(6.0)
-            .radius(ROW_RADIUS)
-            .fill(pal.bg_base)
-            .border(1.0, pal.border_base)
-            .color(pal.text)
-            .placeholder(placeholder, pal.text_faint)
-            .role("textbox")
-            .label(input_label)
-            .focus_ring(2.0, 1.0, pal.border_focus)
-            .on_edit(move |s: &mut Ui| s.input_mut(&edit_key)),
-    );
-    let cancel_id = job.id.clone();
-    let cancel_pending = state.is_pending(&format!("creation-cancel:{}", job.id));
-    let actions = row()
-        .w_full()
-        .min_w(0.0)
-        .gap(8.0)
-        .items_center()
-        .flex_wrap()
-        .child(el().grow(1.0))
-        .child(
-            neutral_button_state(pal, tr("Cancel"), cancel_pending)
-                .on_press(move |s: &mut Ui| s.creation_cancel(&cancel_id)),
-        );
-    let id = job.id.clone();
-    let feedback = format!("creation-feedback:{id}");
-    let submit = if brainstorming {
-        let pending = state.is_pending(&feedback);
-        let send = if draft {
-            button_state(pal, tr("Send reply"), pending)
-        } else {
-            neutral_button_state(pal, tr("Send reply"), pending)
-        };
-        send.disabled(!draft || pending)
-            .on_press(move |s: &mut Ui| s.creation_feedback(&id))
-    } else if draft {
-        out = out.child(
-            text(tr("Send your edits or clear the draft before approving."))
-                .font(UI_SMALL)
-                .color(pal.text_muted)
-                .w_full()
-                .wrap(),
-        );
-        button_state(pal, tr("Update goof"), state.is_pending(&feedback))
-            .key(feedback)
-            .on_press(move |s: &mut Ui| s.creation_feedback(&id))
-    } else if state
-        .pending
-        .get(&feedback)
-        .is_some_and(|action| !action.settled)
-    {
-        // Sending clears the input before the revised contract arrives.
-        text(tr("Working…")).font(UI_SMALL).color(pal.text_muted)
-    } else {
-        let label = if job.mode == "revise" {
-            tr("Approve change")
-        } else {
-            tr("Approve & build")
-        };
-        let approve = format!("creation-approve:{id}");
-        button_state(pal, label, state.is_pending(&approve))
-            .key(approve)
-            .on_press(move |s: &mut Ui| {
-                if s.input(&key).text.trim().is_empty() {
-                    s.creation_approve(&id);
-                }
-            })
-    };
-    out.child(actions.child(submit))
-}
-
-/// The idea chat of a new goof before any contract exists.
-fn brainstorm_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
-    let mut out = card(pal);
-    for message in review_chat(pal, job) {
-        out = out.child(message);
-    }
-    out.child(feedback_box(state, pal, job))
-}
-
-/// The plain-language review of one creation or revision contract.
-pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
-    let revision = job.mode == "revise";
-    let heading = if revision {
-        tr("Check the change")
-    } else {
-        tr("Check what your goof will do")
-    };
-    let mut out = card(pal).child(
-        text(heading)
-            .font(H3)
-            .color(pal.text)
-            .w_full()
-            .min_w(0.0)
-            .wrap()
-            .role("heading")
-            .level(3),
-    );
-    let mut any = false;
-    for item in job.active_items() {
-        any = true;
-        let mut row_item = row()
-            .w_full()
-            .min_w(0.0)
-            .gap(8.0)
-            .items_start()
-            .child(
-                el().size(7.0, 7.0)
-                    .shrink()
-                    .radius(999.0)
-                    .fill(pal.text_accent),
-            )
-            .child(
-                text(item.text.clone())
-                    .font(MD)
-                    .color(pal.text)
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .wrap(),
-            );
-        if let Some(marker) = change_marker(job, &item.id) {
-            row_item = row_item.child(badge(pal, marker, Tone::Info));
-        }
-        out = out.child(row_item);
-    }
-    if !any {
-        out = out.child(status_dot(
-            pal,
-            tr("No behaviour sentences yet."),
-            Tone::Muted,
-        ));
-    }
-    if let Some(visible) = job.viewer_overlay {
-        let label = if visible {
-            tr(
-                "This goof adds an overlay for viewers. After starting it, choose an OBS source in Studio or position it manually.",
-            )
-        } else {
-            tr("Viewers won’t see an overlay.")
-        };
-        out = out.child(prose(pal, label).w_full().min_w(0.0));
-    }
-    for item in job.items.iter().filter(|item| item.status == "removed") {
-        out = out.child(warning(pal, &message("Removed: {}", &[&item.text])));
-    }
-    let chat = review_chat(pal, job);
-    if !chat.is_empty() {
-        out = out.child(divider(pal));
-        for message in chat {
-            out = out.child(message);
-        }
-    }
-    out.child(feedback_box(state, pal, job))
 }
 
 pub(super) fn answer(pal: &Pal, job: &CreationRow) -> El {
@@ -474,44 +317,74 @@ pub(super) fn answer(pal: &Pal, job: &CreationRow) -> El {
     out
 }
 
-fn warning(pal: &Pal, message: &str) -> El {
-    prose(pal, message)
-        .color(Tone::Warning.fg(pal))
-        .w_full()
-        .min_w(0.0)
+pub(super) fn previous_delivery_hint(goof: Option<&GoofRow>) -> &'static str {
+    match goof {
+        None => tr("This goof is no longer installed. Here’s the plan you approved."),
+        Some(g) if g.stale => {
+            tr("The installed files have changed. Check them in Studio before running the goof.")
+        }
+        Some(_) => {
+            tr("This plan belongs to a previous delivery. It may differ from the installed goof.")
+        }
+    }
 }
 
 fn delivered_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
-    let hint = if job.viewer_overlay == Some(true) {
-        tr(
-            "Installed. Choose Rehearse in Studio to try it privately. Check OBS placement after you start the goof.",
-        )
-    } else {
-        tr("Installed. Choose Rehearse in Studio to try it privately.")
-    };
-    let mut out = titled_card(pal, tr("Your goof is ready"), Some(hint));
-    // The streamer approved this wording. Builder notes describe implementation and verification.
-    if let Some(item) = job
-        .active_items()
-        .find(|item| job.mode != "revise" || change_marker(job, &item.id).is_some())
+    let goof = installed(state, job);
+    let current = goof.is_some_and(|g| job.matches_installation(g));
+    let hint = if !current {
+        previous_delivery_hint(goof).to_owned()
+    } else if let Some((_, example)) = goof
+        .filter(|g| g.saved_triggers.is_none())
+        .and_then(|g| g.example.as_ref())
     {
-        out = out.child(prose(pal, &item.text));
+        message("Send “{example}” in rehearsal chat.", &[example])
+    } else {
+        tr("Try it privately in Rehearse.").to_owned()
+    };
+    let title = if current {
+        tr("Your goof is ready")
+    } else {
+        tr("Earlier delivery")
+    };
+    let mut out = titled_card(pal, title, Some(&hint));
+    let mut links = actions();
+    if let Some(goof) = goof {
+        let goof_id = goof.id.clone();
+        let label = if current {
+            tr("Open goof")
+        } else {
+            tr("Open current goof")
+        };
+        links = links.child(button(pal, label).on_press(move |s: &mut Ui| s.open_goof(&goof_id)));
     }
-    let mut actions = row()
-        .w_full()
-        .min_w(0.0)
-        .gap(8.0)
-        .items_center()
-        .flex_wrap();
-    if let Some(goof_id) = super::workbench::installed_id(state, job.goof_id.as_deref()) {
-        actions = actions
-            .child(button(pal, tr("Open goof")).on_press(move |s: &mut Ui| s.open_goof(&goof_id)));
+    out = out.child(links.child(home(pal))).child(divider(pal));
+    if let Some(visual) = job.viewer_overlay {
+        out = if visual {
+            out.child(row().child(badge(pal, tr("Viewer overlay"), Tone::Info)))
+        } else {
+            out.child(prose(pal, tr("Viewers won’t see an overlay.")))
+        };
     }
-    actions = actions.child(
-        neutral_button(pal, tr("Back to Dashboard"))
-            .on_press(move |s: &mut Ui| s.goto(Screen::Dashboard)),
-    );
-    out.child(actions)
+    for outward in [false, true] {
+        let mut items = job
+            .active_items()
+            .filter(|item| item.outward == outward)
+            .peekable();
+        if items.peek().is_none() {
+            continue;
+        }
+        let title = if outward {
+            tr("Requires permission for live use")
+        } else {
+            tr("What happens")
+        };
+        out = out.child(text(title).font(H3).color(pal.text).w_full().wrap());
+        for item in items {
+            out = out.child(prose(pal, &item.text));
+        }
+    }
+    out
 }
 
 pub fn outcome_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
@@ -621,8 +494,7 @@ pub fn outcome_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
                 ),
             )
             .child(
-                button(pal, tr("Back to Dashboard"))
-                    .on_press(|s: &mut Ui| s.goto(Screen::Dashboard)),
+                button(pal, tr("Back to Home")).on_press(|s: &mut Ui| s.goto(Screen::Dashboard)),
             ),
     )
 }
@@ -630,23 +502,43 @@ pub fn outcome_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
 fn failed_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let detail = job
         .error
-        .clone()
-        .unwrap_or_else(|| tr("The build did not finish.").to_string());
-    let mut out = titled_card(pal, tr("That did not finish"), Some(&detail));
-    if let Some(tag) = job.error_tag.as_deref()
-        && tag == "budget_exhausted"
-    {
+        .as_deref()
+        .unwrap_or(tr("The build did not finish."));
+    let mut out = titled_card(pal, tr("That did not finish"), Some(detail));
+    if job.error_tag.as_deref() == Some("budget_exhausted") {
         out = out.child(status_dot(
             pal,
             tr("The build ran out of room. Try a smaller change."),
             Tone::Warning,
         ));
     }
-    out = out.child(
-        button(pal, tr("Back to Dashboard")).on_press(|s: &mut Ui| s.goto(Screen::Dashboard)),
-    );
-    let _ = state;
-    out
+    let mut links = actions();
+    let request = job.description.clone();
+    if job.mode == "revise" {
+        if let Some(goof) = installed(state, job) {
+            let id = goof.id.clone();
+            let active = state.snapshot.creation.iter().any(|entry| {
+                entry.goof_id.as_ref() == Some(&id) && entry.stage.holds_target_lock()
+            });
+            let key = Ui::change_key(&id);
+            if !active && state.input(&key).text.is_empty() {
+                links = links.child(button(pal, tr("Edit request and retry")).on_press(
+                    move |s: &mut Ui| {
+                        *s.input_mut(&key) = rune::TextEdit::new(request.clone());
+                        s.workbench_selected = Some(format!("changes:{id}"));
+                    },
+                ));
+            }
+        }
+    } else if state.dashboard_prompt.text.is_empty() {
+        links = links.child(button(pal, tr("Edit request and retry")).on_press(
+            move |s: &mut Ui| {
+                s.dashboard_prompt = rune::TextEdit::new(request.clone());
+                s.new_goof();
+            },
+        ));
+    }
+    out.child(links.child(home(pal)))
 }
 
 fn interrupted_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
@@ -658,7 +550,7 @@ fn interrupted_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         pal,
         tr("The build was interrupted"),
         Some(tr(
-            "The app closed before this finished. You can pick it up where it stopped.",
+            "You can pick up where you left off. Check Alerts for any pending approvals.",
         )),
     )
     .child(
@@ -714,15 +606,31 @@ pub(super) fn job_titles(job: &CreationRow) -> (&'static str, &'static str) {
     }
 }
 
-pub(super) fn stage_badge(pal: &Pal, stage: JobStage) -> El {
-    let (label, tone) = match stage {
+pub(super) fn stage_badge(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
+    let (label, tone) = match job.stage {
         JobStage::Interpreting => (tr("Understanding"), Tone::Muted),
-        JobStage::Brainstorming => (tr("Ideas"), Tone::Info),
-        JobStage::AwaitingContract => (tr("Review"), Tone::Info),
+        JobStage::Brainstorming => (tr("Waiting for your answer"), Tone::Info),
+        JobStage::AwaitingContract if question(job) => (tr("Waiting for your answer"), Tone::Info),
+        JobStage::AwaitingContract if state.workbench.sending(job) => {
+            (tr("Updating the plan…"), Tone::Muted)
+        }
+        JobStage::AwaitingContract
+            if !state
+                .input(&workbench::feedback_key(&job.id))
+                .text
+                .trim()
+                .is_empty() =>
+        {
+            (tr("Editing the plan"), Tone::Info)
+        }
+        JobStage::AwaitingContract => (tr("Waiting for approval"), Tone::Info),
         JobStage::Accepting => (tr("Acceptance"), Tone::Muted),
         JobStage::Building => (tr("Building"), Tone::Muted),
         JobStage::Verifying => (tr("Checking"), Tone::Muted),
-        JobStage::Done => (tr("Ready"), Tone::Success),
+        JobStage::Done if installed(state, job).is_some_and(|g| job.matches_installation(g)) => {
+            (tr("Ready"), Tone::Success)
+        }
+        JobStage::Done => (tr("Built"), Tone::Muted),
         JobStage::Answered => (tr("Answered"), Tone::Success),
         JobStage::Blocked => (tr("Needs choice"), Tone::Warning),
         JobStage::Failed => (tr("Failed"), Tone::Danger),

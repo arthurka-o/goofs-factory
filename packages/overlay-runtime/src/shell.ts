@@ -1,5 +1,6 @@
 import { AudioBridge, type AudioEvent, type AudioVoiceState } from "./audio.js";
-import { generateNonce, parseBootConfig, readBootConfig, type OverlayBootConfig } from "./config.js";
+import { createAssetFetcher, previewRetired } from "./assets.js";
+import { generateNonce, readBootConfig, type OverlayBootConfig } from "./config.js";
 import {
   SHELL_CONFIG_ELEMENT_ID,
   SHELL_PIXI_ELEMENT_ID,
@@ -52,6 +53,7 @@ export interface ShellOptions {
 }
 
 const SUMMARY_INTERVAL_MS = 250;
+const RESYNC_TIMEOUT_MS = 5_000;
 const MAX_HEALTH_EVENTS = 50;
 
 /** Owns the privileged canvas, sandboxed view, audio and socket; validates every message. */
@@ -63,6 +65,9 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
     : readBootConfig(scope, documentRef);
   if (!parsed.ok) throw new Error("the overlay boot config is invalid: " + parsed.error);
   const config = parsed.value;
+  const privateSession = !config.audioEnabled && config.instanceId.startsWith("rehearsal-");
+  let synchronized = !privateSession || !config.wsUrl;
+  let disconnectedAt: number | undefined;
   const nonce = config.nonce || generateNonce();
 
   const health: HealthEvent[] = [];
@@ -116,7 +121,9 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
     scheduleScene();
   };
   const summarySent = new Map<string, number>();
+  const summaryPending = new Map<string, number>();
 
+  const fetchAsset = createAssetFetcher(config, scope.location);
   const audioEvents: AudioEvent[] = [];
   const audio = new AudioBridge({
     enabled: config.audioEnabled,
@@ -125,7 +132,7 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
       const asset = config.assets?.[cue];
       if (!asset?.url) return null;
       try {
-        const response = await fetch(asset.url, { credentials: "same-origin", cache: "no-store" });
+        const response = await fetchAsset(cue, asset.url);
         if (!response.ok) return null;
         return await response.arrayBuffer();
       } catch {
@@ -169,9 +176,18 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
   };
 
   const sendSummary = (sceneId: string, force = false): void => {
-    const now = Date.now();
-    const last = summarySent.get(sceneId) ?? 0;
-    if (!force && now - last < SUMMARY_INTERVAL_MS) return;
+    const now = scope.performance.now();
+    const last = summarySent.get(sceneId);
+    if (!force && last !== undefined && now - last < SUMMARY_INTERVAL_MS) {
+      // The final update in a burst can be the last chunk of a replay.
+      if (!summaryPending.has(sceneId)) {
+        const timer = scope.setTimeout(() => sendSummary(sceneId, true), SUMMARY_INTERVAL_MS - (now - last));
+        summaryPending.set(sceneId, timer);
+      }
+      return;
+    }
+    scope.clearTimeout(summaryPending.get(sceneId));
+    summaryPending.delete(sceneId);
     summarySent.set(sceneId, now);
     const summary = renderer.summary(sceneId);
     if (!summary) return;
@@ -196,11 +212,13 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
       }
       case "scene.mount": {
         renderer.setMount(message.sceneId, message.rect, message.z, message.fit, message.visible);
+        // Replay can arrive before the mounted view subscribes to scene summaries.
+        if (summarySent.has(message.sceneId)) sendSummary(message.sceneId);
         scheduleScene();
         return;
       }
       case "scene.spec": {
-        renderer.upsertScene(message.sceneId, message.generation, message.spec);
+        if (renderer.upsertScene(message.sceneId, message.generation, message.spec)) sendSummary(message.sceneId, true);
         scheduleScene();
         return;
       }
@@ -258,7 +276,7 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
       return;
     }
     try {
-      const response = await fetch(asset.url, { credentials: "same-origin", cache: "no-store" });
+      const response = await fetchAsset(assetId, asset.url);
       if (!response.ok) throw new Error("status " + response.status);
       const bytes = await response.arrayBuffer();
       const message: AssetDataMessage = {
@@ -328,6 +346,8 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
   const handleHostEvent = (event: HostEvent): void => {
     switch (event.type) {
       case "state": {
+        synchronized = true;
+        disconnectedAt = undefined;
         publishState(event.state, event.rev, event.controls);
         return;
       }
@@ -345,9 +365,10 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
         return;
       }
       case "scene.spec": {
-        renderer.upsertScene(event.sceneId, event.generation, event.spec);
+        const reset = renderer.upsertScene(event.sceneId, event.generation, event.spec);
         scheduleScene();
         post({ tag: "scene.spec", sceneId: event.sceneId, generation: event.generation, spec: event.spec });
+        if (reset) sendSummary(event.sceneId, true);
         return;
       }
       case "scene.batch": {
@@ -361,6 +382,7 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
       }
       case "scene.command": {
         renderer.emit(event.sceneId, event.command);
+        if (event.command.op === "clear") sendSummary(event.sceneId, true);
         return;
       }
       case "audio": {
@@ -378,6 +400,10 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
 
   let sandbox: SandboxHandle | null = null;
   const onSandboxStatus = (status: SandboxStatus, detail?: string): void => {
+    if (status === "ready" && renderer.unavailable) {
+      onSandboxStatus("failed", "the scene has no available renderer");
+      return;
+    }
     if (status === "ready") {
       phase = "ready";
       ready = true;
@@ -393,6 +419,13 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
     if (status === "disposed") phase = "disposed";
   };
 
+  const viewport = {
+    width: scope.innerWidth,
+    height: scope.innerHeight,
+    dpr: Math.min(Math.max(scope.devicePixelRatio || 1, 1), 3),
+  };
+  renderer.setViewport(viewport.width, viewport.height, viewport.dpr);
+
   try {
     sandbox = await mountSandboxedView({
       container,
@@ -400,8 +433,10 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
       viewKey: config.instanceId,
       nonce,
       theme: config.theme,
-      viewport: { width: scope.innerWidth, height: scope.innerHeight, dpr: scope.devicePixelRatio || 1 },
+      viewport,
+      onViewport: ({ width, height, dpr }) => renderer.setViewport(width, height, dpr),
       onMessage: handleViewMessage,
+      onError: handleViewMessage,
       onStatus: onSandboxStatus,
     });
   } catch (error) {
@@ -422,19 +457,33 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
     renderer.upsertScene(sceneSpecId(config.sceneSpec), 1, config.sceneSpec);
   }
 
-  const viewport = () => ({
-    width: scope.innerWidth,
-    height: scope.innerHeight,
-    dpr: Math.min(Math.max(scope.devicePixelRatio || 1, 1), 3),
-  });
-  const initial = viewport();
-  renderer.setViewport(initial.width, initial.height, initial.dpr);
-
   if (config.wsUrl) {
     socket = new OverlaySocket({
       url: config.wsUrl,
       instanceId: config.instanceId,
       onEvent: handleHostEvent,
+      onStatus: (status, close) => {
+        if (status !== "closed" || disposed || !privateSession) return;
+        const retire = (): void => {
+          api.dispose();
+          // Context recovery can replace the original canvas.
+          documentRef.getElementById(SHELL_SCENE_CANVAS_ID)?.remove();
+        };
+        if (close?.code === 1000 && close.reason === "Rehearsal ended") {
+          retire();
+          return;
+        }
+        // Reset reconnects to the same rehearsal. Only the next snapshot proves it's back.
+        disconnectedAt ??= scope.performance.now();
+        for (const id of renderer.resetHostScenes()) {
+          sendSummary(id, true);
+          summarySent.delete(id);
+        }
+        // End may have revoked the private session between a reset and the next handshake.
+        if (close?.code === 1006) {
+          void previewRetired(config, scope.location).then(gone => { if (gone) retire(); });
+        }
+      },
       onError: (message) => record("socket", message),
     });
     socket.connect();
@@ -453,12 +502,14 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
   };
   documentRef.addEventListener("visibilitychange", onVisibility);
 
+  const unavailable = (): boolean => renderer.unavailable ||
+    (disconnectedAt !== undefined && scope.performance.now() - disconnectedAt >= RESYNC_TIMEOUT_MS);
   const api: OverlayShellApi = {
     get instanceId() {
       return config.instanceId;
     },
     get phase() {
-      return phase;
+      return !disposed && unavailable() ? "failed" : phase;
     },
     getHealth: () => health.slice(),
     getSummaries: () => renderer.summaries(),
@@ -471,7 +522,7 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
       voices: audio.voiceStates(),
     }),
     getRev: () => rev,
-    isReady: () => ready,
+    isReady: () => ready && synchronized && !unavailable() && !disposed,
     setState: (next: JsonValue, nextRev?: number) => publishState(next, nextRev ?? rev + 1),
     setControls: (next: Record<string, JsonValue>, nextRev?: number) =>
       publishControls(next, nextRev ?? rev + 1),
@@ -480,6 +531,8 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
       if (disposed) return;
       disposed = true;
       if (frame !== null) scope.cancelAnimationFrame(frame);
+      for (const timer of summaryPending.values()) scope.clearTimeout(timer);
+      summaryPending.clear();
       documentRef.removeEventListener("visibilitychange", onVisibility);
       sandbox?.dispose();
       socket?.close();

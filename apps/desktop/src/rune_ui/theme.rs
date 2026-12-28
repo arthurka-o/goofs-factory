@@ -3,39 +3,22 @@
 
 use rune::{Color, TextStyle};
 
-/// Titlebar height on Windows and Linux.
-pub const TITLEBAR_H: f32 = 44.0;
-/// Sidebar width of the shell.
-pub const SIDEBAR_W: f32 = 240.0;
-pub const SIDEBAR_MIN_W: f32 = 136.0;
-pub const SIDEBAR_MAX_W: f32 = 640.0;
-/// Height of a sidebar, list and menu row.
 pub const ROW_H: f32 = 28.0;
-/// Height of a two-line sidebar row.
-pub const ROW_H_TWO_LINE: f32 = 45.0;
-/// Height of a pane header.
-pub const HEADER_H: f32 = 48.0;
-/// Inset of the main panel inside the shell.
-pub const PANEL_INSET: f32 = 8.0;
-pub const MAIN_RADIUS: f32 = 10.0;
 pub const CARD_RADIUS: f32 = 8.0;
 pub const ROW_RADIUS: f32 = 6.0;
 pub const DIALOG_RADIUS: f32 = 12.0;
 pub const COMPOSER_RADIUS: f32 = 10.0;
-pub const RAIL_W: f32 = 256.0;
-pub const GRID_MAX_W: f32 = 1056.0;
 pub const PALETTE_W: f32 = 680.0;
 pub const PALETTE_H: f32 = 600.0;
 pub const TOAST_W: f32 = 320.0;
 
-/// Controls, tabs, menu rows and sidebar rows: 13 / 16 · 440 · -0.04.
+/// Controls, tabs and menu rows: 13 / 16 · 440 · -0.04.
 pub const UI: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04);
 /// Labels, row titles and button text: 13 / 16 · 530 · -0.04.
 pub const UI_MED: TextStyle = TextStyle::new(13.0, 530.0).lh(16.0).tracking(-0.04);
 /// Section labels and compact meta: 12 / 16 · 440.
 pub const UI_SMALL: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
-/// Assistant prose: 14 / 22.4 · 440.
-pub const MD: TextStyle = TextStyle::new(14.0, 440.0).lh(22.4);
+pub const MD: TextStyle = TextStyle::new(14.0, 450.0).lh(21.0).tracking(-0.168);
 /// User prompt bubble: 14 / 21 · 440.
 pub const BUBBLE: TextStyle = TextStyle::new(14.0, 440.0).lh(21.0);
 pub const H1: TextStyle = TextStyle::new(17.0, 600.0).lh(24.0);
@@ -106,40 +89,40 @@ impl Pal {
             Self {
                 dark: true,
                 bg_base: c("#161616"),
-                bg_deep: c("#080808"),
-                layer1: c("#242424"),
-                layer2: c("#2e2e2e"),
-                layer3: c("#3a3a3a"),
-                layer4: c("#5c5c5c"),
+                bg_deep: c("#101010"),
+                layer1: c("#1e1e1f"),
+                layer2: c("#222222"),
+                layer3: c("#2b2b2c"),
+                layer4: c("#515153"),
                 contrast: c("#5c5c5c"),
                 inverse: c("#ffffff"),
                 button_neutral: c("#ffffff0f"),
                 accent: c("#3b5cf6"),
                 text: c("#fafafa"),
-                text_muted: c("#aeaeae"),
-                text_faint: c("#808080"),
-                text_accent: c("#a2bcff"),
+                text_muted: c("#b1b1b3"),
+                text_faint: c("#a1a1a4"),
+                text_accent: c("#a7beff"),
                 text_accent_hover: c("#c3d4fd"),
                 text_inverse: c("#161616"),
                 text_contrast: c("#ffffff"),
-                icon_base: c("#dbdbdb"),
-                icon_muted: c("#808080"),
-                icon_faint: c("#5c5c5c"),
-                border_muted: c("#ffffff14"),
-                border_base: c("#ffffff1a"),
-                border_strong: c("#ffffff33"),
-                border_focus: c("#a2bcff"),
-                hover: c("#ffffff0f"),
+                icon_base: c("#cacacb"),
+                icon_muted: c("#a1a1a4"),
+                icon_faint: c("#89898c"),
+                border_muted: c("#ffffff16"),
+                border_base: c("#ffffff29"),
+                border_strong: c("#ffffff46"),
+                border_focus: c("#aec2ff"),
+                hover: c("#ffffff0e"),
                 pressed: c("#ffffff1a"),
                 scrim: c("#00000099"),
                 success_bg: c("#14361d"),
-                success_fg: c("#6bd586"),
+                success_fg: c("#80d59a"),
                 success_border: c("#1d783c"),
                 warning_bg: c("#4b4025"),
-                warning_fg: c("#f2cf76"),
+                warning_fg: c("#f2ca78"),
                 warning_border: c("#ac8833"),
                 danger_bg: c("#461516"),
-                danger_fg: c("#f17471"),
+                danger_fg: c("#ff9292"),
                 danger_border: c("#97252b"),
                 info_bg: c("#021945"),
                 info_fg: c("#7698fd"),
@@ -160,7 +143,7 @@ impl Pal {
                 accent: c("#3b5cf6"),
                 text: c("#161616"),
                 text_muted: c("#5c5c5c"),
-                text_faint: c("#808080"),
+                text_faint: c("#636367"),
                 text_accent: c("#3b5cf6"),
                 text_accent_hover: c("#0b34f4"),
                 text_inverse: c("#ffffff"),
@@ -176,10 +159,10 @@ impl Pal {
                 pressed: c("#00000014"),
                 scrim: c("#00000066"),
                 success_bg: c("#e7f9ea"),
-                success_fg: c("#198b43"),
+                success_fg: c("#117238"),
                 success_border: c("#b8e9c1"),
                 warning_bg: c("#fefaec"),
-                warning_fg: c("#cb9f34"),
+                warning_fg: c("#886015"),
                 warning_border: c("#f7e5b5"),
                 danger_bg: c("#fceceb"),
                 danger_fg: c("#b82d35"),

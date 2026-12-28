@@ -18,7 +18,7 @@ import {
 } from "./gfsb.js";
 import { Fnv1a64, hashCanonicalJson } from "./hash.js";
 import { createRecipeSim, emitBurst, stepRecipe, type RecipeSim } from "./recipe.js";
-import { visualSceneSpec } from "./protocol.js";
+import { isProtocolSceneSpec, LIMITS, visualSceneSpec } from "./protocol.js";
 import type {
   QualityTier,
   SceneBackendKind,
@@ -156,11 +156,14 @@ function emptyScene(id: string, rect: SceneRect, z: number, fit: SceneFit, visib
   };
 }
 
+const BACKEND_TIMEOUT_MS = 5_000;
+
 export class SceneRenderer {
   #canvas: HTMLCanvasElement;
   #options: SceneRendererOptions;
   #backend: SceneBackend | null = null;
   #backendKind: SceneBackendKind | null = null;
+  #unavailable = false;
   #scenes = new Map<string, SceneRuntime>();
   #viewport = { width: 1920, height: 1080, dpr: 1 };
   #tier: QualityTier = "high";
@@ -170,7 +173,8 @@ export class SceneRenderer {
   #windowStart = 0;
   #slowWindows = 0;
   #fastSince = 0;
-  #contextLost = false;
+  #blockedSince: number | null = null;
+  #disposed = false;
   #rebuilding: Promise<void> | null = null;
 
   constructor(options: SceneRendererOptions) {
@@ -188,12 +192,17 @@ export class SceneRenderer {
     return this.#backendKind;
   }
 
+  get unavailable(): boolean {
+    return this.#unavailable || (this.#blockedSince !== null && performance.now() - this.#blockedSince >= BACKEND_TIMEOUT_MS);
+  }
+
   get tier(): QualityTier {
     return this.#tier;
   }
 
   /** Picks the fastest backend that initialises: pixi, then raw webgl2, then canvas2d. */
   async init(): Promise<SceneBackendKind | null> {
+    this.#blockedSince ??= performance.now();
     const preferred = this.#options.preferredBackend ?? "auto";
     const order: SceneBackendKind[] =
       preferred === "auto"
@@ -206,11 +215,18 @@ export class SceneRenderer {
 
     for (const kind of order) {
       const backend = await this.#createBackend(kind);
+      if (this.#disposed) return null;
       if (!backend) continue;
       try {
         await backend.init(this.#canvas, this.#resolution());
+        if (this.#disposed) {
+          backend.dispose();
+          return null;
+        }
+        this.#blockedSince = null;
         this.#backend = backend;
         this.#backendKind = kind;
+        this.#unavailable = false;
         this.#applyViewport();
         for (const scene of this.#scenes.values()) {
           if (scene.atlas) backend.setAtlas(scene.id, scene.atlas);
@@ -219,9 +235,11 @@ export class SceneRenderer {
         this.#emit({ type: "backend", backend: kind });
         return kind;
       } catch (error) {
+        if (this.#disposed) return null;
         this.#emit({ type: "error", message: "backend " + kind + " failed: " + describe(error) });
       }
     }
+    this.#unavailable = true;
     this.#emit({ type: "error", message: "no scene backend could be initialised" });
     return null;
   }
@@ -231,7 +249,7 @@ export class SceneRenderer {
     this.#applyViewport();
   }
 
-  upsertScene(sceneId: string, generation: number, spec: SceneSpec): void {
+  upsertScene(sceneId: string, generation: number, spec: SceneSpec): boolean {
     const visual = visualSceneSpec(spec);
     const specHash = hashCanonicalJson(spec);
     const existing = this.#scenes.get(sceneId);
@@ -242,7 +260,7 @@ export class SceneRenderer {
       existing.capacity = visual.capacity;
       existing.recipe = visual.kind === "visual-recipe" ? createRecipeSim(visual) : undefined;
       existing.dirty = true;
-      return;
+      return false;
     }
     let scene: SceneRuntime;
     if (existing) {
@@ -263,6 +281,7 @@ export class SceneRenderer {
     scene.dirty = true;
     this.#scenes.set(sceneId, scene);
     if (this.#backend && scene.atlas) this.#backend.setAtlas(sceneId, scene.atlas);
+    return true;
   }
 
   setMount(sceneId: string, rect: SceneRect, z: number, fit: SceneFit, visible: boolean): void {
@@ -279,6 +298,18 @@ export class SceneRenderer {
     if (!scene) return;
     scene.atlas = atlas;
     this.#backend?.setAtlas(sceneId, atlas);
+  }
+
+  resetHostScenes(): string[] {
+    const reset: string[] = [];
+    for (const [id, scene] of this.#scenes) {
+      if (!isProtocolSceneSpec(scene.spec)) continue;
+      // The view stays mounted and will not resend its rectangle until it changes.
+      this.#backend?.clearAtlas(id);
+      this.#scenes.set(id, emptyScene(id, scene.rect, scene.z, scene.fit, scene.visible));
+      reset.push(id);
+    }
+    return reset;
   }
 
   removeScene(sceneId: string): void {
@@ -362,7 +393,7 @@ export class SceneRenderer {
 
   render(nowMs: number): void {
     this.#measure(nowMs);
-    if (this.#contextLost || !this.#backend) return;
+    if (this.#blockedSince !== null || !this.#backend) return;
     const drawList: SceneDrawData[] = [];
     for (const scene of this.#orderedScenes()) {
       const data = this.#drawData(scene, nowMs);
@@ -386,6 +417,7 @@ export class SceneRenderer {
   }
 
   dispose(): void {
+    this.#disposed = true;
     this.#canvas.removeEventListener("webglcontextlost", this.#onContextLost);
     this.#canvas.removeEventListener("webglcontextrestored", this.#onContextRestored);
     this.#backend?.dispose();
@@ -504,7 +536,8 @@ export class SceneRenderer {
     if (needed <= scene.slotsAllocated) return;
     let size = Math.max(64, scene.slotsAllocated);
     while (size < needed) size *= 2;
-    const limit = Math.max(needed, Math.min(size, Math.max(scene.capacity, 64)));
+    // Display capacity limits drawing. Excess IDs still participate in updates and swap removal.
+    const limit = Math.min(size, LIMITS.protocolCapacity);
     const copy = (source: Float32Array, next: Float32Array): void => {
       next.set(source.subarray(0, scene.slotsAllocated));
     };
@@ -545,11 +578,11 @@ export class SceneRenderer {
   }
 
   #allocateSlot(scene: SceneRuntime): number {
-    this.#ensureSlots(scene, scene.nextSlot + 1);
     if (scene.freeTop > 0) {
       scene.freeTop -= 1;
       return scene.freeSlots[scene.freeTop]!;
     }
+    this.#ensureSlots(scene, scene.nextSlot + 1);
     const slot = scene.nextSlot;
     scene.nextSlot += 1;
     return slot;
@@ -565,7 +598,6 @@ export class SceneRenderer {
     scene.slotOf.set(scene.ids[movedSlot]!, listIndex);
     scene.liveCount = last;
     scene.slotOf.delete(id);
-    this.#ensureSlots(scene, scene.slotsAllocated);
     scene.freeSlots[scene.freeTop] = slot;
     scene.freeTop += 1;
   }
@@ -625,6 +657,10 @@ export class SceneRenderer {
         for (const patch of op.entities) {
           let listIndex = scene.slotOf.get(patch.id);
           if (listIndex === undefined) {
+            if (scene.liveCount >= LIMITS.protocolCapacity) {
+              ignored += 1;
+              continue;
+            }
             const slot = this.#allocateSlot(scene);
             listIndex = scene.liveCount;
             scene.slotOf.set(patch.id, listIndex);
@@ -788,7 +824,7 @@ export class SceneRenderer {
 
   #updateStatus(scene: SceneRuntime): void {
     let status: SceneStatus = "ready";
-    if (this.#contextLost) {
+    if (this.#blockedSince !== null && (this.#backend || this.#rebuilding)) {
       status = "context-lost";
     } else if (this.#backendKind === "canvas2d") {
       const limit = this.#backend?.maxInstances ?? 0;
@@ -928,7 +964,7 @@ export class SceneRenderer {
 
   #onContextLost = (event: Event): void => {
     event.preventDefault();
-    this.#contextLost = true;
+    this.#blockedSince ??= performance.now();
     const sceneIds: string[] = [];
     for (const scene of this.#scenes.values()) {
       scene.contextLosses += 1;
@@ -940,7 +976,7 @@ export class SceneRenderer {
   };
 
   #onContextRestored = (): void => {
-    if (this.#rebuilding) return;
+    if (this.#rebuilding || this.#disposed) return;
     this.#rebuilding = this.#rebuild().finally(() => {
       this.#rebuilding = null;
     });
@@ -953,8 +989,8 @@ export class SceneRenderer {
     this.#backendKind = null;
     this.#replaceCanvas();
     oldBackend?.dispose();
-    this.#contextLost = false;
     const kind = await this.init();
+    if (this.#disposed) return;
     if (!kind) {
       this.#emit({ type: "error", message: "the scene context could not be restored" });
       return;

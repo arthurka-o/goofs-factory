@@ -1,248 +1,215 @@
-//! The dashboard: the workspace landing page.
+//! Home opens a private example or sends an idea to Workbench for review.
 
-use std::sync::LazyLock;
+use rune::{Align, Color, El, Key, TextStyle, col, el, row};
 
 use crate::rune_ui::i18n::{message, tr};
-use crate::rune_ui::widgets::{button_state, neutral_button, text, text_area};
-use rune::{El, Key, Pixels, TextStyle, col, el, row};
+use crate::rune_ui::surface::{self, Glyph, glyph, txt};
+use crate::rune_ui::theme::Pal;
+use crate::rune_ui::widgets::{Clickable, styled_area};
+use crate::rune_ui::{Layout, Ui, cards};
 
-use crate::rune_ui::cards::{self, CONTENT_MAX_W, CardData, GRID_GAP, PAGE_PAD_X};
-use crate::rune_ui::model::MAX_GOOFS;
-use crate::rune_ui::theme::{Pal, ROW_RADIUS, Tone};
-use crate::rune_ui::{Layout, Ui};
-
-const HERO_TITLE: TextStyle = TextStyle::new(22.0, 650.0).lh(28.0).tracking(-0.5);
-
-fn turtle(size: f32) -> El {
-    static ICON: LazyLock<Pixels> = LazyLock::new(|| {
-        let image = rune::image::png_rgba8(crate::rune_ui::APP_ICON).expect("bundled app icon");
-        let (w, h) = image.dimensions();
-        Pixels::from_rgba(w, h, image.into_raw())
+fn prompt(state: &Ui, p: &Pal, narrow: bool) -> El {
+    let enabled =
+        !state.dashboard_prompt.text.trim().is_empty() && !state.is_pending("creation-start");
+    let (face, ink) = if enabled {
+        (p.accent, p.text_contrast)
+    } else if p.dark {
+        (Color::srgb_u8(60, 60, 62), Color::srgb_u8(195, 195, 197))
+    } else {
+        (p.layer4, p.text_muted)
+    };
+    let label = tr("Send idea");
+    let mut submit = row()
+        .key("dashboard-build")
+        .h(34.)
+        .px(11.)
+        .gap(7.)
+        .items_center()
+        .radius(7.)
+        .fill(face)
+        .clickable(p, label)
+        .description(tr("Send your idea to the Workbench for review."))
+        .disabled(!enabled)
+        .child(glyph(Glyph::Send, 15., ink))
+        .child(txt(label, 13., 550., 17., -0.156, ink))
+        .on_press(|s: &mut Ui| s.build_goof());
+    if enabled {
+        submit = submit
+            .hover(if p.dark {
+                Color::srgb_u8(73, 103, 245)
+            } else {
+                p.text_accent_hover
+            })
+            .press(p.accent);
+    }
+    let size = if narrow { 15. } else { 16. };
+    let input = styled_area(
+        &state.dashboard_prompt,
+        TextStyle::new(size, 450.)
+            .lh(size * 1.48)
+            .tracking(-0.012 * size),
+        if narrow { 74. } else { 60. },
+    )
+    .key("dashboard.prompt")
+    .w_full()
+    .min_w(0.)
+    .max_h(210.)
+    .px(1.)
+    .color(p.text)
+    .placeholder(
+        tr("Give chat a shared score I can track in my panel."),
+        p.text_faint,
+    )
+    .role("textbox")
+    .label(tr("Describe the goof you want"))
+    .on_edit(|s: &mut Ui| &mut s.dashboard_prompt)
+    .on_input_key(|s: &mut Ui, event, _tx| {
+        if !s.dashboard_prompt.is_composing() && event.key == Key::Enter && event.mods.is_empty() {
+            s.build_goof();
+            return true;
+        }
+        false
     });
-    el().size(size, size)
-        .pixels_fit(&ICON, rune::SurfaceFit::Fit)
-        .a11y_hidden()
-}
-
-/// The dashboard of the workspace.
-pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
-    let inner_w = cards::content_width(layout);
-    let columns = cards::columns_for(inner_w);
-    let card_w = cards::card_width(inner_w, columns);
-
-    let empty = state.dashboard_prompt.text.trim().is_empty();
-    let pending = state.is_pending("creation-start");
-    let submit = if empty && !pending {
-        neutral_button(pal, tr("Send idea"))
-    } else {
-        button_state(pal, tr("Send idea"), pending)
-    }
-    .key("dashboard-build")
-    .description(tr("Send your idea to the Workbench for review."))
-    .disabled(empty || pending)
-    .on_press(|s: &mut Ui| s.build_goof());
-    let prompt = col()
-        .w_full()
-        .min_w(0.0)
-        .gap(6.0)
-        .padding(10.0)
-        .radius(10.0)
-        .fill(pal.layer1)
-        .border(1.0, pal.border_base)
-        .child(
-            text_area(&state.dashboard_prompt, 74.0)
-                .key("dashboard.prompt")
-                .w_full()
-                .min_w(0.0)
-                .max_h(74.0)
-                .px(4.0)
-                .py(2.0)
-                .radius(ROW_RADIUS)
-                .fill(pal.layer1)
-                .border(1.0, pal.layer1)
-                .color(pal.text)
-                .placeholder(
-                    tr("When someone types !boom in chat, launch fireworks."),
-                    pal.text_muted,
-                )
-                .role("textbox")
-                .label(tr("Describe the goof you want"))
-                .focus_ring(2.0, 1.0, pal.border_focus)
-                .on_edit(|s: &mut Ui| &mut s.dashboard_prompt)
-                .on_input_key(|s: &mut Ui, event, _tx| {
-                    if s.dashboard_prompt.is_composing() {
-                        return false;
-                    }
-                    if event.key == Key::Enter && event.mods.is_empty() {
-                        s.build_goof();
-                        return true;
-                    }
-                    false
-                }),
-        )
-        .child(
-            row()
-                .w_full()
-                .min_w(0.0)
-                .items_center()
-                .child(el().grow(1.0))
-                .child(submit),
-        );
-    let greeting = col()
-        .min_w(0.0)
-        .gap(8.0)
-        .child(
-            text(tr("What should happen on stream?"))
-                .font(HERO_TITLE)
-                .color(pal.text)
-                .min_w(0.0)
-                .wrap()
-                .role("heading")
-                .level(1),
-        )
-        .child(prompt);
-    let hero = if layout.width < 560.0 {
-        col()
-            .key("dashboard-hero")
-            .w_full()
-            .min_w(0.0)
-            .gap(14.0)
-            .child(turtle(84.0))
-            .child(greeting.w_full())
-    } else {
-        row()
-            .key("dashboard-hero")
-            .w_full()
-            .min_w(0.0)
-            .gap(20.0)
-            .items_center()
-            .child(turtle(104.0).shrink())
-            .child(greeting.grow(1.0).min_w(0.0))
-    };
-
-    let running = |id: &str| {
-        state
-            .snapshot
-            .instances
-            .iter()
-            .any(|i| i.goof_id == id && i.status == "running")
-    };
-    let your_cards: Vec<El> = state
-        .snapshot
-        .goofs
-        .iter()
-        .filter(|goof| goof.origin == "workspace")
-        .take(MAX_GOOFS)
-        .enumerate()
-        .map(|(index, goof)| {
-            cards::goof_card(
-                pal,
-                card_w,
-                "your",
-                index,
-                &super::library::card_data(goof, running(&goof.id)),
-            )
-        })
-        .collect();
-
-    let mut feed_cards: Vec<El> = Vec::new();
-    let examples = &state.snapshot.recommended;
-    let mut private_examples = true;
-    for (index, goof) in examples.iter().take(MAX_GOOFS).enumerate() {
-        let live = running(&goof.id);
-        if live {
-            private_examples = false;
-        }
-        feed_cards.push(cards::goof_card(
-            pal,
-            card_w,
-            "feed",
-            index,
-            &super::library::card_data(goof, live),
-        ));
-    }
-    for item in &state.snapshot.curated {
-        if feed_cards.len() >= MAX_GOOFS || examples.iter().any(|goof| goof.id == item.id) {
-            continue;
-        }
-        private_examples = false;
-        let index = feed_cards.len();
-        let label = if item.channel.is_empty() || item.channel == "curated" {
-            tr("Library").to_string()
-        } else {
-            item.channel.clone()
-        };
-        feed_cards.push(cards::goof_card(
-            pal,
-            card_w,
-            "feed",
-            index,
-            &CardData {
-                id: item.id.clone(),
-                name: cards::pretty_id(&item.id),
-                description: tr("Curated goof from the server library").to_string(),
-                version: item.version.clone(),
-                label,
-                tone: Tone::Muted,
-            },
-        ));
-    }
-
-    let mut scroll = col()
-        .key("dashboard-scroll")
-        .w_full()
-        .max_w(CONTENT_MAX_W)
-        .h_full()
-        .min_w(0.0)
-        .min_h(0.0)
-        .px(PAGE_PAD_X)
-        .pt(18.0)
-        .pb(24.0)
-        .gap(22.0)
-        .scroll(rune::ScrollSpec::default())
-        .child(hero);
-    let your_count = your_cards.len();
-    let feed_title = if private_examples {
-        tr("Try an example in private")
-    } else {
-        tr("Goofs for you")
-    };
-    for (key, title, meta, tiles) in [
-        (
-            "your",
-            tr("Your goofs"),
-            (your_count > 1).then(|| message("{your_count} goofs", &[&your_count])),
-            your_cards,
-        ),
-        ("feed", feed_title, None, feed_cards),
-    ] {
-        if tiles.is_empty() {
-            continue;
-        }
-        let grid = row()
-            .key(format!("{key}-goofs-grid"))
-            .w_full()
-            .min_w(0.0)
-            .gap(GRID_GAP)
-            .flex_wrap()
-            .items_start()
-            .children(tiles);
-        scroll = scroll.child(
-            col()
-                .key(format!("{key}-goofs-section"))
-                .w_full()
-                .min_w(0.0)
-                .gap(10.0)
-                .child(cards::section_header(pal, title, meta))
-                .child(grid),
-        );
-    }
-
     col()
         .w_full()
-        .h_full()
-        .min_w(0.0)
-        .min_h(0.0)
+        .min_w(0.)
+        .px(if narrow { 13. } else { 17. })
+        .pt(if narrow { 14. } else { 18. })
+        .pb(14.)
+        .gap(10.)
+        .radius(13.)
+        .fill(if p.dark {
+            Color::srgb_u8(36, 36, 37)
+        } else {
+            p.layer1
+        })
+        .border(1., p.border_base)
+        .focus_within_ring(1.5, 0., p.border_focus)
+        .child(input)
+        .child(row().w_full().min_w(0.).child(el().grow(1.)).child(submit))
+}
+
+pub fn view(state: &Ui, p: &Pal, layout: Layout) -> El {
+    let narrow = layout.width <= 650.;
+    let short = layout.height <= 750.;
+    let top = if narrow {
+        (layout.height * 0.08).clamp(42., 85.)
+    } else if short {
+        53.
+    } else {
+        (layout.height * 0.11).clamp(54., 132.)
+    };
+    let size = (layout.width * 0.027).clamp(28., 37.);
+    let title = txt(
+        tr("What should happen on stream?"),
+        size,
+        605.,
+        size * 1.2,
+        -size * 0.049,
+        p.text,
+    )
+    .key("dashboard-hero")
+    .w_full()
+    .min_w(0.)
+    .align(Align::Center)
+    .wrap()
+    .role("heading")
+    .level(1);
+    let mut form = col()
+        .min_w(0.)
+        .w_full()
+        .max_w(if layout.width <= 820. { 605. } else { 664. })
+        .pt(top)
+        .pb(48.)
         .items_center()
-        .child(scroll)
+        .child(surface::mark(if narrow || short { 78. } else { 90. }))
+        .child(el().h(13.))
+        .child(title)
+        .child(el().h(if narrow { 24. } else { 29. }))
+        .child(prompt(state, p, narrow));
+
+    let goofs = &state.snapshot.goofs;
+    let featured = goofs
+        .iter()
+        .filter(|g| g.origin == "curated")
+        .min_by_key(|g| {
+            (
+                !cards::instance(state, g).is_some_and(|i| i.status == "running"),
+                g.id != "tomato-throw",
+            )
+        });
+    if let Some(goof) = featured {
+        let live = cards::instance(state, goof).is_some_and(|i| i.status == "running");
+        let title = if live {
+            tr("Goofs for you")
+        } else {
+            tr("Or try one in private")
+        };
+        form = form.child(
+            col()
+                .key("feed-goofs-section")
+                .w_full()
+                .min_w(0.)
+                .pt(if narrow {
+                    32.
+                } else if short {
+                    33.
+                } else {
+                    45.
+                })
+                .child(heading(p, title))
+                .child(surface::rule(p))
+                .child(
+                    cards::goof_row(state, p, goof, "feed", 0, layout.width)
+                        .w_full()
+                        .py(12.),
+                ),
+        );
+    }
+    let yours = goofs.iter().filter(|g| g.origin == "workspace");
+    let count = yours.clone().count();
+    if count > 0 {
+        let header = row()
+            .w_full()
+            .min_w(0.)
+            .items_center()
+            .gap(9.)
+            .flex_wrap()
+            .child(heading(p, tr("Your goofs")))
+            .children((count > 1).then(|| {
+                surface::small(message("{your_count} goofs", &[&count]), p.text_faint).pb(12.)
+            }));
+        let mut section = col()
+            .key("your-goofs-section")
+            .w_full()
+            .min_w(0.)
+            .pt(30.)
+            .child(header);
+        for (index, goof) in yours.enumerate() {
+            section = section.child(surface::rule(p)).child(
+                cards::goof_row(state, p, goof, "your", index, layout.width)
+                    .w_full()
+                    .py(12.),
+            );
+        }
+        form = form.child(section);
+    }
+    surface::page(layout).child(
+        col()
+            .key("dashboard-scroll")
+            .w_full()
+            .min_w(0.)
+            .h_full()
+            .min_h(0.)
+            .items_center()
+            .scroll(rune::ScrollSpec::default())
+            .child(form),
+    )
+}
+
+fn heading(p: &Pal, title: &str) -> El {
+    txt(title, 13.5, 490., 20.25, -0.162, p.text_muted)
+        .pb(12.)
+        .role("heading")
+        .level(2)
 }

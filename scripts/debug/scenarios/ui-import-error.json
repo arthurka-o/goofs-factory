@@ -4,7 +4,7 @@
   "actions": [
     {
       "op": "click",
-      "target": "Library"
+      "target": "role:button:Library"
     },
     {
       "op": "waitFor",
@@ -15,11 +15,12 @@
     },
     {
       "op": "click",
-      "target": "Import"
+      "target": "key:library-import"
     },
     {
       "op": "waitFor",
       "label": "import form opens",
+      "element": { "role": "dialog", "name": "Import a goof" },
       "expect": {
         "texts": [
           "Import a goof"
@@ -33,7 +34,7 @@
     },
     {
       "op": "click",
-      "target": "Import goof"
+      "target": "key:import-submit"
     },
     {
       "op": "waitFor",

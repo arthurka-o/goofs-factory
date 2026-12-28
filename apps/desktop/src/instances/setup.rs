@@ -2,6 +2,8 @@
 use super::*;
 use crate::integrations::local_tts;
 
+pub(crate) mod triggers;
+
 #[cfg(feature = "rune-ui")]
 #[derive(Clone, Debug, Default)]
 pub enum Rewards {
@@ -69,6 +71,41 @@ impl Field {
     }
 }
 
+fn settings_key(goof: &str, tree: &str) -> String {
+    format!("studio.setup.{goof}.{tree}")
+}
+
+#[cfg(feature = "rune-ui")]
+pub(crate) fn trigger_fields(controls: &Value) -> Value {
+    let fields = controls
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, value)| {
+            triggers::studio_field(key)
+                || (key.ends_with("_enabled") && value.is_boolean())
+                || (value.is_string()
+                    && ["_command", "_reward_title", "_reward_id", "_audience"]
+                        .iter()
+                        .any(|suffix| key.ends_with(suffix)))
+        });
+    Value::Object(
+        fields
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+    )
+}
+
+pub(crate) fn saved_setup(
+    storage: &crate::storage::Storage,
+    record: &GoofRecord,
+) -> GoofResult<Option<Value>> {
+    Ok(storage
+        .setting(&settings_key(&record.id, &record.tree_sha256))?
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .filter(Value::is_object))
+}
+
 impl Setup {
     fn index_images(&mut self, core: &AppCore) {
         for item in &self.library {
@@ -125,6 +162,11 @@ impl Setup {
     }
 
     #[cfg(feature = "rune-ui")]
+    pub fn toggle_trigger(&mut self, id: &str) {
+        triggers::toggle(&self.defs, &mut self.values, id);
+    }
+
+    #[cfg(feature = "rune-ui")]
     pub fn toggle_audience(&mut self, id: &str, role: &str) {
         let Some(field) = self
             .fields
@@ -153,6 +195,15 @@ impl Setup {
         if field.options.iter().any(|v| v == &next) {
             self.values[id] = Value::String(next);
         }
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn unlinked_title(&self, field: &Field) -> bool {
+        field.reward()
+            && field.binding.as_ref().is_some_and(|binding| {
+                field.id == format!("{binding}_reward_title")
+                    && self.values[format!("{binding}_reward_id")] == ""
+            })
     }
 
     pub fn selected(&self, field: &Field) -> &Value {
@@ -255,7 +306,7 @@ impl Setup {
     }
 
     fn key(&self) -> String {
-        format!("studio.setup.{}.{}", self.goof, self.tree)
+        settings_key(&self.goof, &self.tree)
     }
 
     fn apply(&self, controls: &mut Value) {
@@ -263,6 +314,15 @@ impl Setup {
             controls[&field.id] = self.selected(field).clone();
         }
     }
+}
+
+#[cfg(feature = "rune-ui")]
+pub(crate) fn manual_controls(defs: &Value) -> bool {
+    defs["controls"].as_array().is_some_and(|controls| {
+        controls
+            .iter()
+            .any(|d| assignment(d).is_none() && d["id"].is_string())
+    })
 }
 
 pub(crate) fn assignment(def: &Value) -> Option<&str> {
@@ -369,6 +429,7 @@ fn merge_values(setup: &Setup, defaults: &Value, saved: &Value) -> GoofResult<Va
             chosen.clone()
         };
     }
+    triggers::project(&mut values, &triggers::disabled(&setup.defs, saved));
     Ok(values)
 }
 
@@ -402,7 +463,53 @@ fn validate_setup(setup: &Setup) -> GoofResult<()> {
     Ok(())
 }
 
+#[cfg(feature = "rune-ui")]
+#[derive(Debug, Clone)]
+pub struct ExamplePanel {
+    pub manifest: goofs_protocol::PanelManifest,
+    pub images: BTreeMap<String, std::path::PathBuf>,
+}
+
+#[cfg(feature = "rune-ui")]
+impl ExamplePanel {
+    // Bundled examples have no installed panel. Keep their checked tree local to this run.
+    fn checked(
+        record: &GoofRecord,
+        panel: Option<&goofs_protocol::PanelManifest>,
+    ) -> Option<Arc<Self>> {
+        let manifest = panel.filter(|_| record.bundled_content())?;
+        let images = crate::goofs::panel::bundled_panel_images(&record.path).ok()?;
+        crate::goofs::panel::validate_panel_image_aliases(&manifest.tree, &images).ok()?;
+        Some(Arc::new(Self {
+            manifest: manifest.clone(),
+            images,
+        }))
+    }
+}
+
+#[cfg(feature = "rune-ui")]
+pub(crate) fn panel_action(
+    storage: &crate::storage::Storage,
+    panel_id: &str,
+    action_id: &str,
+    payload: Option<Value>,
+    example: Option<&ExamplePanel>,
+) -> GoofResult<goofs_protocol::PanelAction> {
+    match example {
+        Some(ex) if ex.manifest.panel_id == panel_id => {
+            crate::goofs::panel::check_declared_action(&ex.manifest, action_id, payload)
+        }
+        Some(_) => Err(GoofError::new(
+            "panel_inactive",
+            "The selected goof changed.",
+        )),
+        None => crate::goofs::panel::checked_action(storage, panel_id, action_id, payload),
+    }
+}
+
 pub(super) struct StudioBuild {
+    #[cfg(feature = "rune-ui")]
+    example_panel: Option<Arc<ExamplePanel>>,
     path: std::path::PathBuf,
     pub(super) manifest: goofs_protocol::GoofManifest,
     pub(super) contract: Option<goofs_protocol::StateContract>,
@@ -410,6 +517,41 @@ pub(super) struct StudioBuild {
     pub(super) view: Option<BundledView>,
     pub(super) initial: Value,
     pub(super) logic: LogicBundle,
+}
+
+#[cfg(feature = "rune-ui")]
+impl StudioBuild {
+    pub(super) fn session_panel(
+        &self,
+        core: &AppCore,
+        boot: &BootInfo,
+    ) -> Option<Arc<ExamplePanel>> {
+        let mut panel = self.example_panel.clone()?;
+        // A bundled panel uses the default slot as its thumbnail. Show this run's pinned assignment.
+        let source = &self.example_panel.as_ref()?.images;
+        for def in self.defs["controls"].as_array().into_iter().flatten() {
+            if assignment(def) != Some("image") {
+                continue;
+            }
+            let (Some(key), Some(slot)) = (def["id"].as_str(), def["default"].as_str()) else {
+                continue;
+            };
+            let Some(chosen) = boot.controls[key].as_str() else {
+                continue;
+            };
+            let path = if let Some(asset) = boot.media.get(chosen) {
+                media::path(core, &asset.hash).ok()
+            } else {
+                source.get(chosen).cloned()
+            };
+            if let Some(path) = path
+                && source.get(slot) != Some(&path)
+            {
+                Arc::make_mut(&mut panel).images.insert(slot.into(), path);
+            }
+        }
+        Some(panel)
+    }
 }
 
 impl InstanceManager {
@@ -465,6 +607,8 @@ impl InstanceManager {
                         .map(|artifact| Self::read_view(&candidate.source, artifact))
                         .transpose()?;
                     Ok(Arc::new(StudioBuild {
+                        #[cfg(feature = "rune-ui")]
+                        example_panel: ExamplePanel::checked(record, report.checks.panel.as_ref()),
                         path: record.path.clone(),
                         manifest,
                         contract: report.state_contract.clone(),
@@ -547,12 +691,7 @@ impl InstanceManager {
             setup.library = media::library(&self.core)?;
             setup.index_images(&self.core);
         }
-        let stored = self
-            .core
-            .storage()
-            .setting(&setup.key())?
-            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-            .filter(Value::is_object);
+        let stored = saved_setup(self.core.storage(), record)?;
         setup.configured = stored.is_some();
         if !setup.fields.is_empty() {
             let defaults = controls_map(defs);
@@ -654,7 +793,7 @@ impl InstanceManager {
                 .ok_or_else(missing)?
                 .clone()
         };
-        if !self.test_mode {
+        if audition::Audition::enabled(self.test_mode) {
             player.play(bytes, 1., true);
         }
         Ok(())
@@ -665,7 +804,9 @@ impl InstanceManager {
         let field = setup
             .fields
             .iter()
-            .find(|f| f.id == id && (f.input() || f.collection.is_some()))
+            .find(|f| {
+                f.id == id && (f.input() || setup.unlinked_title(f) || f.collection.is_some())
+            })
             .ok_or_else(|| GoofError::new("setup", "Reopen Configure."))?;
         let value = if let Some((min, max, _)) = field.range {
             let number = edit
@@ -725,7 +866,9 @@ impl InstanceManager {
     ) -> GoofResult<()> {
         let mut setup = self.read_setup(record, &boot.control_defs, &boot.assets)?;
         if resuming && !setup.configured {
-            setup.values = merge_values(&setup, &setup.values, controls)?;
+            let mut previous = controls.clone();
+            triggers::project(&mut previous, &boot.disabled_triggers);
+            setup.values = merge_values(&setup, &setup.values, &previous)?;
             validate_setup(&setup)?;
         }
         for field in &setup.fields {
@@ -739,6 +882,7 @@ impl InstanceManager {
                 ));
             }
         }
+        boot.disabled_triggers = triggers::disabled(&setup.defs, &setup.values);
         setup.apply(controls);
         boot.media = setup.overrides()?;
         boot.local_voices = setup.voice_bindings()?;

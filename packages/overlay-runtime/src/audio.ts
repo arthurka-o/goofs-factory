@@ -42,6 +42,7 @@ export class AudioBridge {
   #options: AudioEngineOptions;
   #context: AudioContext | null = null;
   #starts: number[] = [];
+  #pending = new Map<number, string>();
   #voices = new Map<number, Voice>();
   #nextVoice = 1;
   #volumes = new Map<string, number>();
@@ -91,20 +92,33 @@ export class AudioBridge {
     const maxStarts = this.#options.maxStartsPerSecond ?? 8;
     const maxVoices = this.#options.maxConcurrentVoices ?? 4;
     this.#starts = this.#starts.filter((stamp) => at - stamp < 1000);
-    if (this.#starts.length >= maxStarts || this.#voices.size >= maxVoices) {
+    // A voice can already be stoppable while its HTMLAudioElement.play() is still pending.
+    const occupied = new Set([...this.#pending.keys(), ...this.#voices.keys()]);
+    if (this.#starts.length >= maxStarts || occupied.size >= maxVoices) {
       return this.#fail(cue, at, "rate_limited");
     }
     this.#starts.push(at);
 
-    const bytes = supplied ?? (await this.#options.fetchCue(cue));
-    if (!bytes) return this.#fail(cue, at, "not_found");
-    const volume = options.volume ?? this.#volumes.get(cue) ?? 1;
-    const fadeMs = options.fadeMs ?? 0;
+    // Stop can arrive during ticket renewal or decoding. A later play of the same cue is independent.
+    const id = this.#nextVoice++;
+    this.#pending.set(id, cue);
     try {
-      await this.#start(cue, bytes, volume, options.loop === true, fadeMs, options.mime);
-    } catch (error) {
-      void error;
-      return this.#fail(cue, at, "unsupported");
+      const bytes = supplied ?? (await this.#options.fetchCue(cue));
+      if (!this.#pending.has(id)) return this.#fail(cue, at, "blocked");
+      if (!bytes) return this.#fail(cue, at, "not_found");
+      const volume = options.volume ?? this.#volumes.get(cue) ?? 1;
+      const fadeMs = options.fadeMs ?? 0;
+      await this.#start(id, cue, bytes, volume, options.loop === true, fadeMs, options.mime);
+      if (!this.#pending.has(id)) return this.#fail(cue, at, "blocked");
+    } catch {
+      const voice = this.#voices.get(id);
+      if (voice) {
+        this.#voices.delete(id);
+        voice.stop();
+      }
+      return this.#fail(cue, at, this.#pending.has(id) ? "unsupported" : "blocked");
+    } finally {
+      this.#pending.delete(id);
     }
     this.#record(cue, at, true, "played");
     this.#options.onEvent?.({ type: "play", cue, at, ok: true, code: "played" });
@@ -119,6 +133,9 @@ export class AudioBridge {
 
   stop(cue: string): AudioResult {
     const at = Date.now();
+    for (const [id, pendingCue] of this.#pending) {
+      if (!cue || pendingCue === cue) this.#pending.delete(id);
+    }
     for (const [id, voice] of [...this.#voices.entries()]) {
       if (cue.length > 0 && voice.cue !== cue) continue;
       voice.stop();
@@ -143,6 +160,7 @@ export class AudioBridge {
   }
 
   dispose(): void {
+    this.#pending.clear();
     for (const voice of this.#voices.values()) voice.stop();
     this.#voices.clear();
     const context = this.#context;
@@ -171,6 +189,7 @@ export class AudioBridge {
   }
 
   async #start(
+    id: number,
     cue: string,
     bytes: ArrayBuffer,
     volume: number,
@@ -181,6 +200,7 @@ export class AudioBridge {
     const context = this.#audioContext();
     if (context && context.state === "running") {
       const buffer = await context.decodeAudioData(bytes.slice(0));
+      if (!this.#pending.has(id)) return;
       const source = context.createBufferSource();
       source.buffer = buffer;
       source.loop = loop;
@@ -191,7 +211,6 @@ export class AudioBridge {
       }
       source.connect(gain);
       gain.connect(context.destination);
-      const id = this.#nextVoice++;
       const voice: Voice = {
         id,
         cue,
@@ -221,7 +240,6 @@ export class AudioBridge {
     const element = new Audio(url);
     element.volume = volume;
     element.loop = loop;
-    const id = this.#nextVoice++;
     const voice: Voice = {
       id,
       cue,

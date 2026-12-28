@@ -17,11 +17,11 @@ mod palette;
 mod panel_actions;
 mod panel_host;
 mod placement;
-#[cfg(all(feature = "embedded-preview", target_os = "linux"))]
 mod preview;
 mod reports;
 mod screens;
 pub(crate) mod shortcuts;
+mod surface;
 mod theme;
 mod widgets;
 
@@ -39,6 +39,7 @@ use crate::core::AppState;
 pub use bridge::{Bridge, Command, Event, Level};
 pub use model::{CoreCtx, CreationRow, Focus, Snapshot};
 pub use panel_host::{PanelEntry, PanelHostStatus, PanelTarget};
+pub(crate) use preview::shutdown_previews;
 pub use screens::{Screen, SettingsPage};
 pub use theme::Pal;
 
@@ -46,53 +47,56 @@ pub use theme::Pal;
 const WINDOW: (f32, f32) = (1280.0, 800.0);
 const APP_ICON: &[u8] = include_bytes!("../../../../assets/icons/256.png");
 
-/// Breakpoint below which the sidebar collapses into a top navigation strip.
-pub const NARROW_WIDTH: f32 = 760.0;
-/// Breakpoint below which pages drop fixed side columns and stack their content.
-pub const COMPACT_WIDTH: f32 = 1040.0;
-/// The toast title shown when the managed account needs a fresh sign-in.
 const SIGN_IN_TITLE: &str = "Sign in to your Goofs Factory account";
 
-/// The responsive layout class derived from the window width.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Layout {
     pub width: f32,
     pub height: f32,
-    pub collapsed: bool,
+    live_row: bool,
 }
 
 impl Layout {
-    /// Builds the layout for one window width.
-    pub fn new(width: f32, height: f32, collapsed: bool) -> Self {
-        Self {
-            width,
-            height,
-            collapsed,
-        }
-    }
-
-    /// Whether the sidebar is replaced by a top navigation strip.
     pub fn narrow(self) -> bool {
-        self.width < NARROW_WIDTH
+        self.width < 760.
     }
-
-    /// Whether fixed side columns should collapse.
     pub fn compact(self) -> bool {
-        self.width < COMPACT_WIDTH
+        self.width < 1040.
     }
 
-    /// Whether the left sidebar is shown.
-    pub fn shows_sidebar(self) -> bool {
-        !self.narrow() && !self.collapsed
+    pub fn inset(self) -> f32 {
+        let pad = match self.width {
+            w if w <= 369. => 13.,
+            w if w <= 730. => 18.,
+            w if w <= 1060. => 24.,
+            w if w >= 1450. => 56.,
+            w => (w * 0.038).clamp(22., 60.),
+        };
+        pad.max((self.width - 1320.) / 2.)
     }
 
-    /// Width of the left sidebar at this breakpoint.
-    pub fn sidebar_width(self) -> f32 {
-        if self.compact() {
-            200.0
+    pub fn surface_width(self) -> f32 {
+        (self.width - self.inset() * 2.).max(0.)
+    }
+
+    fn bar_height(self) -> f32 {
+        if self.width <= 730. {
+            50.
+        } else if self.height <= 735. {
+            48.
+        } else if self.width >= 1450. {
+            60.
         } else {
-            theme::SIDEBAR_W
+            56.
         }
+    }
+
+    pub fn nav_height(self) -> f32 {
+        self.bar_height() + 1. + if self.live_row { 44. } else { 0. }
+    }
+
+    pub fn page_height(self) -> f32 {
+        (self.height - self.nav_height()).max(0.)
     }
 }
 
@@ -157,20 +161,20 @@ pub enum Workspace {
 
 /// The state of the window: the view-model, the route and the text fields.
 pub struct Ui {
-    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
     preview: preview::Preview,
     pub bridge: Bridge,
     pub snapshot: Snapshot,
     pub screen: Screen,
     pub workspace: Workspace,
     pub show_live_chat: bool,
+    studio_sheet: Option<screens::Sheet>,
     pub return_mode: Workspace,
     pub onboarding: bool,
     picker: Option<placement::Picker>,
     simulation: placement::Simulation,
     practice_stopped: bool,
+    shown_practice: Option<String>,
     template: Option<[Image; 2]>,
-    sidebar_override: Option<bool>,
     pub slider_drag: Option<(String, f64)>,
     /// Whether the command palette is open.
     pub palette: bool,
@@ -180,8 +184,6 @@ pub struct Ui {
     pub palette_query: TextEdit,
     /// The selected row of the command palette.
     pub palette_selected: usize,
-    /// The Studio change request composer.
-    pub composer: TextEdit,
     /// The create-a-goof prompt of the Dashboard.
     pub dashboard_prompt: TextEdit,
     /// The title of the goof currently being created, while the first snapshot is pending.
@@ -209,8 +211,7 @@ pub struct Ui {
     pub import_error: Option<String>,
     /// Whether the Library import form is open.
     pub library_import_open: bool,
-    /// Whether the Library shows per-goof management actions.
-    pub library_manage: bool,
+    library_menu: Option<screens::LibraryMenu>,
     pub media_open: bool,
     pub editing_media: Option<String>,
     /// What the window looks at.
@@ -221,12 +222,13 @@ pub struct Ui {
     pub tts_catalog_open: bool,
     /// How the local TTS catalog is sorted.
     pub tts_sort: model::TtsSort,
-    /// Whether the sidebar integrations popup is open.
+    pub runs_open: bool,
     pub integrations_open: bool,
     /// The goof whose rename field is open.
     pub renaming_goof: Option<String>,
     /// The history entry selected on the Workbench.
     pub workbench_selected: Option<String>,
+    pub workbench: screens::workbench::Workbench,
     /// Decodes candidate preview screenshots off the window thread.
     pub image_cache: Option<ImageCache>,
     pub panel_images: HashMap<std::path::PathBuf, Image>,
@@ -235,45 +237,31 @@ pub struct Ui {
 }
 
 impl Ui {
-    fn sidebar_collapsed(&self) -> bool {
-        self.sidebar_override
-            .unwrap_or(self.snapshot.profile.sidebar_collapsed)
-    }
-    fn toggle_sidebar(&mut self) {
-        let collapsed = !self.sidebar_collapsed();
-        self.sidebar_override = Some(collapsed);
-        self.integrations_open = false;
-        self.send(Command::SetSetting {
-            key: model::KEY_SIDEBAR.into(),
-            value: collapsed.to_string(),
-        });
-    }
     /// Builds the window state around a started bridge.
     pub fn new(bridge: Bridge, language: i18n::Language) -> Self {
         let mut snapshot = Snapshot::default();
         snapshot.profile.language = language;
         Self {
-            #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
             preview: preview::Preview::default(),
             bridge,
             snapshot,
             screen: Screen::Dashboard,
             workspace: Workspace::Rehearse,
             show_live_chat: false,
+            studio_sheet: None,
             return_mode: Workspace::Rehearse,
             onboarding: false,
             picker: None,
             simulation: Default::default(),
             practice_stopped: false,
+            shown_practice: None,
             template: None,
-            sidebar_override: None,
             slider_drag: None,
 
             palette: false,
             alerts_open: false,
             palette_query: TextEdit::default(),
             palette_selected: 0,
-            composer: TextEdit::default(),
             dashboard_prompt: TextEdit::default(),
             creating_title: None,
             panel_blank: TextEdit::default(),
@@ -303,16 +291,18 @@ impl Ui {
             next_toast_id: 1,
             import_error: None,
             library_import_open: false,
-            library_manage: false,
+            library_menu: None,
             media_open: false,
             editing_media: None,
             focus: Focus::default(),
             settings_page: SettingsPage::General,
             tts_catalog_open: false,
             tts_sort: model::TtsSort::Resources,
+            runs_open: false,
             integrations_open: false,
             renaming_goof: None,
             workbench_selected: None,
+            workbench: Default::default(),
             image_cache: None,
             panel_images: HashMap::new(),
             preview_images: HashMap::new(),
@@ -357,6 +347,8 @@ impl Ui {
     /// Opens the command palette with a clean query and its first row selected.
     pub fn open_palette(&mut self) {
         self.alerts_open = false;
+        self.integrations_open = false;
+        self.runs_open = false;
         self.palette = true;
         self.palette_query = TextEdit::default();
         self.palette_selected = 0;
@@ -382,6 +374,12 @@ impl Ui {
         {
             self.workbench_selected = None;
         }
+        self.studio_sheet = None;
+        self.cancel_goof_rename();
+        self.simulation.cancel();
+        self.workbench.close();
+        self.library_import_open = false;
+        self.library_menu = None;
         self.media_open = false;
         self.editing_media = None;
         self.picker = None;
@@ -395,6 +393,7 @@ impl Ui {
             self.dispatch("beta-usage", Command::BetaUsage);
         }
         self.screen = screen;
+        self.runs_open = false;
         self.integrations_open = false;
         self.alerts_open = false;
         self.close_palette();
@@ -431,6 +430,15 @@ impl Ui {
             return false;
         }
         self.send(command);
+        true
+    }
+
+    fn quit_shortcut(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        let rows = &self.snapshot.profile.shortcuts;
+        if !shortcuts::matches(rows, shortcuts::KEY_SHORTCUT_QUIT, event, tx) {
+            return false;
+        }
+        self.quit(tx);
         true
     }
 
@@ -532,7 +540,6 @@ impl Ui {
             return;
         }
         self.dashboard_prompt = TextEdit::default();
-        self.composer = TextEdit::default();
         let title = prompt_title(&prompt);
         self.creating_title = Some(title);
         self.focus.goof_id = None;
@@ -578,32 +585,52 @@ impl Ui {
 
     /// Focuses one goof and opens its studio.
     pub fn open_goof(&mut self, goof_id: &str) {
+        let run = self
+            .snapshot
+            .preferred_instance(goof_id)
+            .filter(|i| i.status == "running" || i.retry_on_restart)
+            .map(|i| i.id.clone());
+        self.open_studio(goof_id, run);
+    }
+
+    pub fn open_instance(&mut self, instance_id: &str, goof_id: &str) {
+        self.open_studio(goof_id, Some(instance_id.to_owned()));
+    }
+
+    fn open_studio(&mut self, goof_id: &str, instance_id: Option<String>) {
         self.discard_setup();
         self.inputs.retain(|k, _| !k.starts_with("setting."));
-        self.workspace = if self
-            .focused_instance(goof_id)
-            .is_some_and(|i| i.status == "running")
-        {
+        self.show_live_chat = false;
+        self.workspace = if instance_id.is_some() {
             Workspace::Live
         } else {
             Workspace::Rehearse
         };
         self.onboarding = false;
         self.practice_stopped = false;
-        self.picker = None;
-        self.cancel_goof_rename();
-        self.focus.instance_id = None;
-        let creation_id = self.creation_for_goof(goof_id);
-        self.focus.goof_id = Some(goof_id.to_string());
-        self.focus.creation_id = creation_id.clone();
-        self.send(Command::Focus {
-            goof_id: Some(goof_id.to_string()),
-            instance_id: self.focus.instance_id.clone(),
-            creation_id,
-        });
+        self.focus.instance_id = instance_id;
+        self.focus.goof_id = Some(goof_id.to_owned());
+        self.focus.creation_id = self.creation_for_goof(goof_id);
+        self.focus.visit = self.focus.visit.wrapping_add(1);
+        self.send(Command::Focus(self.focus.clone()));
         self.goto(Screen::Studio);
-        if self.workspace != Workspace::Live {
+        if self.workspace == Workspace::Rehearse {
             self.send(Command::InspectSetup(goof_id.into()));
+        } else if self
+            .focused_instance(goof_id)
+            .is_some_and(|i| i.status != "running")
+            && self.snapshot.library_goof(goof_id).is_some()
+        {
+            self.send(Command::LoadSetup(goof_id.into()));
+        }
+    }
+
+    fn pause_practice(&mut self) {
+        if let Some(id) = self.shown_practice.take() {
+            self.send(Command::Rehearse(
+                id,
+                crate::instances::rehearsal::Action::Pause,
+            ));
         }
     }
 
@@ -642,31 +669,10 @@ impl Ui {
                 self.dispatch("load-setup", Command::LoadSetup(id));
             }
         }
+        self.studio_sheet = None;
+        self.simulation.cancel();
         self.workspace = mode;
         self.picker = None;
-    }
-
-    /// Focuses one instance through its goof and opens its studio.
-    pub fn open_instance(&mut self, instance_id: &str, goof_id: &str) {
-        self.discard_setup();
-        self.workspace = Workspace::Live;
-        self.cancel_goof_rename();
-        let creation_id = self.creation_for_goof(goof_id);
-        self.focus.instance_id = Some(instance_id.to_string());
-        self.focus.goof_id = Some(goof_id.to_string());
-        self.focus.creation_id = creation_id.clone();
-        self.send(Command::Focus {
-            goof_id: Some(goof_id.to_string()),
-            instance_id: Some(instance_id.to_string()),
-            creation_id,
-        });
-        self.goto(Screen::Studio);
-        if self
-            .focused_instance(goof_id)
-            .is_some_and(|i| i.status != "running")
-        {
-            self.send(Command::LoadSetup(goof_id.into()));
-        }
     }
 
     /// Opens the rename field of one goof.
@@ -711,13 +717,17 @@ impl Ui {
         });
     }
 
+    fn change_key(goof_id: &str) -> String {
+        format!("studio.change.{goof_id}")
+    }
+
     /// Asks for a change to one goof from its studio.
     pub fn revise_goof(&mut self, goof_id: &str) {
-        let text = self.composer.text.trim().to_string();
+        let key = Self::change_key(goof_id);
+        let text = self.input(&key).text.trim().to_owned();
         if text.is_empty() || !self.begin_action(format!("creation-revise:{goof_id}")) {
             return;
         }
-        self.composer = TextEdit::default();
         self.focus.goof_id = Some(goof_id.to_string());
         self.send(Command::CreationRevise {
             goof_id: goof_id.to_string(),
@@ -732,7 +742,7 @@ impl Ui {
         if message.is_empty() || !self.begin_action(format!("creation-feedback:{job_id}")) {
             return;
         }
-        self.inputs.insert(key, TextEdit::default());
+        self.inputs.remove(&key);
         self.send(Command::CreationFeedback {
             job_id: job_id.to_string(),
             message,
@@ -741,6 +751,9 @@ impl Ui {
 
     /// Approves the contract of one creation or revision job.
     pub fn creation_approve(&mut self, job_id: &str) {
+        if !screens::workbench::can_approve(self, job_id) {
+            return;
+        }
         self.dispatch(
             format!("creation-approve:{job_id}"),
             Command::CreationApprove {
@@ -832,17 +845,13 @@ impl Ui {
     }
 
     fn focused_instance(&self, goof_id: &str) -> Option<&model::InstanceRow> {
-        let mut matching = self
-            .snapshot
-            .instances
-            .iter()
-            .filter(|row| row.goof_id == goof_id);
         match self.focus.instance_id.as_deref() {
-            Some(id) => matching.find(|row| row.id == id),
-            None => matching
-                .clone()
-                .find(|row| row.status == "running")
-                .or_else(|| matching.next()),
+            Some(id) => self
+                .snapshot
+                .instances
+                .iter()
+                .find(|i| i.id == id && i.goof_id == goof_id),
+            None => self.snapshot.preferred_instance(goof_id),
         }
     }
 
@@ -915,7 +924,16 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
     let pending_before = state.pending.len();
     for event in state.bridge.drain() {
         match event {
-            #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
+            // The serial worker publishes Focus before routing that visit. Earlier replies belong to the previous Studio.
+            Event::Snapshot(ref snapshot) if snapshot.focus.visit != state.focus.visit => continue,
+            Event::PracticeStopped(..)
+            | Event::Replayed(..)
+            | Event::PracticeReady(..)
+            | Event::SetupRoute(..)
+                if state.snapshot.focus.visit != state.focus.visit =>
+            {
+                continue;
+            }
             Event::Preview(endpoint) => state.preview.endpoint = endpoint,
             Event::QuitAfterUpdate => tx.quit(),
             Event::Snapshot(snapshot) => {
@@ -952,7 +970,24 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                     }
                     reports::clear();
                 }
+                if snapshot.focus.goof_id != state.focus.goof_id
+                    || snapshot.focus.instance_id != state.focus.instance_id
+                {
+                    state.show_live_chat = false;
+                }
+                if state
+                    .library_menu
+                    .as_ref()
+                    .is_some_and(|menu| snapshot.library_goof(&menu.goof_id).is_none())
+                {
+                    state.library_menu = None;
+                }
                 state.snapshot = *snapshot;
+                if state.studio_sheet == Some(screens::Sheet::Obs)
+                    && state.snapshot.integrations.obs.online
+                {
+                    state.studio_sheet = None;
+                }
                 changelog::check(state);
                 state.focus = state.snapshot.focus.clone();
                 seed_fields(state);
@@ -1002,17 +1037,33 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
             Event::SetupRoute(id, first) => {
                 if state.screen == Screen::Studio && state.focus.goof_id.as_ref() == Some(&id) {
                     if first && state.workspace == Workspace::Rehearse {
+                        tx.instant();
                         state.return_mode = Workspace::Rehearse;
                         state.onboarding = true;
                         state.workspace = Workspace::Configure;
+                        changed = true;
                     } else if !first && state.workspace == Workspace::Configure {
+                        tx.instant();
                         state.workspace = state.return_mode;
                         state.onboarding = false;
+                        changed = true;
                     }
                 }
             }
             Event::Placement(request, view, error) => {
                 placement::reply(state, request, *view, error);
+                changed = true;
+            }
+            Event::RevisionSubmitted(id, message) => {
+                let key = Ui::change_key(&id);
+                if state.input(&key).text.trim() == message {
+                    state.inputs.remove(&key);
+                    changed = true;
+                }
+            }
+            Event::CreationFeedbackFailed(id) => {
+                state.pending.remove(&format!("creation-feedback:{id}"));
+                state.workbench.feedback_failed(&id, &mut state.inputs);
                 changed = true;
             }
             Event::ReportSubmitted(success) => {
@@ -1045,19 +1096,20 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
     if state.pending.len() != pending_before {
         changed = true;
     }
-    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
     {
-        let id = state
-            .snapshot
-            .rehearsal
-            .as_ref()
-            .filter(|r| {
-                state.screen == Screen::Studio
-                    && state.workspace == Workspace::Rehearse
-                    && state.focus.goof_id.as_ref() == Some(&r.goof_id)
-            })
-            .map(|r| r.id.as_str());
-        changed |= state.preview.sync(id);
+        let session = state.snapshot.rehearsal.as_ref().filter(|r| {
+            state.screen == Screen::Studio
+                && state.workspace == Workspace::Rehearse
+                && state.focus.goof_id.as_ref() == Some(&r.goof_id)
+        });
+        changed |= state
+            .preview
+            .sync(session.filter(|r| r.visual).map(|r| r.id.as_str()));
+        if state.shown_practice.as_ref() != session.map(|r| &r.id) {
+            let current = session.map(|r| r.id.clone());
+            state.pause_practice();
+            state.shown_practice = current;
+        }
     }
     let mut next: Option<f64> = None;
     let mut consider = |at: f64| {
@@ -1106,6 +1158,9 @@ fn prompt_title(prompt: &str) -> String {
 
 /// Fills the fields of the pages the first time the worker reports their values.
 fn seed_fields(state: &mut Ui) {
+    state
+        .workbench
+        .restore_replies(&state.snapshot.creation, &mut state.inputs);
     fn seed(inputs: &mut HashMap<String, TextEdit>, key: &str, value: String) {
         if value.is_empty() {
             return;
@@ -1200,24 +1255,24 @@ fn sync_preview_images(state: &mut Ui) {
         ]);
     }
     // Rune's image cache holds weak references. Keep visible panel thumbnails alive across frames.
+    let mut previous = std::mem::take(&mut state.panel_images);
     let mut images = HashMap::new();
     if let Some(cache) = &state.image_cache
-        && let Some(panel) = state
-            .snapshot
-            .panels
-            .iter()
-            .find(|p| Some(&p.panel_id) == state.focus.goof_id.as_ref())
-        && let Some(active) = &panel.active
+        && let Some(panel) = panel_actions::active_panel(state)
     {
-        for node in &active.tree.nodes {
+        for node in &panel.manifest.tree.nodes {
             if let Some(alias) = panel_host::literal_str(node, "image")
                 && let Some(path) = panel.images.get(&alias)
             {
                 images.entry(path.clone()).or_insert_with(|| {
-                    state
-                        .panel_images
+                    let side = if panel.example && panel.panel_id == "tomato-throw" {
+                        256.
+                    } else {
+                        72.
+                    };
+                    previous
                         .remove(path)
-                        .unwrap_or_else(|| cache.file_scaled(path, 72., 2.))
+                        .unwrap_or_else(|| cache.file_scaled(path, side, 2.))
                 });
             }
         }
@@ -1225,10 +1280,9 @@ fn sync_preview_images(state: &mut Ui) {
     if state.workspace == Workspace::Configure
         && let Some(cache) = &state.image_cache
         && let Some(setup) = state.snapshot.setup.as_ref()
+        && let Some(path) = screens::setup_preview(state, setup)
     {
-        for path in setup.fields.iter().filter_map(|f| setup.preview(f)).take(8) {
-            images.insert(path.clone(), cache.file_scaled(path, 320., 2.));
-        }
+        images.insert(path.clone(), cache.file_scaled(path, 320., 2.));
     }
     state.panel_images = images;
     let mut wanted: Vec<String> = Vec::new();
@@ -1259,10 +1313,7 @@ fn sync_preview_images(state: &mut Ui) {
 
 /// Hands the worker the waker that wakes the window when new data arrives.
 fn setup(state: &mut Ui, waker: Waker) {
-    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
-    {
-        state.preview.waker = Some(waker.clone());
-    }
+    state.preview.waker = Some(waker.clone());
     state.image_cache = Some(ImageCache::new(waker.clone()));
     state.bridge.set_waker(waker);
     state.send(Command::Refresh);
@@ -1287,12 +1338,30 @@ fn on_key(state: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return false;
     }
-    if beta::gated(state) || state.picker.is_some() {
+    if beta::gated(state) {
+        // Closing only hides the app. Keep Quit available without intercepting text in the invite field.
+        return (event.mods.cmd || event.mods.ctrl) && state.quit_shortcut(event, tx);
+    }
+    if state.picker.is_some()
+        || state.alerts_open
+        || state.runs_open
+        || state.integrations_open
+        || state.library_menu.is_some()
+        || state.media_open
+        || state.library_import_open
+        || state.renaming_goof.is_some()
+        || state.workbench.is_open()
+        || state.studio_sheet.is_some()
+        || screens::setup_menu_open(state)
+    {
         return false;
     }
-    if event.key == Key::Escape && state.alerts_open {
-        state.alerts_open = false;
-        return true;
+    if state.simulation.editing() {
+        if event.key == Key::Escape {
+            state.simulation.cancel();
+            return true;
+        }
+        return false;
     }
     if state.palette && palette::on_key(state, event, tx) {
         return true;
@@ -1328,18 +1397,7 @@ fn on_key(state: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
         state.goto(Screen::Settings);
         return true;
     }
-    if shortcuts::matches(&rows, shortcuts::KEY_SHORTCUT_QUIT, event, tx) {
-        state.quit(tx);
-        return true;
-    }
-    if !tx.text_focused()
-        && !tx.key_repeat()
-        && shortcuts::matches(&rows, shortcuts::KEY_SIDEBAR, event, tx)
-    {
-        state.toggle_sidebar();
-        return true;
-    }
-    panel_actions::handle_key(state, event, tx)
+    state.quit_shortcut(event, tx) || panel_actions::handle_key(state, event, tx)
 }
 
 /// The view of the window.
@@ -1351,6 +1409,20 @@ fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
             }
         },
     )
+}
+
+fn spec() -> AppSpec<Ui> {
+    AppSpec {
+        setup: Some(setup),
+        poll: Some(poll),
+        on_key: Some(on_key),
+        fonts: &[include_bytes!("../../../../assets/fonts/InterVariable.ttf")],
+        ..AppSpec::without_init("Goofs Factory", WINDOW, view)
+    }
+}
+
+fn capture_preview() -> bool {
+    cfg!(feature = "test-tooling") && std::env::var_os("GOOFS_TEST_INLINE_PREVIEW").is_some()
 }
 
 /// Starts the native window over the already initialized app state.
@@ -1374,14 +1446,15 @@ pub async fn run_native(state: AppState, args: Vec<String>) -> Result<()> {
     let runtime = tokio::runtime::Handle::current();
     let bridge = Bridge::start(&runtime, state, ctx);
     let state = Ui::new(bridge, language);
-    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
+    #[cfg(feature = "test-tooling")]
+    if capture_preview() && args.iter().any(|a| a == "--snap") {
+        state
+            .preview
+            .visible
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
     let visible = state.preview.visible.clone();
-    let spec = AppSpec {
-        setup: Some(setup),
-        poll: Some(poll),
-        on_key: Some(on_key),
-        ..AppSpec::without_init("Goofs Factory", WINDOW, view)
-    };
+    let spec = spec();
     #[cfg(windows)]
     rune::set_app_icon_resource(1);
     #[cfg(not(windows))]
@@ -1407,13 +1480,13 @@ pub async fn run_native(state: AppState, args: Vec<String>) -> Result<()> {
             traffic_lights: Some((20.0, 25.0)),
             drag_regions: true,
         });
-    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
     let app = app
         .on_window(move |_| visible.store(true, std::sync::atomic::Ordering::Release))
         .on_close(|s, _| {
             s.preview
                 .visible
                 .store(false, std::sync::atomic::Ordering::Release);
+            s.pause_practice();
             s.preview.stop();
         });
     launch::observe(app, entered, entered_ms)

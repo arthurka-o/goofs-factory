@@ -20,17 +20,12 @@ use crate::storage::{Storage, now_ms};
 use super::alerts::{self, Alert};
 use super::panel_host::{self, PanelEntry};
 
-/// Most goofs the library lists.
-pub const MAX_GOOFS: usize = 200;
-/// Most instances the library lists.
-pub const MAX_INSTANCES: usize = 64;
 /// Most recent sessions checked for pending approvals.
 pub const MAX_SESSIONS: usize = 64;
 /// Most approval records checked for alerts.
 pub const MAX_APPROVALS: usize = 64;
 /// Most workspace snapshots of one session.
 pub const MAX_SNAPSHOTS: usize = 32;
-pub const KEY_SIDEBAR: &str = "ui.sidebarCollapsed";
 pub const KEY_THEME: &str = "ui.theme";
 pub const KEY_TWITCH_IDENTITY: &str = "integration.twitch.identity";
 pub const KEY_OBS_URL: &str = "integration.obs.url";
@@ -133,6 +128,7 @@ impl CoreCtx {
 /// What the window is looking at; the worker loads only the rows it needs.
 #[derive(Debug, Clone, Default)]
 pub struct Focus {
+    pub visit: u64,
     pub goof_id: Option<String>,
     pub instance_id: Option<String>,
     pub creation_id: Option<String>,
@@ -161,7 +157,6 @@ pub struct ProfileRow {
     pub version: String,
     pub theme: String,
     pub language: super::i18n::Language,
-    pub sidebar_collapsed: bool,
     pub shortcuts: Vec<ShortcutRow>,
 }
 
@@ -176,6 +171,7 @@ pub struct GoofRow {
     pub version: String,
     pub origin: String,
     pub read_only: bool,
+    pub bundled_content: bool,
     pub stale: bool,
     pub tree_sha256: String,
     pub path: String,
@@ -187,12 +183,16 @@ pub struct GoofRow {
     pub lineage: Option<String>,
     /// Whether the goof renders an overlay; None until a manifest says.
     pub visual: Option<bool>,
+    pub needs_setup: bool,
+    pub saved_triggers: Option<Arc<Value>>,
+    pub uses_chat: bool,
+    pub event_grant: bool,
     pub example: Option<(String, String)>,
 }
 
 impl GoofRow {
     pub fn display_description(&self) -> &str {
-        if self.origin == "curated" {
+        if self.bundled_content {
             super::i18n::tr(&self.description)
         } else {
             &self.description
@@ -209,11 +209,16 @@ pub struct InstanceRow {
     pub status: String,
     pub fingerprint: String,
     pub updated_at: i64,
+    pub saved_progress: Option<crate::instances::SavedProgress>,
+    pub retry_on_restart: bool,
     pub overlay_url: String,
     pub state: Value,
     pub stream_stop_armed: bool,
     pub can_arm_stream_stop: bool,
     pub feedback: crate::instances::LiveFeedback,
+    pub example_panel: Option<Arc<crate::instances::setup::ExamplePanel>>,
+    pub access: Option<Arc<crate::instances::LiveAccess>>,
+    pub live_only: Option<Box<GoofRow>>,
     pub defs: Value,
     pub controls: Value,
     /// The OBS placement of this instance's overlay.
@@ -243,6 +248,7 @@ pub struct CreationRow {
     pub platforms: Vec<String>,
     pub items: Vec<CreationItemRow>,
     pub viewer_overlay: Option<bool>,
+    pub visual_direction: Option<String>,
     pub result: Value,
     pub error: Option<String>,
     pub error_tag: Option<String>,
@@ -252,6 +258,14 @@ pub struct CreationRow {
 }
 
 impl CreationRow {
+    pub fn matches_installation(&self, goof: &GoofRow) -> bool {
+        self.stage == JobStage::Done
+            && self.goof_id.as_ref() == Some(&goof.id)
+            && !goof.stale
+            && self.result_text("version") == Some(goof.version.as_str())
+            && self.result_text("treeSha256") == Some(goof.tree_sha256.as_str())
+    }
+
     /// One string field of the job result.
     pub fn result_text(&self, key: &str) -> Option<&str> {
         self.result.get(key).and_then(Value::as_str)
@@ -318,6 +332,7 @@ pub struct TwitchRow {
     pub identity: String,
     pub connected: bool,
     pub scopes: Vec<String>,
+    pub(crate) subscribed: Option<crate::integrations::twitch::TwitchSubscriptions>,
     pub expires_at: i64,
     pub user_code: Option<String>,
     pub verification_uri: Option<String>,
@@ -609,8 +624,6 @@ pub struct Snapshot {
     pub focus: Focus,
     pub profile: ProfileRow,
     pub goofs: Vec<GoofRow>,
-    /// Built-in and curated goofs recommended on the dashboard, including the ones copied into the workspace.
-    pub recommended: Vec<GoofRow>,
     pub instances: Vec<InstanceRow>,
     pub panels: Vec<PanelEntry>,
     pub integrations: Integrations,
@@ -621,6 +634,27 @@ pub struct Snapshot {
     pub extensions: Vec<ExtensionRow>,
     pub update: crate::updater::Status,
     pub alerts: Vec<Alert>,
+}
+
+impl Snapshot {
+    pub fn preferred_instance(&self, goof_id: &str) -> Option<&InstanceRow> {
+        self.instances
+            .iter()
+            .filter(|i| i.goof_id == goof_id)
+            .min_by_key(|i| {
+                if i.status == "running" {
+                    0
+                } else if i.retry_on_restart {
+                    1
+                } else {
+                    2
+                }
+            })
+    }
+
+    pub fn library_goof(&self, id: &str) -> Option<&GoofRow> {
+        self.goofs.iter().find(|g| g.id == id)
+    }
 }
 
 /// The probe results the worker keeps between refreshes.
@@ -650,6 +684,8 @@ pub struct Probe {
     pub twitch_verification_uri: Option<String>,
     pub twitch_error: Option<String>,
     pub twitch_connected: bool,
+    pub twitch_metadata: Option<crate::integrations::twitch::TwitchTokenMetadata>,
+    pub(crate) twitch_subscribed: Option<crate::integrations::twitch::TwitchSubscriptions>,
     pub server_error: Option<String>,
     pub pairing_code: Option<String>,
     pub pairing_instance: Option<String>,
@@ -674,7 +710,12 @@ pub fn wire_name<T: serde::Serialize>(value: &T) -> String {
         .unwrap_or_default()
 }
 
-fn goof_row(record: &GoofRecord) -> GoofRow {
+fn goof_row(ctx: &CoreCtx, record: &GoofRecord) -> GoofRow {
+    let examples = crate::instances::rehearsal::practice_examples(record);
+    let saved_triggers = crate::instances::setup::saved_setup(&ctx.storage, record)
+        .ok()
+        .flatten()
+        .map(|saved| Arc::new(crate::instances::setup::trigger_fields(&saved)));
     GoofRow {
         grants: record.authoring.permissions.clone(),
         consent_error: None,
@@ -687,6 +728,7 @@ fn goof_row(record: &GoofRecord) -> GoofRow {
             GoofOrigin::Builtin => "curated".to_string(),
         },
         read_only: record.read_only,
+        bundled_content: record.bundled_content(),
         stale: record.stale()
             && !(record.origin == GoofOrigin::Builtin
                 && record.generated.is_none()
@@ -712,30 +754,29 @@ fn goof_row(record: &GoofRecord) -> GoofRow {
             .lineage
             .as_ref()
             .map(|lineage| format!("{} from {}", lineage.kind, lineage.parent_id)),
-        visual: goof_visual(record),
-        example: crate::instances::rehearsal::chat_example(record),
+        visual: record.visual(),
+        needs_setup: saved_triggers.is_none() && has_setup_hint(record),
+        saved_triggers,
+        example: examples.chat,
+        uses_chat: examples.uses_chat,
+        event_grant: crate::instances::grants_for_digest(
+            &record.tree_sha256,
+            &record.authoring.permissions,
+        )
+        .is_ok_and(|grants| crate::instances::can_receive_twitch_activity(&grants)),
     }
 }
 
-/// Whether the goof has an overlay: known once its view file or generated manifest is read.
-fn goof_visual(record: &GoofRecord) -> Option<bool> {
-    let view = record.authoring.files().view;
-    if let Some(file) = record.files.iter().find(|file| file.path == view) {
-        use crate::goofs::fsutil::{read_bounded, resolve_confined};
-        let empty = file.size <= 256
-            && resolve_confined(&record.path, &view)
-                .and_then(|path| read_bounded(&path, 256))
-                .is_ok_and(|bytes| {
-                    String::from_utf8_lossy(&bytes)
-                        .split_whitespace()
-                        .eq(crate::goofs::jobs::EMPTY_VIEW.split_whitespace())
-                });
-        Some(!empty)
-    } else if record.generated.is_some() {
-        Some(false)
-    } else {
-        None
-    }
+// The Library needs a hint without building every goof. InspectSetup uses the checked fields on open.
+fn has_setup_hint(record: &GoofRecord) -> bool {
+    use crate::goofs::fsutil::{read_bounded, resolve_confined};
+    let path = record.authoring.files().controls;
+    resolve_confined(&record.path, &path)
+        .and_then(|path| read_bounded(&path, 256 * 1024))
+        .is_ok_and(|bytes| {
+            let code = String::from_utf8_lossy(&bytes);
+            code.contains("ready.") || code.contains("bindings:")
+        })
 }
 
 /// Reads every goof of the workspace and the curated sources it shadows.
@@ -744,46 +785,27 @@ pub fn load_library(ctx: &CoreCtx) -> Vec<GoofRow> {
         return Vec::new();
     };
     let mut rows: Vec<GoofRow> = Vec::new();
-    for id in workspace.workspace_ids() {
-        let Ok(dir) = workspace.goof_dir(&id) else {
+    let workspace_ids = workspace.workspace_ids();
+    for id in &workspace_ids {
+        let Ok(dir) = workspace.goof_dir(id) else {
             continue;
         };
         if let Ok(record) = GoofRecord::load(&dir, GoofOrigin::Workspace) {
-            rows.push(goof_row(&record));
+            rows.push(goof_row(ctx, &record));
         }
     }
     for id in workspace.builtin_ids() {
-        if rows.iter().any(|row| row.id == id) {
+        if workspace_ids.contains(&id) {
             continue;
         }
         let Some(dir) = workspace.builtin_goof_dir(&id) else {
             continue;
         };
         if let Ok(record) = GoofRecord::load(&dir, GoofOrigin::Builtin) {
-            rows.push(goof_row(&record));
+            rows.push(goof_row(ctx, &record));
         }
     }
     rows.sort_by(|left, right| left.name.cmp(&right.name));
-    rows.truncate(MAX_GOOFS);
-    rows
-}
-
-/// Reads the built-in and curated goofs for the dashboard feed, even when a workspace copy shadows them.
-pub fn load_recommended(ctx: &CoreCtx) -> Vec<GoofRow> {
-    let Ok(workspace) = Workspace::open(&ctx.paths.workspace, ctx.builtin.clone()) else {
-        return Vec::new();
-    };
-    let mut rows: Vec<GoofRow> = Vec::new();
-    for id in workspace.builtin_ids() {
-        let Some(dir) = workspace.builtin_goof_dir(&id) else {
-            continue;
-        };
-        if let Ok(record) = GoofRecord::load(&dir, GoofOrigin::Builtin) {
-            rows.push(goof_row(&record));
-        }
-    }
-    rows.sort_by(|left, right| left.name.cmp(&right.name));
-    rows.truncate(MAX_GOOFS);
     rows
 }
 
@@ -809,30 +831,39 @@ fn profile_row(ctx: &CoreCtx) -> ProfileRow {
         version: crate::build_info::VERSION.to_string(),
         theme: setting_or(ctx, KEY_THEME, "system"),
         language: ctx.language(),
-        sidebar_collapsed: setting_or(ctx, KEY_SIDEBAR, "false") == "true",
         shortcuts: crate::rune_ui::shortcuts::rows(ctx),
     }
 }
 
-fn instance_rows(ctx: &CoreCtx) -> Vec<InstanceRow> {
+fn instance_rows(ctx: &CoreCtx, focus: &Focus) -> Vec<InstanceRow> {
     let Ok(records) = ctx.storage.instances() else {
         return Vec::new();
     };
     records
         .into_iter()
-        .take(MAX_INSTANCES)
         .map(|record| InstanceRow {
+            saved_progress: if record.status != "running"
+                && focus.goof_id.as_ref() == Some(&record.goof_id)
+            {
+                crate::instances::SavedProgress::read(&ctx.storage, &record)
+            } else {
+                None
+            },
             overlay_url: overlay_url(ctx, &record.id),
             state: serde_json::from_str::<Value>(&record.state_json).unwrap_or(Value::Null),
+            status: record.inactive_status().to_owned(),
+            retry_on_restart: record.status == "running",
             id: record.id,
             goof_id: record.goof_id,
             name: record.name,
-            status: record.status,
             fingerprint: record.state_fingerprint,
             updated_at: record.updated_at,
             stream_stop_armed: false,
             can_arm_stream_stop: false,
             feedback: Default::default(),
+            example_panel: None,
+            access: None,
+            live_only: None,
             defs: Value::Null,
             controls: Value::Null,
             placement: PlacementView::default(),
@@ -979,23 +1010,29 @@ pub(super) fn snapshot_rows(ctx: &CoreCtx, session_id: &str) -> Vec<SnapshotRow>
 }
 
 fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
-    let identity = setting_or(ctx, KEY_TWITCH_IDENTITY, "default");
-    let token = ctx.storage.twitch_token(&identity).ok().flatten();
+    let (identity, scopes, expires_at) = if let Some(active) = &probe.twitch_metadata {
+        (
+            active.identity.clone(),
+            active.scopes.clone(),
+            active.expires_at,
+        )
+    } else {
+        let identity = setting_or(ctx, KEY_TWITCH_IDENTITY, "default");
+        let token = ctx.storage.twitch_token(&identity).ok().flatten();
+        let scopes = token
+            .as_ref()
+            .map(|m| m.scopes.split_whitespace().map(str::to_string).collect())
+            .unwrap_or_default();
+        (identity, scopes, token.map_or(0, |m| m.expires_at))
+    };
     let twitch = TwitchRow {
         beta: probe.beta,
         beta_error: probe.beta_error,
         daily_tokens: probe.daily_tokens,
         connected: probe.twitch_connected,
-        scopes: token
-            .as_ref()
-            .map(|meta| {
-                meta.scopes
-                    .split_whitespace()
-                    .map(str::to_string)
-                    .collect::<Vec<String>>()
-            })
-            .unwrap_or_default(),
-        expires_at: token.as_ref().map(|meta| meta.expires_at).unwrap_or(0),
+        subscribed: probe.twitch_subscribed.clone(),
+        scopes,
+        expires_at,
         identity,
         user_code: probe.twitch_user_code.clone(),
         verification_uri: probe.twitch_verification_uri.clone(),
@@ -1258,7 +1295,6 @@ pub fn build(
     focus: &Focus,
     probe: &Probe,
     mut goofs: Vec<GoofRow>,
-    recommended: Vec<GoofRow>,
     panels: Vec<PanelEntry>,
 ) -> Snapshot {
     // Older builds put up to 512 characters of the request in the manifest. Leave custom descriptions intact.
@@ -1292,7 +1328,7 @@ pub fn build(
         generated_at: now_ms(),
         focus: focus.clone(),
         profile: profile_row(ctx),
-        instances: instance_rows(ctx),
+        instances: instance_rows(ctx, focus),
         integrations: integrations(ctx, probe, focus),
         curated: probe.curated.clone(),
         pending_import: probe.pending_import.clone(),
@@ -1302,7 +1338,6 @@ pub fn build(
         update: crate::updater::status(),
         alerts,
         goofs,
-        recommended,
         panels,
     }
 }

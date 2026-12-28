@@ -82,9 +82,11 @@ For chat, allow Everyone, deny Nobody, and split other audience values on " or "
 any selected role (Subscribers, VIPs, Moderators in that order). Count a message once even
 when several roles match. Apply the same checks to parsed commands.
 
-In logic.ts read the pinned trigger controls from ctx.controls and match each approved event once.
-Check <binding>_enabled, match <binding>_command, apply <binding>_audience and the per-viewer and
-global cooldowns, and compare cheer amounts with <binding>_bits before passing
+Studio owns the on/off switch for every binding and filters disabled inputs before delivery.
+Use distinct commands and rewards for independent triggers. In logic.ts read the pinned controls
+from ctx.controls and match each approved event once. Match <binding>_command, apply
+<binding>_audience and the per-viewer and global cooldowns, and compare cheer amounts with
+<binding>_bits before passing
 ctx.controls["<binding>_<parameter>"] (e.g. chat_count) to the shared handler. For editable
 rewards, read <binding>_reward_id and <binding>_reward_title: when the pinned id is non-empty,
 match it only against payload.rewardId; when the id is empty, fall back to matching the title from

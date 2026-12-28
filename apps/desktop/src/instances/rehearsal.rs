@@ -95,10 +95,38 @@ impl Persona {
 
 #[derive(Clone, Debug)]
 pub struct Line {
-    pub user: String,
-    pub body: String,
+    pub at_ms: i64,
+    pub kind: ActivityKind,
+    pub failed: bool,
+    pub user: FeedText,
+    pub body: FeedText,
     pub persona: Option<Persona>,
-    pub outcome: String,
+    pub outcome: Vec<FeedText>,
+}
+
+impl Line {
+    fn new(kind: ActivityKind, user: impl Into<FeedText>, body: impl Into<FeedText>) -> Self {
+        Self {
+            at_ms: now_ms(),
+            kind,
+            failed: false,
+            user: user.into(),
+            body: body.into(),
+            persona: None,
+            outcome: Vec::new(),
+        }
+    }
+
+    fn from_event(event: &HostEvent, view: &View) -> Option<Self> {
+        let (kind, actor, summary) =
+            live_feed::describe(event, view.example_panel.is_some(), &view.defs)?;
+        Some(Self::new(kind, actor, summary))
+    }
+
+    fn fail(&mut self, reason: &'static str) {
+        self.failed = true;
+        self.outcome = vec![reason.into()];
+    }
 }
 
 pub(crate) const CROWD: [(&str, Role, Subscription); 6] = [
@@ -159,22 +187,15 @@ fn readable(name: &str) -> String {
     label
 }
 
-fn effect_label(binding: &str) -> String {
+fn effect_label(binding: &str) -> FeedText {
     match binding {
         "obs.stream.stop" => "Would stop the OBS stream".into(),
-        "twitch.chat.send" => "Would send a Twitch message".into(),
+        "chat.send" | "twitch.chat.send" => "Would send a Twitch message".into(),
         "tts.speak" => "Would speak aloud".into(),
         "llm.complete" => "Would ask the AI model".into(),
         "audio.play" => "Audio cue".into(),
-        _ => format!("Simulated {}", readable(binding)),
+        _ => FeedText::arg("Simulated {}", readable(binding)),
     }
-}
-
-fn remember<T>(feed: &mut std::collections::VecDeque<T>, entry: T) {
-    if feed.len() >= 40 {
-        feed.pop_front();
-    }
-    feed.push_back(entry);
 }
 
 pub(crate) fn events() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
@@ -243,7 +264,7 @@ fn simulate_event(
     kind: &str,
     detail: &str,
     at_ms: i64,
-) -> GoofResult<(HostEvent, String, String, String)> {
+) -> GoofResult<(HostEvent, String, FeedText, FeedText)> {
     let kind = Kind::parse(kind).ok_or_else(|| error(&format!("Unknown Twitch event: {kind}.")))?;
     let (friendly, default_detail) = event_meta(kind);
     let actor = viewer_name(user);
@@ -316,20 +337,12 @@ fn simulate_event(
         Kind::ChatMessage => return Err(error("Send chat as a chat message.")),
     };
     let (kind, payload) = event.for_host(at_ms, "");
-    let actor = if payload["userName"] == "" {
-        "Twitch".to_owned()
-    } else {
-        actor
-    };
-    let summary = if detail.is_empty() {
-        friendly.to_string()
-    } else {
-        format!("{friendly}: {detail}")
-    };
+    let (actor, summary) = live_feed::twitch_entry(kind.wire(), &payload);
+    let who = actor.english();
     let label = if detail.is_empty() {
-        format!("{friendly} from {actor}")
+        format!("{friendly} from {who}")
     } else {
-        format!("{friendly} ({detail}) from {actor}")
+        format!("{friendly} ({detail}) from {who}")
     };
     Ok((
         HostEvent::Twitch {
@@ -340,28 +353,6 @@ fn simulate_event(
         actor,
         summary,
     ))
-}
-
-fn combined_outcome(changes: &str, feedback: &str) -> String {
-    let changes = changes.trim();
-    let feedback = feedback.trim();
-    if feedback.is_empty() || changes.contains(feedback) {
-        changes.to_string()
-    } else if changes.is_empty() {
-        feedback.to_string()
-    } else {
-        format!("{changes} · {feedback}")
-    }
-}
-
-fn value_text(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
-    }
-    .chars()
-    .take(80)
-    .collect()
 }
 
 #[derive(Clone, Debug)]
@@ -375,6 +366,8 @@ pub enum Action {
     Control(String, Value),
     Advance,
     Take(usize, bool),
+    CloseTake,
+    Mute(bool),
     Next,
     Pause,
     Chatter,
@@ -395,11 +388,14 @@ pub struct View {
     pub controls: Value,
     #[serde(skip)]
     pub state: Arc<Value>,
+    #[serde(skip)]
+    pub example_panel: Option<Arc<super::setup::ExamplePanel>>,
     pub takes: Vec<String>,
     pub feedback: String,
     pub changes: String,
     pub playing: bool,
     pub chatter: bool,
+    pub muted: bool,
     pub next: bool,
     pub clock: i64,
     pub messages: u64,
@@ -412,6 +408,7 @@ pub struct View {
 }
 
 pub struct Rehearsal {
+    disabled_triggers: Vec<String>,
     player: Option<audition::Audition>,
     pub view: View,
     logic: LogicBundle,
@@ -443,7 +440,26 @@ fn scenarios(record: &GoofRecord) -> Vec<Scenario> {
     read().unwrap_or_default()
 }
 
-pub fn chat_example(record: &GoofRecord) -> Option<(String, String)> {
+pub struct PracticeExamples {
+    pub chat: Option<(String, String)>,
+    pub uses_chat: bool,
+}
+
+pub fn practice_examples(record: &GoofRecord) -> PracticeExamples {
+    let cases = scenarios(record);
+    // A private answer is still a chat input even when it must not be suggested to the streamer.
+    let uses_chat = cases.iter().flat_map(|case| &case.steps).any(|step| {
+        step.event
+            .as_ref()
+            .is_some_and(|event| event["type"] == "chat")
+    });
+    PracticeExamples {
+        chat: chat_example(record, cases),
+        uses_chat,
+    }
+}
+
+fn chat_example(record: &GoofRecord, cases: Vec<Scenario>) -> Option<(String, String)> {
     if record
         .authoring
         .permissions
@@ -452,7 +468,7 @@ pub fn chat_example(record: &GoofRecord) -> Option<(String, String)> {
     {
         return None;
     }
-    for case in scenarios(record) {
+    for case in cases {
         for step in &case.steps {
             let Some(event) = &step.event else { continue };
             if event["type"] == "chat" {
@@ -479,11 +495,29 @@ pub fn chat_example(record: &GoofRecord) -> Option<(String, String)> {
 }
 
 impl InstanceManager {
-    pub fn rehearse(&self, goof_id: &str, previous: Option<Rehearsal>) -> GoofResult<Rehearsal> {
+    pub fn rehearse<'a>(
+        &self,
+        goof_id: &str,
+        previous: &'a mut Option<Rehearsal>,
+        replay_build: Option<&str>,
+    ) -> GoofResult<&'a mut Rehearsal> {
         let record = self.goofs.record(goof_id)?;
-        if let Some(session) = previous.filter(|s| s.matches_build(goof_id, &record.tree_sha256)) {
-            return Ok(session);
+        if replay_build.is_some_and(|tree| tree != record.tree_sha256) {
+            return Err(error(
+                "This event belongs to a different version of the goof.",
+            ));
         }
+        if previous
+            .as_ref()
+            .is_none_or(|s| !s.matches_build(goof_id, &record.tree_sha256))
+        {
+            *previous = Some(self.new_rehearsal(record)?);
+        }
+        Ok(previous.as_mut().expect("checked rehearsal"))
+    }
+
+    fn new_rehearsal(&self, record: GoofRecord) -> GoofResult<Rehearsal> {
+        let goof_id = record.id.as_str();
         let (build, grants) = self.studio_build(&record)?;
         let id = format!("rehearsal-{}", uuid::Uuid::new_v4().simple());
         let logic = build.logic.clone();
@@ -523,14 +557,16 @@ impl InstanceManager {
             );
         }
         let mut session = Rehearsal {
-            player: (!self.test_mode).then(audition::Audition::default),
+            disabled_triggers: boot.disabled_triggers.clone(),
+            player: audition::Audition::enabled(self.test_mode).then(audition::Audition::default),
             url: format!("{}/obs/{id}?key={key}", self.core.base_url()),
             view: View {
                 goof_id: goof_id.into(),
                 id,
                 defs,
                 chatter_rate: 1,
-                visual: boot.view_hash.is_some(),
+                muted: true,
+                visual: boot.view_hash.is_some() && record.visual() != Some(false),
                 takes: cases
                     .iter()
                     .map(|s| {
@@ -556,15 +592,17 @@ impl InstanceManager {
             cursor: None,
             inputs: 0,
         };
-        session.reset(1)?;
+        session.start_runner(1)?;
         boot.initial_state = session.view.state.as_ref().clone();
         boot.controls = session.view.controls.clone();
-        session.bus.set_preview(Some(PrivatePreview {
+        session.view.example_panel = build.session_panel(&self.core, &boot);
+        session.bus.set_preview(PrivatePreview {
             key,
             boot,
             rev: 1,
             assets,
-        }));
+        });
+        session.present_startup();
         Ok(session)
     }
 }
@@ -574,9 +612,7 @@ impl Drop for Rehearsal {
         if let Some(player) = &self.player {
             player.stop();
         }
-        if self.bus.preview(&self.view.id, |_| ()).is_some() {
-            self.bus.set_preview(None);
-        }
+        self.bus.end_preview(&self.view.id);
     }
 }
 
@@ -590,6 +626,20 @@ impl Rehearsal {
     }
 
     fn reset(&mut self, seed: u64) -> GoofResult<()> {
+        self.start_runner(seed)?;
+        self.bus
+            .reset_preview_scenes(&self.view.id, &self.view.state, &self.view.controls);
+        self.present_startup();
+        Ok(())
+    }
+
+    pub(crate) fn studio_view(&self) -> View {
+        let mut view = self.view.clone();
+        setup::triggers::project(&mut view.controls, &self.disabled_triggers);
+        view
+    }
+
+    fn start_runner(&mut self, seed: u64) -> GoofResult<()> {
         if let Some(player) = &self.player {
             player.stop();
         }
@@ -599,7 +649,9 @@ impl Rehearsal {
             &self.logic.build_id,
             seed,
         );
-        config.pinned_arguments = pinned_arguments(&self.view.defs);
+        let mut studio_values = self.defaults.clone();
+        setup::triggers::project(&mut studio_values, &self.disabled_triggers);
+        config.pin_studio(&self.view.defs, &studio_values);
         let host = Arc::new(TestHost::new(seed));
         let mut runner = PsychoRunner::new().with_simulation_host(host.clone());
         runner
@@ -650,117 +702,121 @@ impl Rehearsal {
         Ok(())
     }
 
-    fn record_feed(
-        &mut self,
-        actor: impl Into<String>,
-        summary: impl Into<String>,
-        outcome: impl Into<String>,
-    ) {
-        remember(
-            &mut self.view.feed,
-            Line {
-                user: actor.into(),
-                body: summary.into(),
-                outcome: outcome.into(),
-                persona: None,
-            },
-        );
-    }
-
-    fn control_label(&self, id: &str) -> String {
-        self.view.defs["controls"]
-            .as_array()
-            .and_then(|defs| defs.iter().find(|def| def["id"] == *id))
-            .and_then(|def| def["label"].as_str())
-            .unwrap_or(id)
-            .to_owned()
-    }
-
-    fn action_context(&self, action: &Action) -> Option<(String, String)> {
-        match action {
-            Action::Chat(user, text) => Some((viewer_name(user), text.chars().take(120).collect())),
-            Action::Control(id, value) => Some((
-                "Control".into(),
-                format!("{} = {}", self.control_label(id), value_text(value)),
-            )),
-            Action::Advance => Some(("Clock".into(), "Advance one second".into())),
-            Action::Simulate(user, kind, detail) => {
-                let detail = detail.trim();
-                let summary = if detail.is_empty() {
-                    format!("Simulate {kind}")
-                } else {
-                    format!(
-                        "Simulate {kind}: {}",
-                        detail.chars().take(120).collect::<String>()
-                    )
-                };
-                Some((viewer_name(user), summary))
-            }
-            Action::Take(i, _) => {
-                let summary = self
-                    .scenarios
-                    .get(*i)
-                    .and_then(|case| case.description.as_ref())
-                    .filter(|description| !description.trim().is_empty())
-                    .map(|description| description.chars().take(160).collect())
-                    .unwrap_or_else(|| format!("Take {}", i + 1));
-                Some(("Scenario".into(), summary))
-            }
-            Action::Next => Some(("Scenario".into(), "Next step".into())),
-            Action::Resume => Some(("Scenario".into(), "Resume scenario".into())),
-            Action::Reset => Some(("Rehearsal".into(), "Reset".into())),
-            _ => None,
+    fn record(&mut self, line: Line) {
+        if self.view.feed.len() >= live_feed::FEED_LIMIT {
+            self.view.feed.pop_front();
         }
+        self.view.feed.push_back(line);
+    }
+
+    fn status(&mut self, body: impl Into<FeedText>) {
+        self.record(Line::new(ActivityKind::Status, "Goofs Factory", body));
+    }
+
+    fn action_context(&self, action: &Action) -> Line {
+        match action {
+            Action::Chat(user, _) => {
+                Line::new(ActivityKind::Event, viewer_name(user), "Chat message")
+            }
+            Action::Control(id, _) => Line::new(
+                ActivityKind::Manual,
+                "You",
+                live_feed::control_label(self.view.example_panel.is_some(), &self.view.defs, id),
+            ),
+            Action::Advance => Line::new(ActivityKind::Manual, "You", "Advance one second"),
+            Action::Simulate(user, kind, _) => Line::new(
+                ActivityKind::Twitch,
+                viewer_name(user),
+                Kind::parse(kind)
+                    .map(|k| event_meta(k).0)
+                    .unwrap_or("Twitch event"),
+            ),
+            Action::Take(..) => Line::new(ActivityKind::Event, "Scenario", "Start scenario"),
+            Action::Next => Line::new(ActivityKind::Event, "Scenario", "Next step"),
+            Action::Resume => Line::new(ActivityKind::Event, "Scenario", "Resume scenario"),
+            Action::Replay(input) => {
+                let mut line = Line::from_event(input, &self.view)
+                    .unwrap_or_else(|| Line::new(ActivityKind::Event, "You", "Event"));
+                if line.kind == ActivityKind::Chat {
+                    line.kind = ActivityKind::Event;
+                    line.body = "Chat message".into();
+                }
+                line
+            }
+            _ => Line::new(ActivityKind::Manual, "You", "Reset rehearsal"),
+        }
+    }
+
+    fn close_take(&mut self) {
+        self.cursor = None;
+        self.view.playing = false;
+        self.view.next = false;
+        self.view.take = None;
     }
 
     pub fn apply(&mut self, action: Action) -> GoofResult<()> {
-        match action {
+        let edited = match &action {
+            Action::Pause => {
+                if let Some(player) = &self.player {
+                    player.stop();
+                }
+                if self.view.playing || self.view.chatter {
+                    self.view.playing = false;
+                    self.view.chatter = false;
+                    self.status("Playback paused");
+                }
+                return Ok(());
+            }
+            Action::Mute(muted) => {
+                self.view.muted = *muted;
+                if *muted && let Some(player) = &self.player {
+                    player.stop();
+                }
+                return Ok(());
+            }
+            Action::CloseTake => {
+                self.close_take();
+                return Ok(());
+            }
             Action::ChatterRate(rate) => {
-                self.view.chatter_rate = rate.clamp(1, 4);
+                self.view.chatter_rate = (*rate).clamp(1, 4);
+                self.status(FeedText::arg(
+                    "Chatter speed: {}×",
+                    self.view.chatter_rate.to_string(),
+                ));
                 return Ok(());
             }
-            Action::Role(user, role) => {
-                let actor = viewer_name(&user);
-                if let Err(err) = self
-                    .view
-                    .edit_viewer(&user)
-                    .map(|persona| persona.role = role)
-                {
-                    self.record_feed(
-                        actor,
-                        format!("Role: {}", role.label()),
-                        format!("Failed: {}", err.message),
-                    );
-                    return Err(err);
-                }
-                return Ok(());
+            Action::Role(user, role) => Some((
+                user,
+                FeedText::arg("Role: {}", role.label()),
+                self.view
+                    .edit_viewer(user)
+                    .map(|persona| persona.role = *role),
+            )),
+            Action::Subscription(user, subscription) => Some((
+                user,
+                FeedText::arg("Subscription: {}", subscription.label()),
+                self.view
+                    .edit_viewer(user)
+                    .map(|persona| persona.subscription = *subscription),
+            )),
+            _ => None,
+        };
+        if let Some((user, summary, result)) = edited {
+            let mut line = Line::new(ActivityKind::Manual, viewer_name(user), summary);
+            if let Err(e) = &result {
+                line.fail(live_feed::failure(&e.tag));
             }
-            Action::Subscription(user, subscription) => {
-                let actor = viewer_name(&user);
-                if let Err(err) = self
-                    .view
-                    .edit_viewer(&user)
-                    .map(|persona| persona.subscription = subscription)
-                {
-                    self.record_feed(
-                        actor,
-                        format!("Subscription: {}", subscription.label()),
-                        format!("Failed: {}", err.message),
-                    );
-                    return Err(err);
-                }
-                return Ok(());
-            }
-            _ => {}
+            self.record(line);
+            return result;
         }
-        let failure = self.action_context(&action);
-        let result = self.run(action);
+        let mut line = self.action_context(&action);
+        let result = self.run(action, &mut line);
         if let Err(err) = &result {
             self.view.playing = false;
             self.view.chatter = false;
-            if let Some((actor, summary)) = failure {
-                self.record_feed(actor, summary, format!("Failed: {}", err.message));
-            }
+            line.fail(live_feed::failure(&err.tag));
+            self.record(line);
         }
         self.view.state = Arc::new(self.runner.state());
         self.bus.update_preview(
@@ -771,20 +827,21 @@ impl Rehearsal {
         result
     }
 
-    fn run(&mut self, action: Action) -> GoofResult<()> {
+    fn run(&mut self, action: Action, line: &mut Line) -> GoofResult<()> {
         match action {
-            Action::Reset => return self.reset(1),
-            Action::Pause => {
-                self.view.playing = false;
-                self.view.chatter = false;
+            Action::Reset => {
+                self.reset(1)?;
+                self.status("Rehearsal reset");
                 return Ok(());
             }
             Action::Chatter => {
-                self.view.take = None;
+                self.close_take();
                 self.view.chatter = !self.view.chatter;
-                self.view.playing = false;
-                self.cursor = None;
-                self.view.next = false;
+                self.status(if self.view.chatter {
+                    "Chatter started"
+                } else {
+                    "Chatter stopped"
+                });
                 return Ok(());
             }
             Action::Take(i, auto) => {
@@ -807,44 +864,39 @@ impl Rehearsal {
             Action::Next => return self.step(),
             _ => {}
         }
-        self.cursor = None;
-        self.view.next = false;
-        self.view.playing = false;
-        self.view.take = None;
-        let replay = matches!(action, Action::Replay(_));
-        let (event, delta, label, actor, summary) = match action {
+        self.close_take();
+        let (event, delta, label) = match action {
             Action::Replay(mut input) => {
                 self.view.chatter = false;
                 let fresh = uuid::Uuid::new_v4().to_string();
-                let (actor, summary) = match input.as_mut() {
-                    HostEvent::Chat { user, id, .. } => {
+                let delta = match input.as_mut() {
+                    HostEvent::Chat { id, .. } => {
                         *id = Some(fresh);
-                        (viewer_name(user), "Chat message".into())
+                        1000
                     }
-                    HostEvent::Command { user, command, .. } => {
+                    HostEvent::Command { command, .. } => {
                         command.at_ms = self.view.clock + 1000;
-                        (viewer_name(user), format!("!{}", command.name))
+                        1000
                     }
-                    HostEvent::Control { id, .. } => ("Panel".into(), self.control_label(id)),
+                    HostEvent::Control { .. } => 0,
                     HostEvent::Twitch { kind, payload } => {
-                        let (actor, summary, _) = live_feed::twitch_entry(kind, payload);
                         if let Some(obj) = payload.as_object_mut() {
                             if kind != "redemption" || !obj.contains_key("redemptionId") {
                                 obj.insert("id".into(), json!(fresh));
                             }
                             obj.insert("atMs".into(), json!(self.view.clock + 1000));
                         }
-                        (actor, summary)
+                        1000
                     }
                     _ => return Err(error("This event cannot be replayed.")),
                 };
-                (
-                    Some(*input),
-                    1000,
-                    format!("Private replay · {actor} · {summary}"),
-                    actor,
-                    format!("Replay · {summary}"),
-                )
+                let label = format!(
+                    "Private replay · {} · {}",
+                    line.user.english(),
+                    line.body.english()
+                );
+                line.body = FeedText::arg("Replay · {summary}", line.body.clone());
+                (Some(*input), delta, label)
             }
             Action::Chat(user, text) => {
                 if text.trim().is_empty() || text.chars().count() > 500 {
@@ -860,7 +912,13 @@ impl Rehearsal {
                 if is_subscriber {
                     badges.push("subscriber".into());
                 }
-                let summary = text.chars().take(120).collect();
+                if let Some(command) = live_feed::chat_command(&text) {
+                    line.kind = ActivityKind::Command;
+                    line.body = command.into();
+                } else {
+                    line.kind = ActivityKind::Chat;
+                    line.body = text.clone().into();
+                }
                 (
                     Some(HostEvent::Chat {
                         user: user.clone(),
@@ -875,43 +933,30 @@ impl Rehearsal {
                     }),
                     1000,
                     format!("Message from {user}"),
-                    user,
-                    summary,
                 )
             }
             Action::Control(id, value) => {
-                let summary = format!("{} = {}", self.control_label(&id), value_text(&value));
-                (
-                    Some(HostEvent::Control { id, value }),
-                    0,
-                    "Control".into(),
-                    "Control".into(),
-                    summary,
-                )
+                let label = line.body.english();
+                line.body = live_feed::control_summary(
+                    self.view.example_panel.is_some(),
+                    &self.view.defs,
+                    &id,
+                    &value,
+                );
+                (Some(HostEvent::Control { id, value }), 0, label)
             }
             Action::Simulate(user, kind, detail) => {
                 let at_ms = self.view.clock + 1000;
                 let (event, label, actor, summary) =
                     simulate_event(&self.view, &user, &kind, &detail, at_ms)?;
-                (Some(event), 1000, label, actor, summary)
+                line.user = actor;
+                line.body = summary;
+                (Some(event), 1000, label)
             }
-            Action::Advance => (
-                None,
-                1000,
-                "Advanced one second".into(),
-                "Clock".into(),
-                "Advance one second".into(),
-            ),
+            Action::Advance => (None, 1000, "Advanced one second".into()),
             _ => return Err(error("Unknown rehearsal action.")),
         };
-        self.drive(
-            event,
-            self.view.clock + delta,
-            &label,
-            &actor,
-            &summary,
-            replay,
-        )
+        self.drive(event, self.view.clock + delta, &label, line)
     }
 
     fn step(&mut self) -> GoofResult<()> {
@@ -930,31 +975,51 @@ impl Rehearsal {
             .map(|v| sim::host_event_from_sdk(v, clock))
             .transpose()
             .map_err(|e| error(&e.message))?;
-        let label = format!(
+        let label = FeedText::Message(
             "Step {} of {count} · {}",
-            index + 1,
-            event.as_ref().map(HostEvent::kind).unwrap_or("check")
+            vec![
+                (index + 1).to_string().into(),
+                count.to_string().into(),
+                event
+                    .as_ref()
+                    .map(HostEvent::kind)
+                    .unwrap_or("check")
+                    .into(),
+            ],
         );
-        self.drive(event, clock, &label, "Scenario", &label, false)?;
+        let mut line = event
+            .as_ref()
+            .and_then(|event| Line::from_event(event, &self.view))
+            .unwrap_or_else(|| Line::new(ActivityKind::Event, "Scenario", label.clone()));
+        self.drive(event, clock, &label.english(), &mut line)?;
         let state = self.runner.state();
         let failed = step
             .expect
             .iter()
             .find(|e| sim::check_expectation(&state, e).is_some());
-        if let Some(expect) = failed {
-            self.view.feedback = format!("{label} · Check failed: {}", expect.path);
-        }
         self.view.next = failed.is_none() && index + 1 < count;
         self.cursor = self.view.next.then_some((i, index + 1));
         if !self.view.next {
             self.view.playing = false;
-            if failed.is_none() {
-                self.view.feedback.push_str(" · Complete");
-            }
         }
-        let outcome = combined_outcome(&self.view.changes, &self.view.feedback);
+        let feedback = if let Some(expect) = failed {
+            FeedText::Message(
+                "{label} · Check failed: {}",
+                vec![label.clone(), expect.path.clone().into()],
+            )
+        } else if !self.view.next {
+            FeedText::Message("{}{}", vec![label.clone(), " · Complete".into()])
+        } else {
+            label.clone()
+        };
+        self.view.feedback = feedback.english();
         if let Some(last) = self.view.feed.back_mut() {
-            last.outcome = outcome;
+            last.failed |= failed.is_some();
+            if last.body == label {
+                last.body = feedback;
+            } else {
+                last.outcome.push(feedback);
+            }
         }
         Ok(())
     }
@@ -964,38 +1029,28 @@ impl Rehearsal {
         event: Option<HostEvent>,
         clock: i64,
         label: &str,
-        feed_actor: &str,
-        feed_summary: &str,
-        replay: bool,
+        line: &mut Line,
     ) -> GoofResult<()> {
         if self.inputs >= 500 {
             return Err(error("Rehearsal limit reached. Reset to continue."));
         }
         self.inputs += 1;
-        let activity = match &event {
-            Some(HostEvent::Control { id, .. }) => self.view.defs["controls"]
-                .as_array()
-                .and_then(|defs| defs.iter().find(|d| d["id"] == *id))
-                .and_then(|d| d["label"].as_str())
-                .unwrap_or(id)
-                .to_owned(),
-            _ => label.to_owned(),
-        };
-        let mut chat = None;
         let idle = event.is_none();
-        let before = self.runner.state();
+        let initial = idle.then(|| self.runner.state());
         let mut failures = vec![];
         if !sim::advance_clock(&mut self.runner, clock, self.inputs, &mut failures) {
             return Err(error("The rehearsal timer failed. Reset to try again."));
         }
         self.view.clock = clock;
+        let before = initial.unwrap_or_else(|| self.runner.state());
+        let errors = self.runner.task_errors();
+        let mut earlier = Vec::new();
+        let mut ignored = None;
         if let Some(event) = event {
             if let HostEvent::Control { id, value } = &event {
                 validate_runtime_update(&self.view.defs, id, value)?;
             }
             if let HostEvent::Chat {
-                user,
-                text,
                 badges,
                 is_mod,
                 is_subscriber,
@@ -1003,35 +1058,107 @@ impl Rehearsal {
                 ..
             } = &event
             {
-                chat = Some(Line {
-                    user: viewer_name(user),
-                    body: if replay {
-                        feed_summary.to_owned()
-                    } else {
-                        text.chars().take(500).collect()
-                    },
-                    persona: Some(Persona::from_chat(
-                        badges,
-                        *is_mod,
-                        *is_subscriber,
-                        *subscription_tier,
-                    )),
-                    outcome: String::new(),
-                });
+                line.persona = Some(Persona::from_chat(
+                    badges,
+                    *is_mod,
+                    *is_subscriber,
+                    *subscription_tier,
+                ));
                 self.view.messages += 1;
             }
             if let HostEvent::Twitch { kind, payload } = &event {
                 self.host.remember_twitch(kind, payload);
             }
-            self.runner.push_event(event).map_err(runner_error)?;
+            // Timer audio can still play without becoming this input's result.
+            earlier = self.host.take_calls();
+            self.runner.drain_emitted();
+            if self.runner.push_event(event).map_err(runner_error)? == InputStatus::TriggerOff {
+                ignored = Some("Ignored · Trigger is off");
+            }
             self.runner.tick(clock).map_err(runner_error)?;
         }
         let after = self.runner.state();
         self.view.controls = self.runner.controls();
         let emitted = self.runner.drain_emitted();
         let calls = self.host.take_calls();
-        let mut changes = vec![];
-        for call in calls.iter().filter(|c| c.binding == "audio.play").take(4) {
+        self.present(earlier.iter().chain(&calls));
+
+        let mut changes = live_feed::results(&before, &after);
+        for call in calls.iter().take(3) {
+            let binding = if call.binding == "twitch" && call.args["binding"] == "twitch.chat.send"
+            {
+                "twitch.chat.send"
+            } else {
+                &call.binding
+            };
+            changes.push(effect_label(binding));
+        }
+        self.view.feedback = label.to_owned();
+        if let Some(reason) = ignored.or_else(|| live_feed::ignored(&emitted)) {
+            changes.insert(0, reason.into());
+            line.outcome.push(reason.into());
+        } else {
+            if changes.is_empty() {
+                let fallback = if before != after {
+                    "State changed"
+                } else if idle {
+                    "No state change."
+                } else if line.kind == ActivityKind::Manual {
+                    "Applied"
+                } else if self.view.controls["paused"] == true {
+                    "Paused. Resume to accept messages."
+                } else {
+                    "No change. Check the trigger, pause or cooldown."
+                };
+                changes.push(fallback.into());
+            }
+            if let Some(result) = live_feed::tomato_result(
+                self.view
+                    .example_panel
+                    .as_ref()
+                    .map(|p| p.manifest.panel_id.as_str()),
+                &before,
+                &after,
+            ) {
+                line.outcome.push(result);
+            } else if line.kind != ActivityKind::Chat || before != after || !calls.is_empty() {
+                line.outcome.clone_from(&changes);
+            }
+        }
+        self.view.changes = changes
+            .iter()
+            .map(FeedText::english)
+            .collect::<Vec<_>>()
+            .join(" · ");
+        if let Some(reason) = live_feed::task_failure(&errors, &self.runner.task_errors()) {
+            self.view.changes = reason.into();
+            line.fail(reason);
+        }
+        self.record(line.clone());
+        Ok(())
+    }
+
+    fn present_startup(&self) {
+        self.present(self.host.take_calls().iter());
+    }
+
+    fn present<'a>(&self, calls: impl Iterator<Item = &'a crate::runner::RecordedCall> + Clone) {
+        if self.view.visual {
+            for call in calls.clone().filter(|c| c.binding.starts_with("scene.")) {
+                if let Ok(effect) = HostEffect::deserialize(&call.args)
+                    && let Some((_, Some(message))) = InstanceManager::scene_effect(&effect)
+                {
+                    self.bus.preview_scene(&self.view.id, message);
+                }
+            }
+        }
+        if !self.view.muted {
+            self.audition(calls);
+        }
+    }
+
+    fn audition<'a>(&self, calls: impl Iterator<Item = &'a crate::runner::RecordedCall>) {
+        for call in calls.filter(|c| c.binding == "audio.play").take(4) {
             let Some(slot) = call.args["asset"].as_str() else {
                 continue;
             };
@@ -1052,53 +1179,5 @@ impl Rehearsal {
                 }
             });
         }
-        if let Some(map) = after.as_object() {
-            for (key, value) in map {
-                if before[key] != *value && (value.is_number() || value.is_boolean()) {
-                    let display = match value.as_bool() {
-                        Some(true) => "yes".into(),
-                        Some(false) => "no".into(),
-                        None => value.to_string(),
-                    };
-                    changes.push(format!("{}: {display}", readable(key)));
-                    if changes.len() == 2 {
-                        break;
-                    }
-                }
-            }
-        }
-        for call in calls.iter().take(3) {
-            changes.push(effect_label(&call.binding));
-        }
-        self.view.feedback = if label == "Control" {
-            activity.clone()
-        } else {
-            label.to_owned()
-        };
-        self.view.changes = if !changes.is_empty() {
-            changes.join(" · ")
-        } else if before != after {
-            "State changed".into()
-        } else if idle {
-            "No state change.".into()
-        } else if self.view.controls["paused"] == true {
-            "Paused. Resume to accept messages.".into()
-        } else {
-            "No change. Check the trigger, pause or cooldown.".into()
-        };
-        if let Some(reason) = live_feed::ignored(&emitted) {
-            self.view.changes = if changes.is_empty() {
-                reason.into()
-            } else {
-                format!("{reason} · {}", self.view.changes)
-            };
-        }
-        if let Some(mut message) = chat {
-            message.outcome = self.view.changes.clone();
-            remember(&mut self.view.feed, message);
-        } else {
-            self.record_feed(feed_actor, feed_summary, self.view.changes.clone());
-        }
-        Ok(())
     }
 }

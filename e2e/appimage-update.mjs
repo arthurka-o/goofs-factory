@@ -108,12 +108,19 @@ async function exercise() {
     return (await response.json()).version === version;
   };
   const x = (...args) => command("xdotool", args, env);
+  const openUpdates = async () => {
+    const win = await waitFor(() => x("search", "--onlyvisible", "--name", "Goofs Factory"), { label: "visible Rune window" });
+    x("windowfocus", win.split("\n")[0], "mousemove", "1236", "29", "click", "1");
+    await delay(400);
+    x("mousemove", "120", "434", "click", "1");
+    await delay(400);
+  };
   const check = async (label, offer, truncate = false) => {
     next = { manifest: JSON.stringify(offer), truncate };
     // Only a completed check enables the next click. Inspect staging before serving its response.
     await waitFor(() => {
       if (serving === next) return true;
-      x("mousemove", "165", "777", "click", "1");
+      x("mousemove", "314", "392", "click", "1");
       return false;
     }, { timeout: 15000, interval: 400, label: "manual update check: " + label });
     assert(!serving.wasReady, "no rejected update staged before " + label);
@@ -132,10 +139,10 @@ async function exercise() {
     if (afterExit) writeFileSync(blocked, "", { flag: "wx" });
     else chmodSync(resources, 0o555);
     try {
-      // Staging precedes the sidebar refresh. Retry the confirmation until the supervisor starts.
+      // Staging precedes the next UI refresh. Retry until the supervisor starts.
       await waitFor(async () => {
         if (logSize() > before) return true;
-        x("mousemove", "120", "777", "click", "1");
+        x("mousemove", "314", "392", "click", "1");
         await delay(500);
         x("mousemove", "810", "402", "click", "1");
         return false;
@@ -190,6 +197,7 @@ async function exercise() {
       identity ??= service.install_capability;
       assert(identity && service.install_capability === identity, "same profile");
       checkVoice();
+      await openUpdates();
       const fixture = "/e2e/fixtures/chat-identity";
       const saved = "data/goofs-factory-beta/Goofs/goofs/chat-identity";
       const compiled = join(saved, "panel.json");
@@ -204,8 +212,8 @@ async function exercise() {
         assert(existsSync(resources + "/0.1.10/sidecar.mjs"), "kept newest older version in numeric order");
         await waitFor(() => readdirSync(resources).every(name => !name.startsWith(".goofs-retired-")),
           { label: "finished interrupted cleanup" });
-        // Allow the 1.5s bridge tick to paint the current-version footer on the fixed 1280×800 display.
-        await delay(2000);
+        assert(!existsSync(resources + "/0.2.0/.pending-launch"), "confirmed launch with the packaged font license");
+        assert(existsSync(resources + "/0.2.0/Inter-LICENSE.txt"), "included the font license");
         assert(checks === 1 && !ready(), "opening the window did not double-check");
         const current = read("current.json");
         const mismatched = structuredClone(upgrade);
@@ -248,7 +256,10 @@ async function exercise() {
           assert(existsSync(resources + "/0.1.10/sidecar.mjs"), "failure kept recovery resources");
           assert(child.signalCode === null && (child.exitCode !== null) === afterExit, "original process survived only the pre-launch failure");
           assert(read(profile + "service.json").install_capability === identity, "profile after rollback");
-          if (afterExit) await waitFor(() => serving === next, { label: "restored build checks the same offer" });
+          if (afterExit) {
+            await waitFor(() => serving === next, { label: "restored build checks the same offer" });
+            await openUpdates();
+          }
           const startup = serving;
           const retry = await check("manual retry after rollback", upgrade);
           if (afterExit) assert(!startup.downloaded, "failed build not automatically retried");

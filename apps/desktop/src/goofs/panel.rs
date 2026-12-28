@@ -485,6 +485,35 @@ pub fn panel_manifest(
     Ok(manifest)
 }
 
+#[cfg(feature = "rune-ui")]
+#[derive(Debug, Clone)]
+pub(crate) struct PanelBuild {
+    tree: String,
+    owner: String,
+}
+
+#[cfg(feature = "rune-ui")]
+impl PanelBuild {
+    pub(crate) fn new(record: &super::manifest::GoofRecord, tree: &str) -> Self {
+        // A panel-only recompile may change layout and shortcuts, but not the logic behind an action.
+        let panel = record.authoring.panel.as_deref();
+        let files: Vec<_> = record
+            .files
+            .iter()
+            .filter(|file| Some(file.path.as_str()) != panel)
+            .collect();
+        Self {
+            tree: tree.to_owned(),
+            owner: fingerprint(&serde_json::json!(files)),
+        }
+    }
+
+    pub(crate) fn accepts(&self, active: &PanelManifest, reload: Option<&Self>) -> bool {
+        self.tree == active.tree_fingerprint
+            || reload.is_some_and(|p| p.tree == active.tree_fingerprint && p.owner == self.owner)
+    }
+}
+
 /// Whether a panel contributes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -532,19 +561,34 @@ impl PanelStore {
 
     /// Makes one accepted panel tree contribute; the owning package already holds consent.
     pub fn activate(&self, manifest: &PanelManifest) -> GoofResult<()> {
-        manifest.validate()?;
-        let unchanged = self.active(&manifest.panel_id)?.is_some_and(|current| {
-            current.tree_fingerprint == manifest.tree_fingerprint
-                && current.capabilities == manifest.capabilities
-                && current.tree == manifest.tree
-        });
-        if !unchanged {
-            self.storage.set_setting(
-                &format!("{PANEL_ACTIVE_PREFIX}{}", manifest.panel_id),
-                &serde_json::to_string(manifest)?,
-            )?;
+        if let Some((key, value)) = self.change(&manifest.panel_id, Some(manifest))? {
+            self.storage.set_setting(&key, &value)?;
         }
         Ok(())
+    }
+
+    pub(super) fn change(
+        &self,
+        id: &str,
+        panel: Option<&PanelManifest>,
+    ) -> GoofResult<Option<(String, String)>> {
+        if let Some(manifest) = panel {
+            manifest.validate()?;
+            if manifest.panel_id != id {
+                return Err(GoofError::new(
+                    "invalid_panel",
+                    "The panel belongs to another goof.",
+                ));
+            }
+        }
+        if self.active(id)?.as_ref() == panel {
+            return Ok(None);
+        }
+        let value = panel
+            .map(serde_json::to_string)
+            .transpose()?
+            .unwrap_or_default();
+        Ok(Some((format!("{PANEL_ACTIVE_PREFIX}{id}"), value)))
     }
 
     /// Withdraws the contribution of a panel.
@@ -658,6 +702,14 @@ pub(crate) fn checked_action(
     let active = store
         .active(panel_id)?
         .ok_or_else(|| GoofError::new("panel_inactive", "the panel does not contribute"))?;
+    check_declared_action(&active, action_id, payload)
+}
+
+pub(crate) fn check_declared_action(
+    active: &PanelManifest,
+    action_id: &str,
+    payload: Option<Value>,
+) -> GoofResult<PanelAction> {
     let derived = validate_panel_tree(&active.tree)?;
     if !derived.actions.iter().any(|declared| declared == action_id) {
         return Err(GoofError::new(
@@ -682,7 +734,7 @@ pub(crate) fn checked_action(
         ));
     }
     let action = PanelAction {
-        panel_id: panel_id.to_string(),
+        panel_id: active.panel_id.clone(),
         action_id: action_id.to_string(),
         payload,
     };

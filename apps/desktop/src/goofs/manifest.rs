@@ -513,7 +513,33 @@ impl GoofRecord {
         }
     }
 
-    pub(super) fn unchanged_curated_copy(&self) -> bool {
+    /// Whether the goof has an overlay: known once its view file or generated manifest is read.
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn visual(&self) -> Option<bool> {
+        let view = self.authoring.files().view;
+        if let Some(file) = self.files.iter().find(|file| file.path == view) {
+            use crate::goofs::fsutil::{read_bounded, resolve_confined};
+            let empty = file.size <= 256
+                && resolve_confined(&self.path, &view)
+                    .and_then(|path| read_bounded(&path, 256))
+                    .is_ok_and(|bytes| {
+                        String::from_utf8_lossy(&bytes)
+                            .split_whitespace()
+                            .eq(crate::goofs::jobs::EMPTY_VIEW.split_whitespace())
+                    });
+            Some(!empty)
+        } else if self.generated.is_some() {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn bundled_content(&self) -> bool {
+        self.read_only || self.unchanged_curated_copy()
+    }
+
+    pub(crate) fn unchanged_curated_copy(&self) -> bool {
         self.origin == GoofOrigin::Workspace
             && self.lineage.as_ref().is_some_and(|parent| {
                 parent.kind == "curated"

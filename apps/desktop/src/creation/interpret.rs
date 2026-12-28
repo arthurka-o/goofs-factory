@@ -85,6 +85,9 @@ pub enum InterpretOutcome {
     Brainstorm {
         reply: String,
         choices: Vec<String>,
+        name: Option<String>,
+        summary: Vec<String>,
+        viewer_overlay: Option<bool>,
     },
     Contract {
         name: Option<String>,
@@ -360,6 +363,18 @@ pub fn normalize(mut answer: InterpretAnswer) -> GoofResult<InterpretOutcome> {
             Ok(InterpretOutcome::Brainstorm {
                 reply,
                 choices: answer.choices,
+                name,
+                summary: answer
+                    .card_description
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| {
+                        !line.is_empty() && line.chars().count() <= super::contract::MAX_CARD_CHARS
+                    })
+                    .take(2)
+                    .map(str::to_owned)
+                    .collect(),
+                viewer_overlay,
             })
         }
         "contract" | "build" | "cannot_build"

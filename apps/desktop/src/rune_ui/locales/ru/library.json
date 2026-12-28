@@ -1,0 +1,21 @@
+{
+  "Let chat splatter your screen with tomatoes.": "Зрители могут забросать экран помидорами.",
+  "Chat turns a shared chaos meter up or down.": "Команды в чате повышают или снижают уровень хаоса.",
+  "Viewers join rock, paper or scissors and watch the teams battle.": "Зрители выбирают камень, ножницы или бумагу и следят за битвой команд.",
+  "Try it": "Попробовать",
+  "Try a throw with the manual controls.": "Попробуйте бросить помидор с панели управления.",
+  "Type {command} to splat the screen.": "Введите {command}, чтобы забросать экран помидорами.",
+  "Manage {name}": "Управление: {name}",
+  "No goofs yet": "Гуфов пока нет",
+  "Go to Home": "На Главную",
+  "No matching goofs": "Гуфы не найдены",
+  "Clear search": "Очистить поиск",
+  "Loading package…": "Загружаем пакет…",
+  "Goof package path": "Путь к пакету гуфа",
+  "Give chat a shared score I can track in my panel.": "Хочу видеть на панели общий счёт чата.",
+  "Or try one in private": "Или попробуйте пример без зрителей",
+  "Make a copy": "Создать копию",
+  "Export…": "Экспорт…",
+  "/path/to/file.goof": "/путь/к/файлу.goof",
+  "{channel} · v{} · {} KiB": "{channel} · v{} · {} КиБ"
+}

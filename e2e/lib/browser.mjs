@@ -16,6 +16,9 @@ export function chromiumExecutable() {
       join(root, dir, "chrome-win", "chrome.exe"),
       join(root, dir, "chrome-win64", "chrome.exe"),
     ];
+    if (process.platform === "win32") {
+      candidates.push(join(root, dir, "chrome-headless-shell-win64", "chrome-headless-shell.exe"));
+    }
     for (const c of candidates) if (existsSync(c)) return c;
   }
   return undefined;

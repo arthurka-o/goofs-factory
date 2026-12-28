@@ -9,7 +9,7 @@ function interpret(request, contract) {
   const active = activeItems(contract);
   const fields = ({ text, outward }) => ({ text, outward });
   if (jobMode(request) === "create") {
-    return { outcome: "contract", name: contract.name, reason: "", viewerOverlay: contract.viewerOverlay,
+    return { outcome: "contract", name: contract.name, cardDescription: contract.cardDescription ?? "", reason: "", viewerOverlay: contract.viewerOverlay,
       items: [...active.values()].map(fields) };
   }
   const base = request.baseContract;

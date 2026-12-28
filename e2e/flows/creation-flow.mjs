@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { runCreation } from "../../scripts/debug/creation.mjs";
@@ -690,6 +690,49 @@ async function caseInterpretAndEdits() {
   );
 }
 
+export async function caseOverlappingFeedback() {
+  const question = "Which messages should count?";
+  for (const stale of [
+    { outcome: "delta", changes: [{ id: "item-1", text: "Each chat adds ten points.", outward: false }] },
+    { outcome: "answer", reply: "Everyone counts." },
+  ]) {
+    const message = stale.outcome === "delta" ? "Give ten points." : "Does everyone count?";
+    await withDesktop({
+      interpret: [contractAnswer()],
+      delta: [
+        // The continuation gives us a model_call event after the UI has read the original review.
+        { finishReason: "length", expectPrompt: [message] },
+        { ...stale, delayMs: 1500, expectPrompt: [message] },
+        { outcome: "clarify", reply: question, expectPrompt: ["Limit who can play."] },
+      ],
+    }, null, async desktop => {
+      const { id: jobId } = await desktop.rpc("creation.start", { description: "Count chats." });
+      await waitStage(desktop, jobId, "awaiting_contract");
+      await desktop.rpc("ui.start");
+      await desktop.rpc("ui.click", { target: "role:button:Workbench" });
+      await waitFor(async () => hasElementKey(await desktop.rpc("ui.snapshot"), "creation-approve:" + jobId),
+        { label: "original plan before concurrent feedback" });
+      await desktop.rpc("ui.setInput", { key: "creation.feedback." + jobId, value: message });
+      await desktop.rpc("ui.click", { target: "key:creation-feedback:" + jobId });
+      const events = async () => (await desktop.rpc("creation.events", { jobId })).events;
+      await waitFor(async () => (await events()).some(e => e.kind === "model_call" && e.payload.stage === "delta"),
+        { label: "Workbench feedback is interpreting the original review" });
+      const clarified = await desktop.rpc("creation.feedback", { jobId, message: "Limit who can play." });
+      assert(clarified.result.requiresAnswer && clarified.contract.revision === 1, "the newer question keeps the same revision");
+      await waitFor(async () => (await events()).filter(e => e.kind === "worker_run" && e.payload.stage === "review").length === 2,
+        { label: "both review calls finished" });
+      const trace = await events();
+      const calls = trace.filter(e => e.kind === "model_call" && e.payload.stage === "delta");
+      assert(calls.length === 3 && trace.find(e => e.kind === "contract_clarified")?.seq < calls.at(-1).seq,
+        "the question was saved before the slower Workbench reply arrived");
+      const saved = await desktop.rpc("creation.get", { jobId });
+      assertEqual(saved.result, clarified.result, "a late " + stale.outcome + " cannot answer the newer question");
+      assertEqual(saved.contract, clarified.contract, "a late " + stale.outcome + " cannot replace the plan");
+      await expectRpcError(desktop.rpc("creation.approve", { jobId }), "invalid_state");
+    });
+  }
+}
+
 async function caseAcceptanceRetryFailure() {
   await withDesktop(
     {
@@ -988,13 +1031,17 @@ async function caseStuck() {
     const failed = await checkFailedBuild(desktop);
     assert(failed.goofId, "a failed build can have an ID without an installation");
     await desktop.rpc("ui.start");
-    await desktop.rpc("ui.click", { target: "Workbench" });
+    await desktop.rpc("ui.click", { target: "role:button:Workbench" });
     const view = await waitFor(async () => {
       const s = await desktop.rpc("ui.snapshot", { waitMs: 100 });
       return s.texts.includes("That did not finish") ? s : null;
     }, { label: "failed build in Workbench" });
     assert(!view.elements.some(e => e.role === "button" && e.name === "Open goof"),
       "a failed creation cannot open an uninstalled goof");
+    const retry = await desktop.rpc("ui.click", { target: "role:button:Edit request and retry" });
+    assert(retry.screen === "Dashboard" && retry.elements.some(e => e.key === "dashboard-build" && !e.disabled) &&
+      retry.creation.length === view.creation.length && retry.creation.some(row => row.id === failed.id && row.stage === "failed"),
+      "retry reopens the request on Home for an explicit send without starting another job");
   });
 }
 
@@ -1056,11 +1103,13 @@ async function caseCancel() {
 async function caseRestartAwaitingAndInterrupted() {
   const profile = tempDir("goofs-e2e-creation-restart-");
   const pitch = { outcome: "brainstorm", reply: "A shared chat counter or a guessing game?" };
-  let desktop = await startDesktop({ profile, env: writeScripts(profile, { interpret: [contractAnswer(), pitch] }, null) });
+  let desktop = await startDesktop({ profile, env: writeScripts(profile, { interpret: [contractAnswer(), contractAnswer(), pitch] }, null) });
   let waiting;
   try {
     const started = await desktop.rpc("creation.start", { description: "waiting contract" });
     waiting = await waitStage(desktop, started.id, "awaiting_contract");
+    const older = await desktop.rpc("creation.start", { description: "an earlier approval with an explanation" });
+    const earlier = await waitStage(desktop, older.id, "awaiting_contract");
     const idea = await desktop.rpc("creation.start", { description: "something for chat" });
     await waitStage(desktop, idea.id, "brainstorming");
     await desktop.close({ keepProfile: true });
@@ -1080,8 +1129,25 @@ async function caseRestartAwaitingAndInterrupted() {
     }, { timeout: 5000, interval: 50, label: "second interpretation worker starts before interruption" });
     await desktop.close({ keepProfile: true });
 
+    const question = "Should the score stay private?";
+    const db = new DatabaseSync(join(profile, "goofs.db"));
+    try {
+      // Older reviews saved the question and its choices without a requiresAnswer flag.
+      const review = [
+        { role: "user", text: "Keep it off stream." },
+        { role: "assistant", text: question, choices: ["Keep it private", "Show it on stream"] },
+      ];
+      db.prepare("UPDATE creation_jobs SET result_json = ? WHERE id = ?")
+        .run(JSON.stringify({ outcome: "clarify", review }), waiting.id);
+      db.prepare("UPDATE creation_jobs SET result_json = ? WHERE id = ?")
+        .run(JSON.stringify({ outcome: "clarify", review: [
+          { role: "user", text: "Is there one shared score?" },
+          { role: "assistant", text: "Yes, everyone contributes to the same score." },
+        ] }), earlier.id);
+    } finally { db.close(); }
     const answer = { ...contractAnswer(), expectPrompt: [pitch.reply, message] };
-    desktop = await startDesktop({ profile, env: writeScripts(profile, { interpret: [answer] }, null) });
+    const delta = [{ outcome: "answer", reply: "The score is already private.", expectPrompt: [question, "Keep it private"] }];
+    desktop = await startDesktop({ profile, env: writeScripts(profile, { interpret: [answer], delta }, null) });
     const interrupted = await desktop.rpc("creation.get", { jobId: active.id });
     assert(interrupted.stage === "interrupted", "an active job becomes interrupted after a restart");
     const resumed = await desktop.rpc("creation.resume", { jobId: active.id });
@@ -1094,6 +1160,52 @@ async function caseRestartAwaitingAndInterrupted() {
     const { report } = await runCreation(["benchmark", active.id], { profile });
     assert(report.current.stage === "cancelled" && report.current.processingMs === null,
       "a completed resume cannot hide time lost in the interrupted worker");
+
+    await expectRpcError(desktop.rpc("creation.approve", { jobId: waiting.id }), "invalid_state");
+    await desktop.rpc("ui.start");
+    const click = target => desktop.rpc("ui.click", { target });
+    await click("role:button:Workbench");
+    await waitFor(async () => {
+      const current = await desktop.rpc("ui.snapshot", { waitMs: 80 });
+      return hasElementKey(current, "workbench-recent") && current.creation.some(row => row.id === waiting.id);
+    }, { label: "restored drafts are available in Recent work" });
+    await click("key:workbench-recent");
+    const legacy = await click("key:workbench-job:" + waiting.id);
+    const approve = "creation-approve:" + waiting.id;
+    assert(legacy.texts.includes(question) && legacy.texts.includes("Waiting for your answer") &&
+      !hasElementKey(legacy, approve) && !hasElementKey(legacy, "keep-plan:" + waiting.id),
+      "an older clarification with choices still requires an answer when reopened");
+    const selected = await click("role:radio:Keep it private");
+    assert(selected.texts.includes("Your answer: Keep it private") && !hasElementKey(selected, approve),
+      "picking the legacy reply leaves the plan locked");
+    await click("key:workbench-recent");
+    const cancelled = await click("key:workbench-job:" + active.id);
+    assert(cancelled.texts.includes("Cancelled") && !cancelled.texts.includes("Your answer: Keep it private"),
+      "the answer stays with the draft when opening another job");
+    await click("key:workbench-recent");
+    const returned = await click("key:workbench-job:" + waiting.id);
+    assert(returned.texts.includes("Your answer: Keep it private") && !hasElementKey(returned, approve),
+      "returning to the draft restores the pending answer and its approval guard");
+    await click("key:creation-feedback:" + waiting.id);
+    await waitFor(async () => {
+      const current = await desktop.rpc("ui.snapshot", { waitMs: 80 });
+      return current.texts.includes("The score is already private.") && hasElementKey(current, approve);
+    }, { label: "explicitly answering the earlier question restores approval" });
+    const replied = await desktop.rpc("creation.get", { jobId: waiting.id });
+    assert(replied.result.requiresAnswer === false && replied.result.review.at(-2).text === "Keep it private" &&
+      replied.stage === "awaiting_contract" && !replied.contract.approvedAt && replied.contract.revision === waiting.contract.revision,
+      "the answer is saved without changing or approving the existing plan");
+    await click("key:workbench-recent");
+    const explanation = await click("key:workbench-job:" + earlier.id);
+    assert(hasElementKey(explanation, "keep-plan:" + earlier.id) && !hasElementKey(explanation, "creation-approve:" + earlier.id),
+      "an older reply without choices can be kept explicitly, not approved by accident");
+    await click("key:keep-plan:" + earlier.id);
+    await waitFor(async () => hasElementKey(await desktop.rpc("ui.snapshot", { waitMs: 100 }), "creation-approve:" + earlier.id),
+      { label: "keeping the unmodified plan requires no new model reply" });
+    const kept = await desktop.rpc("creation.get", { jobId: earlier.id });
+    assert(kept.stage === "awaiting_contract" && kept.result.review.length === 2 && kept.result.requiresAnswer === false &&
+      !kept.contract.approvedAt && kept.contract.revision === earlier.contract.revision,
+      "keeping a plan preserves its conversation and does not approve or start a build");
   } finally {
     if (desktop) await desktop.close();
   }
@@ -1263,15 +1375,37 @@ async function caseTargetRevision() {
       const s = await desktop.rpc("ui.snapshot", { waitMs: 100 });
       return check(s.texts) ? s : null;
     }, { label, timeout: 10000 });
-    await click("Workbench");
+    await click("role:button:Workbench");
     await history("delivered revision in History", texts =>
-      texts.includes("Your goof is ready") && texts.some(t => t.startsWith("Installed.")));
-    await click("Open goof");
-    const studio = await history("open delivered goof", texts =>
-      texts.includes("Configure") || texts.includes("Ask for a change"));
-    if (!studio.texts.includes("Ask for a change")) await click("Configure");
-    await click("Ask for a change");
+      texts.includes("Your goof is ready") && texts.some(t => t.endsWith("in rehearsal chat.") || t === "Try it privately in Rehearse."));
+    await click("role:button:Open goof");
+    await history("open delivered goof", texts => texts.includes("Configure") || texts.includes("Skip for now"));
+    await click("key:studio-options");
+    await history("Studio options", texts => texts.includes("Ask for a change"));
+    await click("role:button:Ask for a change");
     await history("revision thread", texts => texts.includes("The new version is ready"));
+
+    const dir = join(profile, "workspace", "goofs", goofId);
+    const logic = join(dir, "logic.ts");
+    const original = readFileSync(logic, "utf8");
+    try {
+      writeFileSync(logic, original + "\n// Local edit\n");
+      const another = await desktop.rpc("creation.create", { description: "An unrelated draft" });
+      const stale = await history("modified installation in revision thread", texts =>
+        texts.some(t => t.startsWith("The installed files have changed.")));
+      assert(!stale.texts.includes("The new version is ready") && !stale.texts.some(t => t.startsWith("Restart the goof")),
+        "a stale revision gives no ready or restart advice");
+      const aside = join(profile, "saved-goof");
+      renameSync(dir, aside);
+      try {
+        await desktop.rpc("creation.cancel", { jobId: another.id });
+        const missing = await history("uninstalled revision in Workbench", texts =>
+          texts.includes("Earlier delivery") && texts.some(t => t.startsWith("This goof is no longer installed.")));
+        assert(missing.texts.includes(started.description) && !missing.texts.includes("An unrelated draft") &&
+          !missing.texts.includes("The new version is ready") && !missing.texts.includes("Open current goof"),
+          "the removed goof's thread stays on its own delivery even with newer jobs");
+      } finally { renameSync(aside, dir); }
+    } finally { writeFileSync(logic, original); }
 
     const question = await desktop.rpc("creation.revise", {
       goofId,
@@ -1282,7 +1416,7 @@ async function caseTargetRevision() {
     assert(answered.result.version === undefined && answered.contract.revision === 2, "an answer-only revision creates no version");
     assertEqual(await currentTree(), beforeAnswer, "a question leaves the installed tree unchanged");
     await history("answer in thread", texts => texts.includes(answered.result.reply));
-    await click("History");
+    await click("role:button:History");
     for (const [language, label, title] of [
       ["en", "Answered — nothing changed", "Question"],
       ["ru", "Ответ получен — ничего не изменилось", "Вопрос"],
@@ -1290,7 +1424,7 @@ async function caseTargetRevision() {
       if (language === "ru") await desktop.rpc("settings.set", { key: "ui.language", value: language });
       const view = await history("answer in History: " + language, texts =>
         texts.includes(label) && texts.includes(answered.result.reply) && texts.includes(title));
-      assert(view.texts.includes(language === "ru" ? "НЕДАВНИЕ ЗАДАЧИ" : "RECENT WORK") &&
+      assert(view.texts.includes(language === "ru" ? "Недавние задачи" : "Recent work") &&
         !view.texts.some(t => /^(AGENT SESSIONS|СЕАНСЫ АГЕНТА|TRANSCRIPT|СТЕНОГРАММА)$/.test(t)) &&
         !view.elements.some(e => /^(Open session:|Открыть сеанс:)/.test(e.name)),
         "history shows recent work without agent sessions: " + language);
@@ -1298,6 +1432,11 @@ async function caseTargetRevision() {
         "an answer keeps the previous version reachable: " + language);
       assert(!view.texts.some(t => /^(Installed\.|Установлено\.|Your goof is ready|Ваш гуф готов)/.test(t)),
         "answer-only history never announces an installation: " + language);
+      const picker = await click("key:workbench-recent");
+      assert([done.id, question.id].every(id => hasElementKey(picker, "workbench-job:" + id)),
+        "Recent work lists both the installed revision and the answer: " + language);
+      await click("key:workbench-job:" + question.id);
+      await history("reopened answer: " + language, texts => texts.includes(label) && texts.includes(answered.result.reply));
     }
   } finally {
     if (desktop) await desktop.close();
@@ -1474,6 +1613,7 @@ async function caseVisualRevision() {
         { outcome: "delta", visualChange: { direction: "Make the stripe pink.", redesign: false } },
         { outcome: "delta", visualChange: { direction: "Make the stripe red.", redesign: false } },
       ],
+      delta: [{ outcome: "answer", reply: "The scoring rules stay the same.", expectPrompt: [direction] }],
       acceptance: [{ source: TWO_CHAT_TEST }],
     },
     [
@@ -1497,7 +1637,19 @@ async function caseVisualRevision() {
       const goofId = initial.done.result.goofId;
       const dir = join(profile, "workspace", "goofs", goofId);
       const before = readFileSync(join(dir, "logic.ts"), "utf8");
-      const { ready, done } = await approve(await desktop.rpc("creation.revise", { goofId, message: "Give the counter a fresh look." }));
+      const redesign = await desktop.rpc("creation.revise", { goofId, message: "Give the counter a fresh look." });
+      await waitStage(desktop, redesign.id, "awaiting_contract");
+      await desktop.rpc("creation.feedback", { jobId: redesign.id, message: "Does this change scoring?" });
+      await desktop.rpc("ui.start");
+      await desktop.rpc("ui.click", { target: "role:button:Workbench" });
+      const review = await waitFor(async () => {
+        const s = await desktop.rpc("ui.snapshot", { waitMs: 80 });
+        return hasElementKey(s, "creation-approve:" + redesign.id) && s.texts.includes("The scoring rules stay the same.") && s;
+      }, { label: "visual revision after an answer-only turn" });
+      const plan = review.elements.find(e => e.key === "workbench-plan");
+      assert(plan && review.elements.some(e => e.path.startsWith(plan.path + "/") && e.text === direction),
+        "the plan still includes the exact design being approved after the original proposal leaves the visible chat");
+      const { ready, done } = await approve(redesign);
       assert(ready.contract.revision === initial.done.contract.revision + 1 && !ready.contract.approvedAt,
         "an unchanged visibility flag requires a corrected proposal and fresh approval");
       assert(ready.result.review.some(m => m.text === direction), "approval includes the actual design proposal");
@@ -1716,14 +1868,14 @@ async function caseCreationNarrowLayout() {
     null,
     async (desktop) => {
       const initial = await desktop.rpc("ui.start");
-      assert(initial.screen === "Dashboard", "the headless UI starts on the Dashboard");
+      assert(initial.screen === "Dashboard", "the headless UI starts on Home");
       const snapshot = async (waitMs = 120) => desktop.rpc("ui.snapshot", { waitMs });
       const waitUi = (predicate, label, timeout = 30000) =>
         waitFor(async () => {
           const current = await snapshot();
           return predicate(current) ? current : null;
         }, { timeout, interval: 100, label });
-      await desktop.rpc("ui.click", { target: "Workbench" });
+      await desktop.rpc("ui.click", { target: "role:button:Workbench" });
       await waitUi((snap) => snap.screen === "Workbench", "Workbench opens for the narrow outcome", 10000);
       const started = await desktop.rpc("creation.start", { description: NARROW_REQUEST });
       const parked = await waitStage(desktop, started.id, "blocked");
@@ -1814,7 +1966,7 @@ async function caseRussianDelivery() {
       await waitStage(desktop, id, "awaiting_contract");
       await desktop.rpc("ui.start");
       await desktop.rpc("ui.resize", { width: 1280, height: 800 });
-      await desktop.rpc("ui.click", { target: "Мастерская" });
+      await desktop.rpc("ui.click", { target: "role:button:Мастерская" });
       const screen = label => waitFor(async () => {
         const { texts } = await desktop.rpc("ui.snapshot", { waitMs: 80 });
         return texts.includes(label) ? texts : null;
@@ -1822,7 +1974,7 @@ async function caseRussianDelivery() {
       const review = await screen("Одобрить и собрать");
       assert(review.includes("Этот гуф добавляет оверлей для зрителей. После запуска выберите источник OBS в Студии или разместите оверлей вручную."),
         "review only explains how to position the overlay");
-      await desktop.rpc("ui.click", { target: "Одобрить и собрать" });
+      await desktop.rpc("ui.click", { target: "key:creation-approve:" + id });
       const done = await waitStage(desktop, id, "done", 60000);
       assert(done.result.summary === summary && done.result.caveats.includes(caveat), "diagnostics keep the builder notes");
       const delivered = await screen("Ваш гуф готов");
@@ -1867,9 +2019,11 @@ async function caseCreationUi() {
       delta: [
         {
           outcome: "clarify",
+          delayMs: 900,
           reply: "Should every cheer add five points, or only once per stream?",
           choices: ["Each cheer adds five points", "Only the first cheer per stream"],
         },
+        { error: { tag: "transport_error", message: "Could not send this answer.", retryable: false } },
         {
           outcome: "delta",
           name: "Cheer Counter",
@@ -1886,6 +2040,7 @@ async function caseCreationUi() {
           removals: [],
           additions: [],
         },
+        { outcome: "answer", reply: "Yes, cheers count too.", expectPrompt: ["Does this include cheers?"] },
       ],
       acceptance: [{ source: TWO_CHAT_TEST }, { source: REVISION_UI_TEST }],
     },
@@ -1910,7 +2065,7 @@ async function caseCreationUi() {
     ],
     async (desktop) => {
       const initial = await desktop.rpc("ui.start");
-      assert(initial.screen === "Dashboard", "the headless UI starts on the Dashboard");
+      assert(initial.screen === "Dashboard", "the headless UI starts on Home");
       const snapshot = async () => desktop.rpc("ui.snapshot", { waitMs: 80 });
       const waitUi = (predicate, label, timeout = 30000) =>
         waitFor(async () => {
@@ -1921,12 +2076,12 @@ async function caseCreationUi() {
         assert(snap.a11y && Array.isArray(snap.a11y.unnamedInteractive) && snap.a11y.unnamedInteractive.length === 0, label + " names every interactive control: " + JSON.stringify(snap.a11y?.unnamedInteractive?.slice(0, 5)));
       };
       const buttons = (snap, name) => snap.elements.filter(e => e.role === "button" && e.name === name);
-      await desktop.rpc("ui.click", { target: "Workbench" });
-      const empty = await waitUi(s => s.screen === "Workbench" && s.texts.includes("Describe your idea on the Dashboard, then review and approve it here."), "empty Workbench");
+      await desktop.rpc("ui.click", { target: "role:button:Workbench" });
+      const empty = await waitUi(s => s.screen === "Workbench" && s.texts.includes("Describe your idea on Home, then review and approve it here."), "empty Workbench");
       assertEqual(buttons(empty, "New goof").length, 1, "empty Workbench offers one way to start");
-      assert(!empty.texts.includes("RECENT WORK"), "empty history stays hidden");
+      assert(!empty.texts.includes("Recent work"), "empty history stays hidden");
       await desktop.rpc("ui.click", { target: "role:button:New goof" });
-      await waitUi(s => s.screen === "Dashboard", "New goof opens the Dashboard composer");
+      await waitUi(s => s.screen === "Dashboard", "New goof opens the Home composer");
       await desktop.rpc("ui.setInput", { key: "dashboard.prompt", value: "chats raise the score" });
       await desktop.rpc("ui.click", { target: "key:dashboard.prompt" });
       await desktop.rpc("ui.key", { key: "Enter" });
@@ -1948,16 +2103,16 @@ async function caseCreationUi() {
         "a concrete chat request opens straight to behavior review");
       const job = review.creation.find((item) => item.mode === "create");
       assert(job.items.length === 1 && job.items[0].text === PROMPT_ITEM, "the creation UI shows the interpreted behaviour");
-      assert(review.texts.includes("Check what your goof will do") && review.texts.includes(PROMPT_ITEM), "review shows the proposed behavior");
+      assert(review.texts.includes("Review the plan") && review.texts.includes(PROMPT_ITEM), "review shows the proposed behavior");
       assert(!review.texts.includes("Creating your goof"), "review hides build progress");
-      assert(buttons(review, "Approve & build").length === 1 && !buttons(review, "Update goof").length, "an untouched review offers only approval as its submit action");
+      assert(buttons(review, "Approve & build").length === 1 && !buttons(review, "Update plan").length, "an untouched review offers only approval as its submit action");
       assert(job.viewerOverlay === false && review.texts.includes("Viewers won’t see an overlay."), "review explains a nonvisual goof before approval");
       assert(!review.texts.includes("Continue review"), "review reuses the Workbench detail instead of a separate screen");
-      await desktop.rpc("ui.click", { target: "Dashboard" });
-      await waitUi((snap) => snap.screen === "Dashboard", "back to dashboard", 5000);
-      await desktop.rpc("ui.click", { target: "Workbench" });
+      await desktop.rpc("ui.click", { target: "role:button:Home" });
+      await waitUi((snap) => snap.screen === "Dashboard", "back to Home", 5000);
+      await desktop.rpc("ui.click", { target: "role:button:Workbench" });
       const returned = await waitUi(
-        (snap) => snap.screen === "Workbench" && snap.texts.includes("Check what your goof will do"),
+        (snap) => snap.screen === "Workbench" && snap.texts.includes("Review the plan"),
         "workbench keeps the unfinished review",
         5000
       );
@@ -1970,27 +2125,52 @@ async function caseCreationUi() {
       assert(namedJob.name === "Score Counter", "the creation snapshot carries the generated name");
       assert(!returned.texts.includes("Add sentence"), "review does not ask the streamer to edit specification sentences");
       const feedbackKey = "creation.feedback." + job.id;
+      const feedbackAction = "creation-feedback:" + job.id;
       const typed = await desktop.rpc("ui.setInput", { key: feedbackKey, value: "also make every cheer add five points" });
-      assert(buttons(typed, "Update goof").length === 1 && !buttons(typed, "Approve & build").length, "typed feedback replaces approval with one update action");
-      await desktop.rpc("ui.click", { target: "Update goof" });
+      assert(buttons(typed, "Update plan").length === 1 && !buttons(typed, "Approve & build").length, "typed feedback replaces approval with one update action");
+      const updating = await desktop.rpc("ui.click", { target: "key:" + feedbackAction });
+      assert(!buttons(updating, "Approve & build").length && updating.pending.includes(feedbackAction),
+        "clearing the field for submission keeps the old plan locked");
       const clarified = await waitUi(
-        (snap) =>
-          snap.creation.some((item) => item.id === job.id && item.revision === 1) &&
+        snap => snap.creation.some(item => item.id === job.id && item.revision === 1 && item.result?.requiresAnswer === true) &&
           snap.texts.includes("Should every cheer add five points, or only once per stream?"),
         "review clarification shown inline",
         15000
       );
       assertA11y(clarified, "Clarified review");
       assert(clarified.texts.includes("also make every cheer add five points"), "the review keeps what the streamer said");
-      await waitUi(
-        (snap) => !(snap.pending || []).includes("creation-feedback:" + job.id),
-        "review feedback settled",
-        5000
-      );
-      await desktop.rpc("ui.click", { target: "role:button:Each cheer adds five points" });
-      const reply = await waitUi(s => buttons(s, "Update goof").length === 1, "selected answer is editable");
-      assert(!buttons(reply, "Approve & build").length, "choosing a clarification is not approval");
-      await desktop.rpc("ui.click", { target: "Update goof" });
+      assert(clarified.texts.includes("Draft plan") && clarified.texts.includes(PROMPT_ITEM) &&
+        buttons(clarified, "Send answer")[0]?.disabled && !buttons(clarified, "Approve & build").length,
+        "an unanswered question keeps the existing rules visible but unapprovable");
+      const beforeEdit = await desktop.rpc("creation.get", { jobId: job.id });
+      await expectRpcError(desktop.rpc("creation.edit", {
+        jobId: job.id, items: [{ id: "item-1", text: "Each chat adds ten points.", outward: false }],
+      }), "invalid_state");
+      const afterEdit = await desktop.rpc("creation.get", { jobId: job.id });
+      assertEqual(afterEdit.result, beforeEdit.result, "a direct edit leaves the same unanswered question, choices and history");
+      assertEqual(afterEdit.contract, beforeEdit.contract, "a direct edit cannot replace the plan awaiting an answer");
+      await expectRpcError(desktop.rpc("creation.approve", { jobId: job.id }), "invalid_state");
+      const alternative = "Count only weekend cheers.";
+      await desktop.rpc("ui.setInput", { key: feedbackKey, value: alternative });
+      await desktop.rpc("ui.click", { target: "role:radio:Each cheer adds five points" });
+      const reply = await waitUi(s => buttons(s, "Send answer")[0]?.disabled === false &&
+        s.texts.includes("Your answer: Each cheer adds five points"), "selected answer is editable");
+      assert(!buttons(reply, "Approve & build").length && !buttons(reply, "Update plan").length,
+        "choosing a clarification is not approval");
+      const unsent = await desktop.rpc("creation.get", { jobId: job.id });
+      assert(unsent.result.requiresAnswer && !unsent.contract.approvedAt && unsent.result.review.at(-1).role === "assistant",
+        "selecting a radio leaves the question open");
+      await desktop.rpc("ui.click", { target: "role:button:Send answer" });
+      await waitUi(s => !s.pending.includes(feedbackAction) && s.texts.includes("Your answer: Each cheer adds five points") &&
+        buttons(s, "Send answer")[0]?.disabled === false, "a failed answer is restored for retry");
+      assertEqual((await desktop.rpc("creation.get", { jobId: job.id })).result, beforeEdit.result,
+        "failed feedback leaves the question and history unchanged");
+      await desktop.rpc("ui.click", { target: "role:radio:Something else" });
+      await waitUi(s => s.texts.includes("Your answer: " + alternative) && !buttons(s, "Approve & build").length,
+        "a failed send preserves the alternate custom answer and approval lock");
+      await desktop.rpc("ui.click", { target: "role:radio:Each cheer adds five points" });
+      await waitUi(s => s.texts.includes("Your answer: Each cheer adds five points"), "the selected answer is still editable");
+      await desktop.rpc("ui.click", { target: "role:button:Send answer" });
       const refined = await waitUi(
         (snap) =>
           snap.creation.some((item) => item.id === job.id && item.revision === 2) &&
@@ -1999,7 +2179,7 @@ async function caseCreationUi() {
         15000
       );
       assertA11y(refined, "Refined review");
-      assert(refined.texts.includes("Each cheer adds five points") && !buttons(refined, "Each cheer adds five points").length,
+      assert(refined.texts.includes("Each cheer adds five points") && !refined.elements.some(e => e.role === "radio"),
         "the submitted answer stays in history, not as a reusable choice");
       const refinedJob = refined.creation.find((item) => item.id === job.id);
       assert(refinedJob.name === "Cheer Counter", "feedback can update the generated name");
@@ -2008,7 +2188,16 @@ async function caseCreationUi() {
           refined.texts.includes("When someone chats or cheers, the goof raises its score."),
         "the updated name and behaviour are shown as plain language"
       );
-      await desktop.rpc("ui.click", { target: "Approve & build" });
+      await waitUi(s => !s.pending.includes(feedbackAction) && buttons(s, "Approve & build").length === 1,
+        "the updated plan is available for approval or another question");
+      await desktop.rpc("ui.setInput", { key: feedbackKey, value: "Does this include cheers?" });
+      await desktop.rpc("ui.click", { target: "role:button:Update plan" });
+      const explained = await waitUi(s => s.creation.some(item => item.id === job.id && item.revision === 2 &&
+          item.result?.requiresAnswer === false) && s.texts.includes("Yes, cheers count too."),
+        "a plain explanation keeps the existing version reviewable");
+      assert(buttons(explained, "Approve & build").length === 1 && !buttons(explained, "Send answer").length &&
+        !explained.elements.some(e => e.role === "radio"), "an answer without a question cannot strand the review");
+      await desktop.rpc("ui.click", { target: "key:creation-approve:" + job.id });
       const done = await waitUi(
         (snap) => snap.screen === "Workbench" && snap.creation.some((item) => item.id === job.id && item.stage === "done"),
         "creation UI build done",
@@ -2020,7 +2209,7 @@ async function caseCreationUi() {
       assert(done.texts.includes(doneJob.items[0].text) && !done.texts.includes("built the counter"),
         "delivery shows the approved behaviour rather than the builder's notes");
       assertEqual(buttons(done, "Open goof").length, 1, "delivery offers a single route into Studio");
-      assert(buttons(done, "Back to Dashboard").length === 1, "delivery keeps the return path");
+      assert(buttons(done, "Back to Home").length === 1, "delivery keeps the return path");
       const namedManifest = JSON.parse(readFileSync(join(desktop.profile, "workspace", "goofs", "chats-raise-the-score", "goof.json"), "utf8"));
       assert(namedManifest.name === "Cheer Counter", "the built goof uses the regenerated name");
       assertEqual(namedManifest.description, "Chat and cheers raise the score.", "review updates the saved card description");
@@ -2036,14 +2225,18 @@ async function caseCreationUi() {
         ),
         "naming the draft needs no separate model call"
       );
-      await desktop.rpc("ui.click", { target: "Open goof" });
+      await desktop.rpc("ui.click", { target: "role:button:Open goof" });
       const studio = await waitUi(
-        (snap) => snap.screen === "Goof Studio" && snap.focus.goofId === "chats-raise-the-score",
+        (snap) => snap.screen === "Goof Studio" && snap.focus.goofId === "chats-raise-the-score" &&
+          (hasElementKey(snap, "cancel-setup") || snap.rehearsal?.goofId === snap.focus.goofId),
         "open created goof",
         15000
       );
-      await desktop.rpc("ui.click", { target: "role:button:Configure" });
-      await waitUi(snap => snap.texts.includes("Ask for a change") && snap.texts.includes("Rename"), "Studio configuration actions", 5000);
+      if (studio.workspace !== "Configure") await desktop.rpc("ui.click", { target: "key:configure" });
+      await waitUi(s => hasElementKey(s, "cancel-setup"), "Configure opens");
+      await desktop.rpc("ui.click", { target: "key:studio-options" });
+      await waitUi(s => hasElementKey(s, "studio-options-list") && buttons(s, "Ask for a change").length &&
+        buttons(s, "Rename goof").length, "Studio configuration actions", 5000);
       assert(
         !studio.texts.includes("A new panel version is ready") &&
           !studio.texts.includes("This goof includes a control panel"),
@@ -2051,10 +2244,10 @@ async function caseCreationUi() {
       );
       const panel = await desktop.rpc("panel.compile", { goofId: "chats-raise-the-score" });
       assert(panel.status === "active" && panel.needsConsent === false, "the delivered control panel is active");
-      await desktop.rpc("ui.click", { target: "Rename" });
-      await waitUi((snap) => snap.texts.includes("Rename goof"), "rename goof form", 5000);
+      await desktop.rpc("ui.click", { target: "role:button:Rename goof" });
+      await waitUi(s => hasElementKey(s, "studio.name") && buttons(s, "Save name").length, "rename goof form", 5000);
       await desktop.rpc("ui.setInput", { key: "studio.name", value: "Score Keeper" });
-      await desktop.rpc("ui.click", { target: "Save name" });
+      await desktop.rpc("ui.click", { target: "role:button:Save name" });
       const renamed = await waitUi(
         (snap) => snap.goofs.some((goof) => goof.id === "chats-raise-the-score" && goof.name === "Score Keeper"),
         "goof renamed",
@@ -2066,19 +2259,21 @@ async function caseCreationUi() {
       const invalidRename = await desktop.rpc("goofs.rename", { goofId: "chats-raise-the-score", name: "   " }).then(() => null, (error) => error);
       assert(invalidRename && invalidRename.code === "invalid_request", "a goof rename rejects an empty name");
       await desktop.rpc("ui.click", { target: "key:cancel-setup" });
-      await desktop.rpc("ui.click", { target: "role:button:Rehearse" });
+      await desktop.rpc("ui.click", { target: "key:mode:Rehearse" });
       const firstPractice = await waitUi(s => s.rehearsal?.goofId === "chats-raise-the-score", "original rehearsal");
       const instanceId = "control-revision";
       await desktop.rpc("instances.create", { goofId: "chats-raise-the-score", id: instanceId });
       await desktop.rpc("instances.start", { instanceId });
       await desktop.rpc("instances.controls.set", { instanceId, controlId: "enabled", value: false });
       await desktop.rpc("instances.stop", { instanceId });
-      await desktop.rpc("ui.click", { target: "role:button:Configure" });
-      await waitUi(s => s.texts.includes("Ask for a change"), "reopen Configure");
+      await desktop.rpc("ui.click", { target: "key:configure" });
+      await waitUi(s => hasElementKey(s, "cancel-setup"), "reopen Configure");
+      await desktop.rpc("ui.click", { target: "key:studio-options" });
+      await waitUi(s => buttons(s, "Ask for a change").length, "ask for a revision from Setup options");
       await desktop.rpc("ui.click", { target: "role:button:Ask for a change" });
       await waitUi(snap => snap.screen === "Workbench" && snap.texts.includes("Back to Studio"), "open revision workspace", 5000);
       await desktop.rpc("ui.setInput", { key: "studio.change", value: "make each chat add two" });
-      await desktop.rpc("ui.click", { target: "Send" });
+      await desktop.rpc("ui.click", { target: "role:button:Send" });
       const revisionReview = await waitUi(
         (snap) => snap.creation.some((item) => item.mode === "revise" && item.stage === "awaiting_contract"),
         "revision contract review",
@@ -2086,14 +2281,14 @@ async function caseCreationUi() {
       );
       assertA11y(revisionReview, "Revision review");
       const revisionJob = revisionReview.creation.find((item) => item.mode === "revise");
-      assert(revisionReview.texts.includes("Check the change"), "the studio shows the revision contract review");
+      assert(revisionReview.texts.includes("Review the plan"), "the Workbench shows the revision contract review");
       assert(revisionJob.items.find((item) => item.id === "item-1").text.includes("raises its score by two"), "the revision review shows the changed sentence");
       const revisionKey = "creation.feedback." + revisionJob.id;
       const edit = await desktop.rpc("ui.setInput", { key: revisionKey, value: "make it three" });
-      assert(buttons(edit, "Update goof").length === 1 && !buttons(edit, "Approve change").length, "a revision draft blocks approval");
+      assert(buttons(edit, "Update plan").length === 1 && !buttons(edit, "Approve change").length, "a revision draft blocks approval");
       const cleared = await desktop.rpc("ui.setInput", { key: revisionKey, value: "   " });
-      assert(buttons(cleared, "Approve change").length === 1 && !buttons(cleared, "Update goof").length, "whitespace restores revision approval");
-      await desktop.rpc("ui.click", { target: "Approve change" });
+      assert(buttons(cleared, "Approve change").length === 1 && !buttons(cleared, "Update plan").length, "whitespace restores revision approval");
+      await desktop.rpc("ui.click", { target: "key:creation-approve:" + revisionJob.id });
       const revisionDone = await waitUi(
         (snap) => snap.creation.some((item) => item.id === revisionJob.id && item.stage === "done"),
         "revision UI done",
@@ -2108,7 +2303,7 @@ async function caseCreationUi() {
       assertEqual(revisionManifest.description, "Each chat message adds two points.", "a revision refreshes the card");
       const question = "How does the counter work after that change? If someone sends two messages in a row, do both of them count, and does the score update immediately or only after the next person sends a message? Please explain what happens without changing anything else.";
       await desktop.rpc("ui.setInput", { key: "studio.change", value: question });
-      await desktop.rpc("ui.click", { target: "Send" });
+      await desktop.rpc("ui.click", { target: "role:button:Send" });
       const answered = await waitUi(
         (snap) => snap.creation.some((item) => item.mode === "revise" && item.stage === "answered"),
         "answer-only revision",
@@ -2125,14 +2320,15 @@ async function caseCreationUi() {
         assert(elementTargetBounds(bubble).x1 <= width + LAYOUT_TOLERANCE, "the bubble fits the viewport");
       }
       assert(answered.texts.includes("Answered — nothing changed") && answered.texts.includes("Each chat adds two to the score."), "the studio shows the answer without a version");
-      await desktop.rpc("ui.click", { target: "Back to Studio" });
+      await desktop.rpc("ui.click", { target: "role:button:Back to Studio" });
       await waitUi(s => s.screen === "Goof Studio", "return to revised Studio");
       await desktop.rpc("ui.click", { target: "key:cancel-setup" });
-      await desktop.rpc("ui.click", { target: "role:button:Rehearse" });
+      await desktop.rpc("ui.click", { target: "key:mode:Rehearse" });
       await waitUi(s => s.rehearsal?.controls?.bonus === true && s.rehearsal.id !== firstPractice.rehearsal.id,
         "rehearsal uses the new build");
-      await desktop.rpc("ui.click", { target: "Send example" });
-      await waitUi(s => s.rehearsal?.messages === 1 && s.texts.includes("2"), "revised chat scores two in practice");
+      await desktop.rpc("ui.click", { target: "role:button:Send example" });
+      await waitUi(s => s.rehearsal?.messages === 1 && s.rehearsal.changes.includes("score: 2") &&
+        s.texts.some(t => t.includes("score: 2")), "revised chat scores two in practice");
       const started = await desktop.rpc("instances.start", { instanceId });
       assert(started.controls.bonus === true && !("intensity" in started.controls), "Live starts with revised controls");
       assertEqual(started.controls.enabled, false, "compatible saved controls survive the revision");
@@ -2270,6 +2466,7 @@ export default async function run() {
   await caseDiagnosticPrivacy();
   await caseBrokenEarlyExitingSidecar();
   await caseInterpretAndEdits();
+  await caseOverlappingFeedback();
   await caseAcceptanceRetryFailure();
   await caseBuildRepairAndDeniedTestWrite();
   await caseDraftConflict();

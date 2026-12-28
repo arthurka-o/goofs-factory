@@ -11,6 +11,12 @@
       }
     },
     {
+      "op": "waitFor",
+      "label": "Home loads the profile before using its custom shortcut",
+      "expect": { "screen": "Dashboard" },
+      "notExpect": { "goofs": [] }
+    },
+    {
       "op": "key",
       "key": "cmd+p"
     },
@@ -19,7 +25,7 @@
       "label": "command palette opens",
       "expect": {
         "palette": true,
-        "paletteLabel": "Go to Dashboard"
+        "paletteLabel": "Go to Home"
       }
     },
     {
@@ -42,11 +48,22 @@
     {
       "op": "waitFor",
       "label": "settings general opens",
+      "element": { "role": "heading", "name": "Settings" },
       "expect": {
         "screen": "Settings",
         "settingsPage": "General",
         "palette": false
       }
+    },
+    {
+      "op": "click",
+      "target": "role:button:Home"
+    },
+    {
+      "op": "waitFor",
+      "label": "Home opens the idea composer",
+      "expect": { "screen": "Dashboard" },
+      "element": { "key": "dashboard.prompt", "role": "textbox" }
     },
     {
       "op": "key",
@@ -81,6 +98,7 @@
       "label": "palette opens settings",
       "expect": {
         "screen": "Settings",
+        "settingsPage": "General",
         "palette": false
       }
     },

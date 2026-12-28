@@ -537,17 +537,30 @@ impl CreationService {
         let outcome = normalize(answer)?;
         let now = now_ms();
         match outcome {
-            InterpretOutcome::Brainstorm { reply, choices } => {
-                let mut review = review_messages(&job.result);
+            InterpretOutcome::Brainstorm {
+                reply,
+                choices,
+                name,
+                summary,
+                viewer_overlay,
+            } => {
+                let mut review = brainstorm_messages(&job.result);
                 if review.is_empty() {
                     review.push(json!({"role": "user", "text": job.description}));
                 }
                 review.push(assistant_reply(&reply, &choices));
-                job.result = Some(Value::Object(review_result(
-                    job.result.take(),
-                    review,
-                    "brainstorm",
-                )));
+                let mut result = review_result(job.result.take(), review, "brainstorm");
+                result.remove("draftPlan");
+                // Preview only: a later contract supplies its own name, items and overlay decision.
+                if name.is_some() || !summary.is_empty() || viewer_overlay.is_some() {
+                    result.insert(
+                        "draftPlan".into(),
+                        json!({
+                            "name": name, "summary": summary, "viewerOverlay": viewer_overlay,
+                        }),
+                    );
+                }
+                job.result = Some(Value::Object(result));
                 job.transition(JobStage::Brainstorming, now)?;
                 self.save_job(&job)?;
                 self.add_event(job_id, "interpreted", json!({"outcome": "brainstorm"}))?;
@@ -579,7 +592,7 @@ impl CreationService {
                 let active_count = contract.active_count();
                 job.contract_revision = contract.revision;
                 job.contract = Some(contract);
-                let review = review_messages(&job.result);
+                let review = brainstorm_messages(&job.result);
                 job.result = (!review.is_empty()).then(|| json!({"review": review}));
                 job.error = None;
                 job.transition(JobStage::AwaitingContract, now)?;
@@ -650,26 +663,52 @@ impl CreationService {
         self.measure(job_id, "edit", || self.edit_inner(job_id, inputs))
     }
 
+    fn unchanged_review(&self, base: &CreationJob) -> GoofResult<CreationJob> {
+        let job = self.load_job(&base.id)?;
+        if job.stage != JobStage::AwaitingContract {
+            return Err(GoofError::new(
+                "invalid_state",
+                "the contract is no longer awaiting approval",
+            )
+            .with_path("stage"));
+        }
+        // A clarification can change the review without advancing the contract revision.
+        if job.contract_revision != base.contract_revision || job.result != base.result {
+            return Err(GoofError::new(
+                "conflict",
+                "the plan or conversation changed during review",
+            )
+            .with_path("revision"));
+        }
+        Ok(job)
+    }
+
     fn edit_inner(&self, job_id: &str, inputs: Vec<ContractItemInput>) -> GoofResult<ContractEdit> {
-        let (base_contract, mut edit, base_fields) = {
+        let base = {
             let _guard = self.lock();
-            let job = self.load_job(job_id)?;
-            if job.stage != JobStage::AwaitingContract {
-                return Err(GoofError::new(
-                    "invalid_state",
-                    "a contract can only be edited while it awaits approval",
-                )
-                .with_path("stage"));
-            }
-            let contract = job.contract.clone().ok_or_else(|| {
-                GoofError::new("invalid_job", "the job has no contract to edit").with_path(job_id)
-            })?;
-            let edit = apply_edit(&contract, inputs)?;
-            if !edit.changed() {
-                return Ok(edit);
-            }
-            (contract, edit, job.diagnostic_fields())
+            self.load_job(job_id)?
         };
+        if base.stage != JobStage::AwaitingContract {
+            return Err(GoofError::new(
+                "invalid_state",
+                "a contract can only be edited while it awaits approval",
+            )
+            .with_path("stage"));
+        }
+        if base.result.as_ref().is_some_and(requires_answer) {
+            return Err(GoofError::new(
+                "invalid_state",
+                "answer the clarification before editing the contract",
+            )
+            .with_path("review"));
+        }
+        let base_contract = base.contract.as_ref().ok_or_else(|| {
+            GoofError::new("invalid_job", "the job has no contract to edit").with_path(job_id)
+        })?;
+        let mut edit = apply_edit(base_contract, inputs)?;
+        if !edit.changed() {
+            return Ok(edit);
+        }
         if self.model.is_some() {
             let judged: Vec<String> = edit
                 .changed_ids
@@ -679,10 +718,10 @@ impl CreationService {
                 .collect();
             if !judged.is_empty() {
                 let system = model::interpret_system(AnswerKind::Delta);
-                let prompt = delta_prompt(&base_contract, &edit.contract, &judged);
+                let prompt = delta_prompt(base_contract, &edit.contract, &judged);
                 let text = self.call_model(
                     job_id,
-                    base_fields,
+                    base.diagnostic_fields(),
                     CreationModelKind::Delta,
                     system,
                     prompt,
@@ -692,21 +731,7 @@ impl CreationService {
                 let validation = normalize_delta(&edit.contract, &judged, answer)?;
                 if !validation.problems.is_empty() {
                     let _guard = self.lock();
-                    let mut job = self.load_job(job_id)?;
-                    if job.stage != JobStage::AwaitingContract {
-                        return Err(GoofError::new(
-                            "invalid_state",
-                            "the contract is no longer awaiting approval",
-                        )
-                        .with_path("stage"));
-                    }
-                    if job.contract_revision != base_contract.revision {
-                        return Err(GoofError::new(
-                            "conflict",
-                            "the contract changed while the edit was being checked",
-                        )
-                        .with_path("revision"));
-                    }
+                    let mut job = self.unchanged_review(&base)?;
                     job.result = Some(json!({
                         "outcome": "parked",
                         "problems": validation.problems,
@@ -722,7 +747,7 @@ impl CreationService {
                             "problems": validation.problems,
                         }),
                     )?;
-                    edit.contract = base_contract;
+                    edit.contract = base_contract.clone();
                     edit.changed_ids = Vec::new();
                     edit.added_ids = Vec::new();
                     edit.removed_ids = Vec::new();
@@ -738,21 +763,7 @@ impl CreationService {
         }
         {
             let _guard = self.lock();
-            let mut job = self.load_job(job_id)?;
-            if job.stage != JobStage::AwaitingContract {
-                return Err(GoofError::new(
-                    "invalid_state",
-                    "a contract can only be edited while it awaits approval",
-                )
-                .with_path("stage"));
-            }
-            if job.contract_revision != base_contract.revision {
-                return Err(GoofError::new(
-                    "conflict",
-                    "the contract changed while the edit was being checked",
-                )
-                .with_path("revision"));
-            }
+            let mut job = self.unchanged_review(&base)?;
             job.contract_revision = edit.contract.revision;
             job.contract = Some(edit.contract.clone());
             job.result = None;
@@ -791,23 +802,19 @@ impl CreationService {
                     .with_path("message"),
             );
         }
-        let tts = self.tts_metadata();
-        let (base_contract, prompt, system, allow_name, base_fields) = {
+        let base = {
             let guard = self.lock();
             let mut job = self.load_job(job_id)?;
             if job.stage == JobStage::Brainstorming {
                 self.ensure_background_capacity()?;
                 let mut review = review_messages(&job.result);
-                // Keep the initial pitches with the streamer's first choice and its response.
-                if review.len() >= MAX_REVIEW_MESSAGES {
-                    review.drain(4..6);
-                }
                 review.push(json!({"role": "user", "text": message}));
                 job.result = Some(Value::Object(review_result(
                     job.result.take(),
                     review,
                     "brainstorm",
                 )));
+                job.error = None;
                 job.transition(JobStage::Interpreting, now_ms())?;
                 self.save_job(&job)?;
                 drop(guard);
@@ -821,26 +828,25 @@ impl CreationService {
                 )
                 .with_path("stage"));
             }
-            let contract = job.contract.clone().ok_or_else(|| {
-                GoofError::new("invalid_job", "the job has no contract to refine").with_path(job_id)
-            })?;
-            let history = review_messages(&job.result);
-            let allow_name = job.mode == CreationMode::Create;
-            let prompt = review_prompt(&job, &contract, &history, message, &tts, allow_name);
-            let system = model::interpret_system(AnswerKind::Review);
-            (
-                contract,
-                prompt,
-                system,
-                allow_name,
-                job.diagnostic_fields(),
-            )
+            job
         };
+        let base_contract = base.contract.as_ref().ok_or_else(|| {
+            GoofError::new("invalid_job", "the job has no contract to refine").with_path(job_id)
+        })?;
+        let allow_name = base.mode == CreationMode::Create;
+        let prompt = review_prompt(
+            &base,
+            base_contract,
+            &review_messages(&base.result),
+            message,
+            &self.tts_metadata(),
+            allow_name,
+        );
         let text = self.call_model(
             job_id,
-            base_fields,
+            base.diagnostic_fields(),
             CreationModelKind::Delta,
-            system,
+            model::interpret_system(AnswerKind::Review),
             prompt,
             16_384,
         )?;
@@ -865,24 +871,20 @@ impl CreationService {
                         .with_path("reply"),
                 );
             }
+            let question = matches!(outcome_name.as_str(), "clarify" | "question");
             return self.store_review_reply(
-                job_id,
-                base_contract.revision,
+                &base,
                 message,
                 &reply,
-                "clarify",
-                if matches!(outcome_name.as_str(), "clarify" | "question") {
-                    &answer.choices
-                } else {
-                    &[]
-                },
+                if question { "clarify" } else { "answer" },
+                if question { &answer.choices } else { &[] },
             );
         }
         let direction = answer
             .visual_change
             .as_ref()
             .map(|change| change.direction.trim().to_owned());
-        let normalized = normalize_revision(&base_contract, answer)?;
+        let normalized = normalize_revision(base_contract, answer)?;
         match normalized {
             RevisionOutcome::Delta {
                 mut contract,
@@ -894,21 +896,7 @@ impl CreationService {
                     contract.name = Some(name);
                 }
                 let _guard = self.lock();
-                let mut job = self.load_job(job_id)?;
-                if job.stage != JobStage::AwaitingContract {
-                    return Err(GoofError::new(
-                        "invalid_state",
-                        "the contract is no longer awaiting approval",
-                    )
-                    .with_path("stage"));
-                }
-                if job.contract_revision != base_contract.revision {
-                    return Err(GoofError::new(
-                        "conflict",
-                        "the contract changed while the feedback was being checked",
-                    )
-                    .with_path("revision"));
-                }
+                let mut job = self.unchanged_review(&base)?;
                 let assistant = if let Some(direction) = direction {
                     direction
                 } else if reply.is_empty() {
@@ -942,14 +930,9 @@ impl CreationService {
                 )?;
                 Ok(job)
             }
-            RevisionOutcome::Answer { reply } => self.store_review_reply(
-                job_id,
-                base_contract.revision,
-                message,
-                &reply,
-                "clarify",
-                &[],
-            ),
+            RevisionOutcome::Answer { reply } => {
+                self.store_review_reply(&base, message, &reply, "answer", &[])
+            }
             RevisionOutcome::Narrow {
                 reason,
                 dropped,
@@ -962,14 +945,7 @@ impl CreationService {
                 if !buildable.is_empty() {
                     reply.push_str(&format!(" I can build instead: {buildable}"));
                 }
-                self.store_review_reply(
-                    job_id,
-                    base_contract.revision,
-                    message,
-                    &reply,
-                    "narrow",
-                    &[],
-                )
+                self.store_review_reply(&base, message, &reply, "narrow", &[])
             }
             RevisionOutcome::Blocked { reason, missing } => {
                 let reply = match missing {
@@ -978,51 +954,35 @@ impl CreationService {
                     }
                     _ => reason,
                 };
-                self.store_review_reply(
-                    job_id,
-                    base_contract.revision,
-                    message,
-                    &reply,
-                    "blocked",
-                    &[],
-                )
+                self.store_review_reply(&base, message, &reply, "blocked", &[])
             }
         }
     }
 
     fn store_review_reply(
         &self,
-        job_id: &str,
-        base_revision: u32,
+        base: &CreationJob,
         message: &str,
         reply: &str,
         outcome: &str,
         choices: &[String],
     ) -> GoofResult<CreationJob> {
         let _guard = self.lock();
-        let mut job = self.load_job(job_id)?;
-        if job.stage != JobStage::AwaitingContract {
-            return Err(GoofError::new(
-                "invalid_state",
-                "the contract is no longer awaiting approval",
-            )
-            .with_path("stage"));
-        }
-        if job.contract_revision != base_revision {
-            return Err(GoofError::new(
-                "conflict",
-                "the contract changed while the feedback was being checked",
-            )
-            .with_path("revision"));
-        }
+        let mut job = self.unchanged_review(base)?;
         let review = review_with_turn(&job.result, message, reply, choices);
-        let map = review_result(job.result.take(), review, outcome);
+        // Existing jobs use "clarify" for both plain replies and questions.
+        let answered = outcome == "answer";
+        let outcome = if answered { "clarify" } else { outcome };
+        let mut map = review_result(job.result.take(), review, outcome);
+        if outcome == "clarify" {
+            map.insert("requiresAnswer".into(), json!(!answered));
+        }
         job.result = Some(Value::Object(map));
         job.error = None;
         job.updated_at = now_ms();
         self.save_job(&job)?;
         self.add_event(
-            job_id,
+            &base.id,
             "contract_clarified",
             json!({
                 "outcome": outcome,
@@ -1032,6 +992,31 @@ impl CreationService {
             }),
         )?;
         Ok(job)
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn keep_reviewed_plan(&self, job_id: &str, updated_at: i64) -> GoofResult<()> {
+        let _guard = self.lock();
+        let mut job = self.load_job(job_id)?;
+        if job.stage != JobStage::AwaitingContract
+            || job.updated_at != updated_at
+            || job.contract.is_none()
+        {
+            return Err(
+                GoofError::new("conflict", "the plan changed during review").with_path("stage")
+            );
+        }
+        let result = job
+            .result
+            .as_mut()
+            .filter(|result| ambiguous_reply(result))
+            .ok_or_else(|| {
+                GoofError::new("invalid_state", "the previous reply cannot be dismissed")
+                    .with_path("review")
+            })?;
+        result["requiresAnswer"] = json!(false);
+        job.updated_at = now_ms();
+        self.save_job(&job)
     }
 
     /// Approves the current contract and moves the job to acceptance.
@@ -1045,6 +1030,13 @@ impl CreationService {
                     "only a contract awaiting approval can be approved",
                 )
                 .with_path("stage"));
+            }
+            if job.result.as_ref().is_some_and(requires_answer) {
+                return Err(GoofError::new(
+                    "invalid_state",
+                    "answer the clarification before approving the contract",
+                )
+                .with_path("review"));
             }
             let contract = job.contract.clone().ok_or_else(|| {
                 GoofError::new("invalid_job", "the job has no contract to approve")
@@ -1602,7 +1594,12 @@ impl CreationService {
         let now = now_ms();
         let previous_stage = job.stage.as_str();
         let elapsed_ms = now.saturating_sub(job.created_at);
-        if job.transition(JobStage::Failed, now).is_err() {
+        let next = if restore_brainstorm_answer(&mut job) {
+            JobStage::Brainstorming
+        } else {
+            JobStage::Failed
+        };
+        if job.transition(next, now).is_err() {
             return;
         }
         let tag = error.tag.clone();
@@ -1613,7 +1610,7 @@ impl CreationService {
             object.insert("previousStage".to_string(), json!(previous_stage));
             add_error_metadata(object, &error);
             object.insert("elapsedMs".to_string(), json!(elapsed_ms));
-            object.insert("fatal".to_string(), json!(true));
+            object.insert("fatal".to_string(), json!(next == JobStage::Failed));
         }
         crate::diagnostics::record("creation.error", fields);
         job.error = Some(error);
@@ -2579,6 +2576,7 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
                 "candidateId": candidate_id,
                 "sessionId": session_id,
                 "version": outcome.version,
+                "treeSha256": outcome.tree_sha256,
                 "summary": summary,
                 "caveats": caveats,
                 "verification": report,
@@ -2735,7 +2733,7 @@ fn viewer_overlay_context(contract: &Contract) -> &'static str {
 }
 
 fn interpret_prompt(job: &CreationJob, tts: &Value) -> String {
-    let review = review_messages(&job.result);
+    let review = brainstorm_messages(&job.result);
     let request = if review.is_empty() {
         job.description.clone()
     } else {
@@ -2863,6 +2861,40 @@ fn review_prompt(
     )
 }
 
+fn restore_brainstorm_answer(job: &mut CreationJob) -> bool {
+    if job.stage != JobStage::Interpreting
+        || job.mode != CreationMode::Create
+        || job.contract.is_some()
+    {
+        return false;
+    }
+    let Some(result) = job.result.as_mut().filter(|r| r["outcome"] == "brainstorm") else {
+        return false;
+    };
+    let Some(review) = result["review"].as_array_mut() else {
+        return false;
+    };
+    let [.., question, answer] = review.as_slice() else {
+        return false;
+    };
+    if question["role"] != "assistant" || answer["role"] != "user" || !answer["text"].is_string() {
+        return false;
+    }
+    let text = answer["text"].clone();
+    review.pop();
+    result["retryAnswer"] = text;
+    true
+}
+
+fn brainstorm_messages(result: &Option<Value>) -> Vec<Value> {
+    let mut review = review_messages(result);
+    // Trim only for the prompt and successful response. A failed send restores the whole thread.
+    if review.len() > MAX_REVIEW_MESSAGES {
+        review.drain(4..6);
+    }
+    review
+}
+
 fn review_messages(result: &Option<Value>) -> Vec<Value> {
     result
         .as_ref()
@@ -2895,12 +2927,43 @@ fn review_with_turn(
     review
 }
 
+// Older reviews used “clarify” for plain replies too. Only the streamer can resolve an unmarked reply.
+#[cfg(feature = "rune-ui")]
+pub(crate) fn ambiguous_reply(result: &Value) -> bool {
+    result["outcome"] == "clarify"
+        && result.get("requiresAnswer").is_none()
+        && result["review"]
+            .as_array()
+            .and_then(|items| items.last())
+            .is_some_and(|last| {
+                last["role"] == "assistant"
+                    && last["text"]
+                        .as_str()
+                        .is_some_and(|text| !text.trim().is_empty())
+                    && last
+                        .get("choices")
+                        .is_none_or(|choices| choices.as_array().is_some_and(Vec::is_empty))
+            })
+}
+
+pub(crate) fn requires_answer(result: &Value) -> bool {
+    result["outcome"] == "clarify" && result["requiresAnswer"] != false
+}
+
 fn review_result(previous: Option<Value>, review: Vec<Value>, outcome: &str) -> Map<String, Value> {
     let mut map = match previous {
         Some(Value::Object(map)) => map,
         _ => Map::new(),
     };
-    for key in ["problems", "reason", "missing", "dropped", "buildable"] {
+    for key in [
+        "problems",
+        "reason",
+        "missing",
+        "dropped",
+        "buildable",
+        "requiresAnswer",
+        "retryAnswer",
+    ] {
         map.remove(key);
     }
     map.insert("review".to_string(), Value::Array(review));

@@ -190,6 +190,18 @@ pub(super) fn submitted(state: &mut Ui, success: bool) {
     }
 }
 
+pub(super) fn icon(state: &Ui, pal: &Pal) -> El {
+    let paused = state.feedback.as_ref().is_some_and(|d| d.paused);
+    let label = tr(if paused {
+        "Resume feedback"
+    } else {
+        "Give feedback"
+    });
+    super::surface::icon_button(pal, super::surface::Glyph::Chat, label)
+        .key("feedback-open")
+        .on_press(start)
+}
+
 pub(super) fn trigger(state: &Ui, pal: &Pal) -> El {
     let paused = state.feedback.as_ref().is_some_and(|d| d.paused);
     neutral_button(

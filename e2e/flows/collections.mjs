@@ -44,7 +44,8 @@ export default async function run() {
     const ready = await screen("default slices", s => entry(s, 4));
     assertNoOverflow(ready, "Wheel settings");
     await assertFieldCentered(d, entry(ready, 2).key);
-    await click("Rename");
+    await click("Setup options");
+    await click("Rename goof");
     await screen("rename goof", s => s.texts.includes("Rename goof"));
     await assertFieldCentered(d, "studio.name");
     await d.rpc("ui.setInput", { key: "studio.name", value: "Призовой круг" });
@@ -58,6 +59,7 @@ export default async function run() {
     await click("Add entry to Wheel slices");
     await click("Save & rehearse");
     await screen("blank refused", s => s.toasts.some(t => t.title === "Settings not saved"));
+    await d.rpc("ui.key", { key: "Escape" });
     const custom = "Encore 🎶, +1";
     await rename(3, custom);
     await rename(1, "Mystery box");
@@ -68,9 +70,16 @@ export default async function run() {
     const practice = await screen("pinned rehearsal", s => s.rehearsal?.controls?.slices);
     assertEqual(practice.rehearsal.controls.slices, chosen, "saved order");
     await click("Spin wheel");
-    await screen("draw from configured slices", s => chosen.some(name => s.texts.includes(name)));
-    await click("More options");
+    await screen("draw from configured slices", s => chosen.some(name => s.texts.includes(name)) &&
+      s.rehearsal?.feedback === "Spin wheel" && s.texts.includes("State changed"));
+    await click("Rehearsal options");
+    await click("Rehearsal details");
+    await screen("private spin receipt", s => s.elements.some(e => e.role === "dialog" && e.name === "Rehearsal details") &&
+      s.texts.some(t => t.includes("Spin wheel") && t.includes("State changed")));
+    await click("Close");
+    await click("Rehearsal options");
     await click("End rehearsal");
+    await screen("wheel rehearsal ended", s => !s.rehearsal);
     const live = await d.rpc("instances.create", { goofId, id: instanceId, name: "Wheel show" });
     const start = () => d.rpc("instances.start", { instanceId });
     assertEqual((await start()).controls.slices, chosen, "live uses saved slices");
@@ -94,10 +103,20 @@ export default async function run() {
     const current = () => d.rpc("instances.get", { instanceId });
     assertEqual((await current()).state.slices, chosen, "logic receives ordered text array");
     await click("Wheel show");
+    const activity = await screen("live spin receipt", s => button(s, "Replay privately: You · Spin wheel") && s.texts.includes("Applied"));
+    assert(activity.texts.includes("Control unavailable") && activity.texts.includes("Edit this action in Configure for the next run."),
+      "Live distinguishes invalid entries from pinned settings");
+    assert(!activity.elements.some(e => e.name?.startsWith("Replay privately: You · Wheel slices")),
+      "rejected settings cannot be replayed");
     await click("Configure");
     await screen("reloaded configuration", s => entry(s, 3) && !entry(s, 4));
+    await click("Setup options");
     await click("Reset to defaults");
-    await screen("defaults restored", s => entry(s, 4));
+    const prompt = await screen("confirm replacing the wheel draft", s =>
+      s.elements.some(e => e.role === "dialog" && e.name === "Reset to defaults?"));
+    assert(!entry(prompt, 4), "opening confirmation keeps the current draft");
+    await click("Reset to defaults");
+    await screen("defaults restored", s => entry(s, 4) && !s.elements.some(e => e.role === "dialog"));
     await click("Save changes");
     await screen("settings saved", s => !s.pending.includes("save-setup") && !entry(s, 4));
     assertEqual((await current()).controls.slices, chosen, "running instance remains pinned");

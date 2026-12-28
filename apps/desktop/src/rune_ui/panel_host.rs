@@ -16,9 +16,10 @@ use crate::goofs::panel::{
 };
 
 use super::Ui;
-use super::i18n::{message, tr};
+use super::i18n::{counted, message, tr};
 use super::model::CoreCtx;
 use super::panel_actions::{self, ActionLayout, ActionStyle, ActionTemplate, PanelShortcut};
+use super::surface::{Glyph, glyph, txt};
 use super::theme::{
     BADGE, CARD_RADIUS, H1, H2, H3, Pal, ROW_H, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL,
 };
@@ -72,6 +73,7 @@ pub struct PanelEntry {
     pub source: String,
     pub title: String,
     pub active: Option<PanelManifest>,
+    pub(crate) reload: Option<crate::goofs::panel::PanelBuild>,
     pub candidate: Option<PanelManifest>,
     pub status: PanelHostStatus,
     pub error: Option<String>,
@@ -378,7 +380,42 @@ pub(super) struct Bindings<'a> {
     pub item: Option<&'a Value>,
 }
 
+pub(super) struct Deck {
+    pub actions: El,
+    pub stats: Option<El>,
+    pub inline: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Pad {
+    width: f32,
+    height: f32,
+    first: bool,
+    live: bool,
+}
+
+impl Pad {
+    fn face(self) -> (f32, f32, f32) {
+        if self.live {
+            if self.width <= 170. {
+                (13., 7., 8.)
+            } else if self.width < 230. {
+                (14., 9., 12.)
+            } else {
+                (15., 12., 20.)
+            }
+        } else if self.width <= 400. {
+            (13., 4., 8.)
+        } else if self.width <= 540. {
+            (13.5, 8., 12.)
+        } else {
+            (14., 9., 19.)
+        }
+    }
+}
+
 struct RenderCtx<'a> {
+    example: bool,
     ui: &'a Ui,
     pal: &'a Pal,
     by_id: &'a HashMap<&'a str, &'a PanelUiNode>,
@@ -457,6 +494,14 @@ impl<'a> Bindings<'a> {
     }
 }
 impl<'a> RenderCtx<'a> {
+    fn text_value(&self, node: &PanelUiNode, name: &str) -> Option<String> {
+        let value = self.bindings.text_value(node, name)?;
+        if self.example && name == "label" && bind_path(node, name).is_none() {
+            return Some(tr(&value).to_owned());
+        }
+        Some(value)
+    }
+
     fn bound_text(&self, node: &PanelUiNode) -> Option<String> {
         let path = node_state_path(node)?;
         self.resolve(&path).map(value_text)
@@ -607,6 +652,354 @@ impl<'a> RenderCtx<'a> {
             );
         }
         out
+    }
+
+    fn tomato_example(&self) -> bool {
+        self.example && self.panel_id == "tomato-throw"
+    }
+
+    fn button(&self, node: &PanelUiNode, pad: Option<Pad>) -> El {
+        let pal = self.pal;
+        let label = self.text_value(node, "label").unwrap_or_default();
+        let action = node_action(node);
+        let payload = self.button_payload(node);
+        let disabled = self.disabled(node, &payload);
+        let tone = self.tone(node);
+        let mut template = ActionTemplate::for_node(node);
+        if pad.is_some_and(|p| p.first)
+            && !node.props.contains_key("variant")
+            && !node.props.contains_key("tone")
+        {
+            template.style = ActionStyle::Primary;
+        }
+        let pending = !disabled
+            && action.as_ref().is_some_and(|action| {
+                let key =
+                    panel_actions::action_key(self.target, self.panel_id, action, payload.as_ref());
+                self.ui.is_pending(&key)
+            });
+        let (fill, foreground) = match template.style {
+            ActionStyle::Primary => (pal.accent, pal.text_contrast),
+            ActionStyle::Destructive => (pal.danger_bg, pal.danger_fg),
+            ActionStyle::Ghost => (pal.layer1, pal.text),
+            ActionStyle::Secondary => (pal.button_neutral, tone.fg(pal)),
+        };
+        let (fill, foreground) = if pending {
+            (pal.layer3, pal.text_faint)
+        } else {
+            (fill, foreground)
+        };
+        let shortcut = self.shortcuts.get(node.id.as_str());
+        let mut element = if let Some(pad) = pad {
+            let (size, gap, padding) = pad.face();
+            let mut body = row()
+                .min_w(0.)
+                .max_w(pad.width)
+                .min_h(if pad.live {
+                    pad.height
+                } else if pad.width < 475. {
+                    39.
+                } else {
+                    44.
+                })
+                .px(padding)
+                .py(7.)
+                .items_center()
+                .gap(gap)
+                .radius(7.)
+                .fill(fill)
+                .hover(pal.hover)
+                .press(pal.pressed);
+            if template.style != ActionStyle::Primary {
+                body = body.border(1., pal.border_base);
+            }
+            if pad.live {
+                body = body.w(pad.width);
+            }
+            if (pad.live || !self.tomato_example())
+                && let Some(image) = self.image(node)
+            {
+                let side = if !pad.live {
+                    20.
+                } else if pad.width < 170. {
+                    24.
+                } else if pad.width < 245. {
+                    30.
+                } else {
+                    38.
+                };
+                body = body.child(
+                    el().size(side, side)
+                        .test_id("panel-button-image")
+                        .a11y_hidden()
+                        .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
+                );
+            } else if pad.live || pad.width > 474. {
+                let clear = action
+                    .as_ref()
+                    .is_some_and(|a| a.ends_with(".clear") || a.ends_with(".reset"));
+                let g = if clear {
+                    Glyph::Eraser
+                } else if pad.first {
+                    Glyph::Play
+                } else {
+                    Glyph::Turn
+                };
+                body = body.child(glyph(g, if pad.live { 21. } else { 15. }, foreground));
+            }
+            body = body.child(
+                txt(&label, size, 560., size * 1.3, -size * 0.012, foreground)
+                    .min_w(0.)
+                    .shrink()
+                    .wrap(),
+            );
+            if let Some(shortcut) = shortcut
+                && (pad.live && pad.width >= 235. || !pad.live && pad.width >= 680.)
+            {
+                let color = if template.style == ActionStyle::Primary {
+                    foreground
+                } else {
+                    pal.text_muted
+                };
+                if pad.live {
+                    body = body.child(el().grow(1.));
+                }
+                body = body.child(row().pl(5.).child(txt(
+                    &shortcut.label,
+                    11.,
+                    510.,
+                    15.4,
+                    0.,
+                    color,
+                )));
+            }
+            body
+        } else {
+            match template.layout {
+                ActionLayout::Compact | ActionLayout::Default => {
+                    let compact = template.layout == ActionLayout::Compact;
+                    let height = if compact { 24.0 } else { ROW_H };
+                    let padding = if compact { 8.0 } else { 11.0 };
+                    let gap = if compact { 4.0 } else { 6.0 };
+                    let font = if compact { UI_SMALL } else { UI_MED };
+                    let side = if compact { 16.0 } else { 20.0 };
+                    let mut body = row()
+                        .h(height)
+                        .px(padding)
+                        .gap(gap)
+                        .center_y()
+                        .radius(ROW_RADIUS)
+                        .fill(fill)
+                        .border(1.0, pal.border_base)
+                        .hover(pal.hover)
+                        .press(pal.pressed);
+                    if let Some(image) = self.image(node) {
+                        body = body.child(
+                            el().size(side, side)
+                                .radius(4.0)
+                                .a11y_hidden()
+                                .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
+                        );
+                    }
+                    body = body.child(text(label.clone()).font(font).color(foreground));
+                    if pending {
+                        body = body.child(text("…").font(font).color(pal.text_faint));
+                    }
+                    if let Some(shortcut) = shortcut {
+                        body = body.child(keycap(pal, &shortcut.label));
+                    }
+                    body
+                }
+                ActionLayout::Tile => {
+                    let image = self.image(node);
+                    let mut body = col()
+                        .w(84.0)
+                        .min_h(if image.is_some() { 84.0 } else { 64.0 })
+                        .px(6.0)
+                        .py(6.0)
+                        .gap(4.0)
+                        .items_center()
+                        .justify_center()
+                        .radius(ROW_RADIUS)
+                        .fill(fill)
+                        .border(1.0, pal.border_base)
+                        .hover(pal.hover)
+                        .press(pal.pressed);
+                    if let Some(image) = image {
+                        body = body.child(
+                            el().w_full()
+                                .h(38.0)
+                                .radius(ROW_RADIUS)
+                                .a11y_hidden()
+                                .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
+                        );
+                    }
+                    body = body.child(
+                        text(label.clone())
+                            .font(UI_SMALL)
+                            .color(foreground)
+                            .w_full()
+                            .align(rune::Align::Center)
+                            .truncate(),
+                    );
+                    if shortcut.is_some() || pending {
+                        let mut footer = row().gap(4.0).items_center();
+                        if let Some(shortcut) = shortcut {
+                            footer = footer.child(keycap(pal, &shortcut.label));
+                        }
+                        if pending {
+                            footer = footer.child(text("…").font(UI_SMALL).color(pal.text_faint));
+                        }
+                        body = body.child(footer);
+                    }
+                    body
+                }
+            }
+        };
+        element = element.busy(pending);
+        if disabled {
+            element = element
+                .role("button")
+                .label(label)
+                .disabled(true)
+                .opacity(0.5);
+        } else {
+            element = self.press(node, element, payload);
+        }
+        if let Some(shortcut) = shortcut {
+            element = element.description(message("Shortcut {}", &[&shortcut.label]));
+        }
+        element
+    }
+
+    // Keep authored layouts intact. A single plain button row can share the Studio toolbar.
+    fn toolbar(&self, root: &str, w: f32, height: f32) -> Option<Deck> {
+        let root = self.by_id.get(root)?;
+        if root.kind != PanelNodeKind::UiScreen
+            || !self.visible(root)
+            || root
+                .props
+                .keys()
+                .any(|k| !matches!(k.as_str(), "title" | "visible"))
+        {
+            return None;
+        }
+        let group = match root.children.as_slice() {
+            [id] if self.by_id.get(id.as_str())?.kind == PanelNodeKind::UiRow => {
+                self.by_id.get(id.as_str())?
+            }
+            _ => root,
+        };
+        if !self.visible(group)
+            || (group.kind == PanelNodeKind::UiRow
+                && group
+                    .props
+                    .keys()
+                    .any(|k| !matches!(k.as_str(), "gap" | "visible")))
+        {
+            return None;
+        }
+        let mut buttons = vec![];
+        let mut stats = vec![];
+        let live = matches!(self.target, PanelTarget::Live(_));
+        let stat = |value: String, label: &str| {
+            row()
+                .gap(4.)
+                .items_center()
+                .child(txt(value, 14., 600., 21., -0.168, self.pal.text))
+                .child(txt(label, 13., 450., 19.5, -0.156, self.pal.text_faint))
+        };
+        for id in &group.children {
+            let item = *self.by_id.get(id.as_str())?;
+            if !self.visible(item) {
+                continue;
+            }
+            if item.props.contains_key("repeat") || !item.children.is_empty() {
+                return None;
+            }
+            match item.kind {
+                PanelNodeKind::UiButton
+                    if ActionTemplate::for_node(item).layout == ActionLayout::Default =>
+                {
+                    buttons.push(item)
+                }
+                PanelNodeKind::UiStat if !item.props.contains_key("delta") => {
+                    let label = self.text_value(item, "label").unwrap_or_default();
+                    let value = self
+                        .text_value(item, "value")
+                        .or_else(|| self.bound_text(item))
+                        .unwrap_or_else(|| "—".into());
+                    let unit = self
+                        .text_value(item, "suffix")
+                        .or_else(|| self.text_value(item, "unit"))
+                        .unwrap_or_default();
+                    if value.chars().count() > 10 || label.chars().count() > 24 {
+                        return None;
+                    }
+                    if self.tomato_example()
+                        && item.id == "hits"
+                        && let Some(n) = self.state["hits"].as_u64()
+                    {
+                        stats.push(stat(value, counted(n, "hit", "hits", "total hits")));
+                        if live && let Some(n) = self.state["splats"].as_u64() {
+                            stats.push(stat(
+                                n.to_string(),
+                                counted(n, "splat", "splats", "total splats"),
+                            ));
+                        }
+                    } else {
+                        stats.push(stat(format!("{value}{unit}"), &label));
+                    }
+                }
+                _ => return None,
+            }
+        }
+        if buttons.is_empty() || buttons.len() > 3 || stats.len() > 3 {
+            return None;
+        }
+        let gap = if live && w >= 500. {
+            14.
+        } else if w >= 540. {
+            11.
+        } else {
+            8.
+        };
+        let count = buttons.len() as f32;
+        let space = w - (count - 1.) * gap;
+        let mut actions = row().min_w(0.).max_w(w).items_center().gap(gap).flex_wrap();
+        for (index, item) in buttons.iter().enumerate() {
+            let first = index == 0;
+            let share = if buttons.len() == 2 {
+                if first { 5. / 9. } else { 4. / 9. }
+            } else {
+                1. / count
+            };
+            let width = if !live || space / count < 128. {
+                w
+            } else {
+                space * share
+            };
+            let pad = Pad {
+                width,
+                height,
+                first,
+                live,
+            };
+            actions = actions.child(self.button(item, Some(pad)).key(&item.id));
+        }
+        let stats = (!stats.is_empty()).then(|| {
+            row()
+                .min_w(0.)
+                .gap(17.)
+                .items_center()
+                .flex_wrap()
+                .children(stats)
+        });
+        Some(Deck {
+            actions,
+            stats,
+            inline: true,
+        })
     }
 
     fn children_of(&self, node: &PanelUiNode, depth: usize) -> Vec<El> {
@@ -798,131 +1191,7 @@ impl<'a> RenderCtx<'a> {
                             }),
                     )
             }
-            PanelNodeKind::UiButton => {
-                let label = self.text_value(node, "label").unwrap_or_default();
-                let action = node_action(node);
-                let payload = self.button_payload(node);
-                let disabled = self.disabled(node, &payload);
-                let tone = self.tone(node);
-                let template = ActionTemplate::for_node(node);
-                let pending = !disabled
-                    && action.as_ref().is_some_and(|action| {
-                        let key = panel_actions::action_key(
-                            self.target,
-                            self.panel_id,
-                            action,
-                            payload.as_ref(),
-                        );
-                        self.ui.is_pending(&key)
-                    });
-                let (fill, foreground) = match template.style {
-                    ActionStyle::Primary => (pal.accent, pal.text_contrast),
-                    ActionStyle::Destructive => (pal.danger_bg, pal.danger_fg),
-                    ActionStyle::Ghost => (pal.layer1, pal.text),
-                    ActionStyle::Secondary => (pal.button_neutral, tone.fg(pal)),
-                };
-                let (fill, foreground) = if pending {
-                    (pal.layer3, pal.text_faint)
-                } else {
-                    (fill, foreground)
-                };
-                let shortcut = self.shortcuts.get(node.id.as_str());
-                let mut element = (match template.layout {
-                    ActionLayout::Compact | ActionLayout::Default => {
-                        let compact = template.layout == ActionLayout::Compact;
-                        let height = if compact { 24.0 } else { ROW_H };
-                        let padding = if compact { 8.0 } else { 11.0 };
-                        let gap = if compact { 4.0 } else { 6.0 };
-                        let font = if compact { UI_SMALL } else { UI_MED };
-                        let side = if compact { 16.0 } else { 20.0 };
-                        let mut body = row()
-                            .h(height)
-                            .px(padding)
-                            .gap(gap)
-                            .center_y()
-                            .radius(ROW_RADIUS)
-                            .fill(fill)
-                            .border(1.0, pal.border_base)
-                            .hover(pal.hover)
-                            .press(pal.pressed);
-                        if let Some(image) = self.image(node) {
-                            body = body.child(
-                                el().size(side, side)
-                                    .radius(4.0)
-                                    .a11y_hidden()
-                                    .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
-                            );
-                        }
-                        body = body.child(text(label.clone()).font(font).color(foreground));
-                        if pending {
-                            body = body.child(text("…").font(font).color(pal.text_faint));
-                        }
-                        if let Some(shortcut) = shortcut {
-                            body = body.child(keycap(pal, &shortcut.label));
-                        }
-                        body
-                    }
-                    ActionLayout::Tile => {
-                        let image = self.image(node);
-                        let mut body = col()
-                            .w(84.0)
-                            .min_h(if image.is_some() { 84.0 } else { 64.0 })
-                            .px(6.0)
-                            .py(6.0)
-                            .gap(4.0)
-                            .items_center()
-                            .justify_center()
-                            .radius(ROW_RADIUS)
-                            .fill(fill)
-                            .border(1.0, pal.border_base)
-                            .hover(pal.hover)
-                            .press(pal.pressed);
-                        if let Some(image) = image {
-                            body = body.child(
-                                el().w_full()
-                                    .h(38.0)
-                                    .radius(ROW_RADIUS)
-                                    .a11y_hidden()
-                                    .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
-                            );
-                        }
-                        body = body.child(
-                            text(label.clone())
-                                .font(UI_SMALL)
-                                .color(foreground)
-                                .w_full()
-                                .align(rune::Align::Center)
-                                .truncate(),
-                        );
-                        if shortcut.is_some() || pending {
-                            let mut footer = row().gap(4.0).items_center();
-                            if let Some(shortcut) = shortcut {
-                                footer = footer.child(keycap(pal, &shortcut.label));
-                            }
-                            if pending {
-                                footer =
-                                    footer.child(text("…").font(UI_SMALL).color(pal.text_faint));
-                            }
-                            body = body.child(footer);
-                        }
-                        body
-                    }
-                })
-                .busy(pending);
-                if disabled {
-                    element = element
-                        .role("button")
-                        .label(label)
-                        .disabled(true)
-                        .opacity(0.5);
-                } else {
-                    element = self.press(node, element, payload);
-                }
-                if let Some(shortcut) = shortcut {
-                    element = element.description(message("Shortcut {}", &[&shortcut.label]));
-                }
-                element
-            }
+            PanelNodeKind::UiButton => self.button(node, None),
             PanelNodeKind::UiToggle => {
                 let checked = self
                     .prop_bool(node, "checked")
@@ -1240,13 +1509,21 @@ fn step_button(label: &str, pal: &Pal) -> El {
 }
 
 /// Renders one validated tree; the state resolves every $bind path.
-pub fn render(
+pub(super) fn render(
     ui: &Ui,
     pal: &Pal,
-    manifest: &PanelManifest,
-    target: &PanelTarget,
-    state: &Value,
-) -> El {
+    panel: panel_actions::ActivePanel<'_>,
+    width: f32,
+    height: f32,
+) -> Deck {
+    let panel_actions::ActivePanel {
+        example,
+        target,
+        manifest,
+        state,
+        images,
+        ..
+    } = panel;
     let by_id: HashMap<&str, &PanelUiNode> = manifest
         .tree
         .nodes
@@ -1258,23 +1535,21 @@ pub fn render(
             .into_iter()
             .map(|shortcut| (shortcut.node_id.clone(), shortcut))
             .collect();
-    let empty_images = BTreeMap::new();
-    let images = ui
-        .snapshot
-        .panels
-        .iter()
-        .find(|entry| entry.panel_id == manifest.panel_id)
-        .map(|entry| &entry.images)
-        .unwrap_or(&empty_images);
     let ctx = RenderCtx {
+        example,
         ui,
         pal,
         by_id: &by_id,
         bindings: Bindings { item: None, state },
         panel_id: manifest.panel_id.as_str(),
-        target,
+        target: &target,
         shortcuts: &shortcuts,
         images,
     };
-    ctx.node(&manifest.tree.root_id, 0)
+    let root = &manifest.tree.root_id;
+    ctx.toolbar(root, width, height).unwrap_or_else(|| Deck {
+        actions: ctx.node(root, 0),
+        stats: None,
+        inline: false,
+    })
 }

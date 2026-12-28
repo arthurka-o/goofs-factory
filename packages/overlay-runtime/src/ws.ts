@@ -36,7 +36,7 @@ export interface OverlaySocketOptions {
   readonly url: string;
   readonly instanceId: string;
   readonly onEvent: (event: HostEvent) => void;
-  readonly onStatus?: (status: SocketStatus) => void;
+  readonly onStatus?: (status: SocketStatus, close?: CloseEvent) => void;
   readonly onError?: (message: string) => void;
   readonly minDelayMs?: number;
   readonly maxDelayMs?: number;
@@ -269,9 +269,9 @@ export class OverlaySocket {
     socket.onerror = () => {
       this.#options.onError?.("the overlay socket failed");
     };
-    socket.onclose = () => {
+    socket.onclose = event => {
       this.#socket = null;
-      this.#setStatus("closed");
+      this.#setStatus("closed", event);
       this.#scheduleReconnect();
     };
   }
@@ -301,9 +301,9 @@ export class OverlaySocket {
     this.#timer = setTimeout(() => this.connect(), delay + Math.floor(Math.random() * 250));
   }
 
-  #setStatus(status: SocketStatus): void {
+  #setStatus(status: SocketStatus, close?: CloseEvent): void {
     if (this.#status === status) return;
     this.#status = status;
-    this.#options.onStatus?.(status);
+    this.#options.onStatus?.(status, close);
   }
 }

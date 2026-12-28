@@ -13,6 +13,11 @@
       }
     },
     {
+      "op": "waitFor",
+      "label": "the profile loads its voice catalog and custom shortcut",
+      "expect": { "tts": { "catalog": [{ "id": "piper-lessac-medium" }] } }
+    },
+    {
       "op": "key",
       "key": "cmd+p"
     },
@@ -50,7 +55,7 @@
     },
     {
       "op": "click",
-      "target": "Install new TTS"
+      "target": "role:button:Install new TTS"
     },
     {
       "op": "waitFor",
@@ -61,7 +66,7 @@
     },
     {
       "op": "click",
-      "target": "Download Piper · Lessac (medium)"
+      "target": "role:button:Download Piper · Lessac (medium)"
     },
     {
       "op": "waitFor",

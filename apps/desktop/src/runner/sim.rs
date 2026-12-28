@@ -401,10 +401,11 @@ pub struct ScenarioRunner {
 impl ScenarioRunner {
     /// A runner without grants; callers pass the manifest permissions explicitly.
     pub fn new(mut config: RunnerConfig, defs: &Value) -> Self {
-        config.pinned_arguments = crate::instances::pinned_arguments(defs);
+        let defaults = crate::instances::controls_map(defs);
+        config.pin_studio(defs, &defaults);
         Self {
             config,
-            defaults: crate::instances::controls_map(defs),
+            defaults,
             grants: GrantSet::empty(),
         }
     }

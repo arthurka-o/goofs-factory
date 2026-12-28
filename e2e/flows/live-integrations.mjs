@@ -2,10 +2,11 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { repoRoot, startDesktop } from "../lib/desktop.mjs";
 import { startFakeObs, startFakeTwitch } from "../lib/fake-services.mjs";
-import { assert, assertEqual, waitFor } from "../lib/util.mjs";
+import { assert, assertEqual, expectRpcError, waitFor } from "../lib/util.mjs";
 import { WsClient } from "../lib/ws.mjs";
 
 async function checkTwitchActivity(desktop, twitch) {
@@ -48,6 +49,268 @@ async function checkTwitchActivity(desktop, twitch) {
   }
 }
 
+async function openRunning(desktop, name) {
+  await waitFor(async () => (await desktop.rpc("ui.snapshot", { waitMs: 120 })).elements.some(e => e.key === "return-live"),
+    { label: "running goofs available" });
+  const initial = await desktop.rpc("ui.click", { target: "key:return-live" });
+  const menu = initial.elements.find(e => e.role === "dialog" && e.name === "Running goofs");
+  if (menu) {
+    const item = initial.elements.find(e => e.path.startsWith(menu.path + "/") && e.role === "button" && e.name === name);
+    assert(item, "the running goof menu includes " + name);
+    await desktop.rpc("ui.click", { target: "path:" + item.path });
+  }
+}
+
+async function checkQueuedActivity(desktop, vendor) {
+  const instanceId = "queue-proof";
+  const event = name => desktop.rpc("instances.event", { instanceId, event: { type: "custom", name, payload: {} } });
+  const state = async () => (await desktop.rpc("instances.state", { instanceId })).state;
+  const snapshot = async () => (await desktop.rpc("runner.snapshot", { instanceId })).checkpointId;
+  const restore = checkpointId => desktop.rpc("runner.restore", { instanceId, checkpointId });
+  const feed = (label, ready) => waitFor(async () => {
+    const s = await desktop.rpc("ui.snapshot", { waitMs: 100 });
+    const panel = s.elements.find(e => e.key === `studio.feed:${instanceId}:false`);
+    if (!panel) return null;
+    const text = s.elements.filter(e => e.path.startsWith(panel.path + "/") && e.text).map(e => e.text);
+    return ready(text) && text;
+  }, { label, timeout: 8000 });
+  const fill = async () => {
+    const before = vendor.calls.length;
+    for (const name of ["queue-head", "queue-hold", "queue-hold", "queue-hold"]) {
+      const result = await event(name);
+      assert(result.effects.some(e => e.pending && e.effect.type === "LlmComplete"), name + " waits for the vendor");
+    }
+    await waitFor(() => vendor.calls.length === before + 4, { label: "all four workers wait for the vendor" });
+    return before;
+  };
+  const { head, hold, error } = vendor.queue;
+  await desktop.rpc("instances.create", { goofId: "slow-effect", id: instanceId, name: "Queued activity" });
+  await desktop.rpc("instances.start", { instanceId });
+  await desktop.rpc("ui.start");
+  try {
+    await openRunning(desktop, "Queued activity");
+    const idle = await snapshot();
+    const before = await fill();
+    await event("fill-budget");
+    await event("bad");
+    for (let i = 0; i < 8; i++) await event("ignored");
+    const probe = await event("probe");
+    assert(probe.state.chatCount === 0 && !probe.effects.length, "the probe is queued, not handled");
+    await feed("waiting probe", t => t.includes("Event probe") && t.at(-1) === "Pending");
+    const busy = await snapshot();
+    await expectRpcError(restore(busy), "checkpoint_busy");
+    await expectRpcError(restore(idle), "checkpoint_busy");
+
+    const releasedAt = Date.now();
+    head.resolve();
+    const done = await waitFor(async () => {
+      const current = await desktop.rpc("instances.state", { instanceId });
+      return current.state.chatCount === 1 && current;
+    }, { label: "the probe gets the last effect after the invalid update" });
+    assertEqual(done.rev, probe.rev + 2, "the completion and probe publish once each, not the unchanged backlog");
+    assert(done.state.llmDone && done.state.llmReply === "slow completion", "the invalid update preserves the successful async result");
+    assert(done.state.lastChatAt >= releasedAt && !done.state.lastChat, "the queued handler starts its timer at delivery");
+    const rows = await feed("separate success, failure and probe", t => t.includes("AI request · Accepted") && t.includes("Triggered"));
+    const bad = rows.indexOf("Event bad");
+    assert(bad > 0 && rows.indexOf("Failed") > bad && rows.indexOf("Failed") < rows.indexOf("Event probe"),
+      "only the invalid event fails");
+    hold.resolve();
+    await waitFor(async () => (await state()).lastChat === "timer", { label: "the probe timer fires" });
+    await feed("all workers return", t => t.filter(v => v === "AI request · Accepted").length === 4);
+    await expectRpcError(restore(busy), "checkpoint_busy");
+    assertEqual((await restore(idle)).state.chatCount, 0, "an idle checkpoint still restores");
+    assertEqual(vendor.calls.length, before + 4, "restoring never repeats the external calls");
+
+    const rejectFirstWrite = async following => {
+      Object.assign(vendor.queue, { head: Promise.withResolvers(), hold: Promise.withResolvers() });
+      const start = await fill();
+      await event("write");
+      await event(following);
+      const db = new DatabaseSync(join(desktop.profile, "goofs.db"));
+      try {
+        // Reject the last write, after the new state has reached both instance tables.
+        db.exec(`CREATE TRIGGER reject_input BEFORE UPDATE ON settings
+          WHEN NEW.key='instance.boot.queue-proof' AND json_extract(NEW.value, '$.initialState.chatCount')=1
+          BEGIN SELECT RAISE(ABORT,'storage rejected a delivery'); END`);
+        vendor.queue.head.resolve();
+        await feed("write failure leaves the following event pending", t =>
+          t.indexOf("Event write") >= 0 && t.lastIndexOf("Failed") > t.indexOf("Event write") &&
+          t.lastIndexOf("Event " + following) > t.lastIndexOf("Failed") && t.at(-1) === "Pending");
+        db.exec("DROP TRIGGER reject_input");
+      } finally {
+        db.close();
+      }
+      return start;
+    };
+    const restart = await rejectFirstWrite("stepped");
+    const step = await desktop.rpc("runner.step", { instanceId });
+    assert(step.delivered === 1 && step.state.lastChat === "stepped" &&
+      step.effects.some(e => e.effect.type === "SceneCommand"), "one step delivers the remaining event and scene change");
+    await feed("step settles the original row", t => t.includes("Event stepped") &&
+      t.slice(t.indexOf("Event stepped")).includes("Triggered"));
+
+    // After restoring the idle checkpoint, task-2 owns the first held request.
+    const cancelled = await desktop.rpc("instances.event", { instanceId, event: { type: "cancel", taskId: "task-2" } });
+    assert(cancelled.state.lastChat === "recovered" && cancelled.effects.some(e => e.effect.type === "SceneCommand"),
+      "cancelling runs recovery before the vendor returns");
+    await feed("the cancelled request stops waiting", t => t.includes("AI request · Interrupted"));
+    vendor.queue.hold.resolve();
+    await waitFor(async () => {
+      try { await restore(idle); return true; }
+      catch (error) { if (error.code !== "checkpoint_busy") throw error; }
+    }, { label: "the detached call and both remaining calls finish" });
+    const finished = await feed("the other workers complete", t => t.filter(v => v === "AI request · Accepted").length >= 7);
+    assert(finished.includes("AI request · Interrupted") && !finished.includes("AI request · Pending") &&
+      vendor.calls.length === restart + 4, "the late callback neither overwrites recovery nor repeats a request");
+
+    await rejectFirstWrite("write");
+    const db = new DatabaseSync(join(desktop.profile, "goofs.db"), { readOnly: true });
+    try {
+      const saved = db.prepare(`SELECT json_extract(d.state_json, '$.chatCount') AS durable,
+          json_extract(i.state_json, '$.chatCount') AS current, json_extract(b.value, '$.initialState.chatCount') AS boot
+        FROM instances i JOIN durable_state d ON d.instance_id=i.id
+        JOIN settings b ON b.key='instance.boot.' || i.id WHERE i.id=?`);
+      assertEqual(saved.get(instanceId), { durable: 0, current: 0, boot: 0 }, "the failed write leaves one consistent save");
+      await expectRpcError(event("bad"), "state_bound");
+      assertEqual(saved.get(instanceId), { durable: 1, current: 1, boot: 1 }, "the identical retry saves before an invalid input");
+    } finally {
+      db.close();
+      vendor.queue.hold.resolve();
+    }
+
+    await event("queue-error");
+    await feed("failed call starts", t => t.includes("Event queue error") && t.includes("AI request · Pending"));
+    const chatBurst = async text => {
+      for (let i = 0; i < 42; i++) {
+        await desktop.rpc("instances.event", { instanceId, event: { type: "chat", user: "Viewer" + i, text } });
+      }
+    };
+    await chatBurst("hello");
+    await event("after-chat");
+    const kept = await feed("ordinary chat has passed", t => t.includes("Event after chat"));
+    assert(kept.includes("Event queue error") && kept.includes("AI request · Pending") && !kept.includes("hello"),
+      "hidden chat preserves the pending action");
+    await chatBurst("!next");
+    await feed("newer commands evict the waiting row", t => t.includes("Viewer41") && !t.includes("Event queue error"));
+    error.resolve();
+    const failure = await feed("late failure stays visible", t => t.includes("AI request") && t.includes("Failed"));
+    const lastViewer = failure.lastIndexOf("Viewer41");
+    assert(lastViewer >= 0 && failure.indexOf("Goof") > lastViewer && failure.indexOf("AI request") > failure.indexOf("Goof"),
+      "the late failure belongs to the goof, not a later viewer");
+  } finally {
+    for (const gate of Object.values(vendor.queue)) gate.resolve();
+    await desktop.rpc("ui.stop");
+    await desktop.rpc("instances.stop", { instanceId });
+  }
+}
+
+async function checkLiveActivity(desktop, serial = false) {
+  const instanceId = "feed-stop";
+  const dir = join(desktop.profile, "workspace", "goofs", instanceId);
+  cpSync(join(repoRoot, "e2e", "fixtures", "obs-stream-stop"), dir, { recursive: true });
+  // Keep the activity probes separate from the real-time stream stop fixture.
+  for (const file of ["goof.json", "state.ts", "logic.ts"]) {
+    const path = join(dir, file);
+    let source = readFileSync(path, "utf8").replaceAll("obs-stream-stop", instanceId);
+    if (file === "goof.json") {
+      const manifest = JSON.parse(source);
+      manifest.permissions.push({ action: "obs.state.read", resource: "obs", effect: "allow" });
+      source = JSON.stringify(manifest);
+    }
+    if (file === "logic.ts") {
+      source = source
+        .replace("state.delayedOk = Boolean", "await ctx.obs.state.read();\n          state.delayedOk = Boolean")
+        .replace("state.chats += 1;", `if (event.message.body === "obs-stop-state") {
+        await ctx.setState({ ...state, matched: state.matched + 1 });
+        continue;
+      }
+      state.chats += 1;`);
+      if (serial) {
+        source = source
+          .replace("if (event.id !== STOP_TIMER_ID)", `if (event.id === "first" || event.id === "second") {
+          await ctx.obs.state.read();
+          continue;
+        }
+        if (event.id !== STOP_TIMER_ID)`)
+          .replace("state.chats += 1;", `state.chats += 1;
+      if (event.message.body === "!after") {
+        ctx.clock.schedule("first", 60000);
+        ctx.clock.schedule("second", 60000);
+      }`);
+      }
+    }
+    writeFileSync(path, source);
+  }
+  assert((await desktop.rpc("goofs.validate", { goofId: instanceId })).ok, "activity fixture validates");
+  await desktop.rpc("instances.create", { goofId: instanceId, id: instanceId, name: "Feed check" });
+  await desktop.rpc("instances.start", { instanceId });
+  const chat = (user, text, atMs) => desktop.rpc("instances.event", { instanceId, atMs, event: { type: "chat", user, text } });
+  await desktop.rpc("ui.start");
+  try {
+    await openRunning(desktop, "Feed check");
+    const hello = await chat("QuietViewer", "hello");
+    assertEqual([hello.state.chats, hello.state.matched, hello.state.attempts], [1, 0, 0], "hello only increments the chat count");
+    const secret = await chat("StateViewer", "obs-stop-state");
+    assertEqual(secret.state, { ...hello.state, matched: 1 }, "the state-only secret changes just the private match counter");
+    assertEqual(secret.effects, [], "the state-only secret has no outward effect");
+    await chat("MatchViewer", "obs-stop-secret");
+    await waitFor(async () => (await desktop.rpc("instances.state", { instanceId })).state.attempts === 1,
+      { timeout: 8000, label: "the disarmed secret match settles" });
+    const at = Date.now();
+    await chat("TimerViewer", "obs-stop-delayed", at);
+    const after = await chat("NextViewer", serial ? "obs-stop-secret" : "!after", at + 6000);
+    assert(after.effects.some(e => e.effect?.type === "ObsStreamStop"), "the next input drives the due stop timer");
+    let settledChats;
+    if (serial) {
+      assertEqual(after.effects.filter(e => e.effect?.type === "ObsStreamStop").length, 1, "the only worker is busy with the timer");
+      await waitFor(async () => (await desktop.rpc("instances.state", { instanceId })).state.attempts === 2,
+        { timeout: 8000, label: "the queued input settles without needing another message" });
+      const scheduledAt = at + 6100;
+      const last = await chat("LastViewer", "!after", scheduledAt);
+      const driven = await chat("ProbeViewer", "still here", scheduledAt + 60000);
+      assertEqual(driven.effects.filter(e => e.effect?.type === "ObsRead").length, 2, "both synchronous timer lookups run at the same deadline");
+      assertEqual(driven.state.chats, last.state.chats + 1, "the chat after both lookups settles without another input");
+      settledChats = driven.state.chats;
+    }
+    const feed = all => waitFor(async () => {
+      const s = await desktop.rpc("ui.snapshot", { waitMs: 120 });
+      const panel = s.elements.find(e => e.key === `studio.feed:${instanceId}:${all}`);
+      const state = s.instances.find(i => i.id === instanceId)?.state;
+      if (!panel || state?.delayedFired !== 1 || (serial && state.chats !== settledChats)) return null;
+      const text = s.elements.filter(e => e.path.startsWith(panel.path + "/") && e.text).map(e => e.text);
+      return text.includes("!after") ? text : null;
+    }, { timeout: 15000, label: all ? "All after the timer" : "Events after the timer" });
+    const events = await feed(false);
+    if (serial) assert(!events.includes("ProbeViewer"), "neither timer turns the following ordinary chat into an event");
+    assert(!events.includes("QuietViewer") && !events.includes("hello"), "counting chat does not make it an event");
+    assert(events.includes("MatchViewer") && events.includes("TimerViewer"), "both secret triggers appear in Events");
+    const stop = events.indexOf("Stop OBS stream");
+    assert(stop > events.indexOf("TimerViewer") && stop < events.indexOf("!after"), "the due timer precedes the input that drove it");
+    assert(events.slice(stop, events.indexOf("!after")).some(t => t.includes("Not armed") && t.includes("OBS lookup · Accepted")),
+      "the chained lookup keeps its own label and outcome on the timer");
+    if (serial) {
+      const next = events.indexOf("NextViewer");
+      assert(next > stop && events.slice(next, events.indexOf("LastViewer")).some(t => t === "Stop OBS stream · Not armed"),
+        "the queued secret and its own effect stay together after the timer");
+    }
+    await desktop.rpc("ui.click", { target: "testid:live-chat-show" });
+    const all = await feed(true);
+    if (serial) {
+      const probe = all.indexOf("ProbeViewer");
+      assert(probe >= 0 && all.slice(probe).includes("still here") && !all.slice(probe).some(t => t.includes("OBS lookup")),
+        "the final chat is delivered and owns neither timer lookup");
+    }
+    assert(all.includes("QuietViewer") && all.includes("hello"), "All restores ordinary chat");
+    for (const text of [events, all]) {
+      assert(text.includes("StateViewer"), "the state-only match appears in Events and All");
+      assert(!text.join(" ").includes("obs-stop-"), "all secret phrases stay masked in Events and All");
+    }
+  } finally {
+    await desktop.rpc("ui.stop");
+    await desktop.rpc("instances.stop", { instanceId });
+  }
+}
+
 async function checkRewardPicker(desktop, twitch) {
   const calls = () => twitch.requests.filter(r => r.path.startsWith("/helix/channel_points/"));
   const before = calls().length;
@@ -61,18 +324,29 @@ async function checkRewardPicker(desktop, twitch) {
   try {
     await click("Library");
     await click("Open Tomato Throw");
-    await click("Edit triggers");
-    await click("Tomato Barrage");
+    await screen("Tomato Barrage trigger", s => s.elements.some(e => e.key === "edit-trigger:points" && e.name.includes("Tomato Barrage")));
+    await desktop.rpc("ui.click", { target: "key:edit-trigger:points" });
     await screen("reward picker available", s => button(s,"Choose Twitch reward"));
     assertEqual(calls().length, before, "opening Configure does not query Twitch rewards");
     await click("Choose Twitch reward");
     await click("Hydrate");
-    await screen("reward selected", s => button(s,"Decrease Tomatoes for Hydrate"));
+    await screen("reward selected", s => s.texts.includes("Linked to a Twitch reward.") &&
+      button(s, "Tomatoes per reward")?.description === "3" && button(s, "Unlink"));
+    await click("All settings");
+    await screen("the trigger summary follows the selected reward", s => s.elements.some(e => e.key === "edit-trigger:points" && e.name.includes("Hydrate")));
     await click("Save & rehearse");
     await screen("reward pinned in rehearsal", s => s.rehearsal?.controls.points_reward_id === "reward-1");
     await click("Live");
-    await click("Start");
-    const id = await screen("Tomato Throw running", s => button(s,"Stop live goof") && s.instances.find(i => i.goofId === "tomato-throw")?.id);
+    const ready = await screen("full Twitch access", s => button(s, "Start goof") && s);
+    assert(ready.twitchScopes.includes("channel:read:redemptions") && ready.texts.includes("Ready for Twitch inputs.") &&
+      !button(ready, "Reconnect Twitch"), "the checklist uses the connected identity’s actual scopes");
+    await click("Start goof");
+    const id = await screen("Tomato Throw running", s => button(s, "Stop live goof") && s.texts.includes("Live controls") &&
+      s.instances.find(i => i.goofId === "tomato-throw" && i.status === "running")?.id);
+    await click("Live options");
+    await screen("freshly linked reward is ready to share", s =>
+      button(s, "Copy viewer instructions")?.description?.includes("Redeem Hydrate"));
+    await desktop.rpc("ui.key", { key: "Escape" });
     const redemption = (key, title, rewardId) => twitch.emitNotification("channel.channel_points_custom_reward_redemption.add", {
       id:key, broadcaster_user_name:"streamer", user_name:key, reward:{id:rewardId,title},
     }, key);
@@ -83,8 +357,15 @@ async function checkRewardPicker(desktop, twitch) {
       return current.lastAuthor === "redeem-right" ? current : null;
     }, {timeout:8000,label:"EventSub reward reaches selected binding"});
     assertEqual(state.hits,3,"only the pinned Twitch reward triggers");
+    await click("Live options");
+    await screen("instructions follow the linked reward ID", s => {
+      const line = button(s, "Copy viewer instructions")?.description;
+      return line?.includes("Redeem Renamed reward") && !line.includes("Redeem Hydrate");
+    });
+    await desktop.rpc("ui.key", { key: "Escape" });
     await click("Stop live goof");
-    await screen("Tomato Throw stopped", s => button(s,"Resume"));
+    await screen("Tomato Throw stopped", s => button(s, "Resume goof") && s.instances.some(i => i.id === id && i.status === "stopped"));
+    assertEqual((await desktop.rpc("instances.get", { instanceId: "sg" })).status, "running", "Stop targets Tomato Throw, not the other live goof");
     assertEqual(calls().slice(before).map(r => [r.method,r.path,r.query.broadcaster_id]),
       [["GET","/helix/channel_points/custom_rewards","12345"]], "reward picker reads the connected broadcaster once and makes no writes");
   } finally { await desktop.rpc("ui.stop"); }
@@ -110,29 +391,36 @@ cp tone.wav "$6"
   writeFileSync(join(engine, "tone.wav"), vendor.ttsAudioBytes);
   await desktop.rpc("tts.use", { modelId: "piper-lessac-medium" });
   await desktop.rpc("ui.start");
-  const click = async name => {
-    const path = await waitFor(async () => {
-      const snap = await desktop.rpc("ui.snapshot", { waitMs: 120 });
-      return snap.elements.find(e => e.role === "button" && !e.disabled && e.name === name)?.path;
-    }, { timeout: 15000, label: name });
+  const screen = (label, fn) => waitFor(async () => fn(await desktop.rpc("ui.snapshot", { waitMs: 120 })), { timeout: 15000, label });
+  const click = async (name, role = "button") => {
+    const path = await screen(name, s => s.elements.find(e => e.role === role && !e.disabled && e.name === name)?.path);
     await desktop.rpc("ui.click", { target: "path:" + path });
+  };
+  const saveVoice = async name => {
+    await click("Configure");
+    await click("Announcer");
+    const picker = await desktop.rpc("ui.key", { key: "cmd+k" });
+    assert(!picker.palette && picker.elements.some(e => e.role === "listbox" && e.key === "options:announcer"),
+      "the voice picker keeps focus instead of opening the command palette");
+    await click(name, "option");
+    await screen("Announcer selection: " + name, s => s.elements.some(e => e.key === "setup-choice:announcer" && e.description === name));
+    await click("Save changes");
+    await screen("save returns to Live", s => s.focus.goofId === "tts-audio" && s.texts.includes("Live controls"));
   };
   await click("Library");
   await click("Open TTS Audio");
-  await click("Configure");
-
-  await click("Piper · LJSpeech (high)");
-  await click("Save changes");
+  await saveVoice("Piper · LJSpeech (high)");
   await click("Rehearse");
-  await click("More options");
+  await screen("private rehearsal uses the saved alias", s => s.rehearsal?.controls.announcer === "host");
+  await click("Rehearsal options");
   await click("End rehearsal");
+  await screen("private rehearsal ended", s => !s.rehearsal && s.texts.includes("Restart rehearsal"));
+  await click("Live");
   const instanceId = "local-speaker";
   const created = await desktop.rpc("instances.create", { goofId: "tts-audio", id: instanceId });
   const start = await desktop.rpc("instances.start", { instanceId });
   assertEqual(start.controls.announcer, "host", "local model preserves the declared alias");
-  await click("Configure");
-  await click("Piper · Lessac (medium)");
-  await click("Save changes");
+  await saveVoice("Piper · Lessac (medium)");
   await desktop.rpc("ui.stop");
   const ws = await WsClient.connect(desktop.ready.url.replace(/^http/, "ws") + "/ws/obs/" + instanceId + "?key=" + created.capability);
   try {
@@ -256,6 +544,7 @@ async function startSlowLlm() {
   const port = await freePort();
   let release = () => {};
   const gate = new Promise((resolve) => { release = resolve; });
+  const queue = { head: Promise.withResolvers(), hold: Promise.withResolvers(), error: Promise.withResolvers() };
   let started = false;
   let nativeCalls = 0;
   const calls = [];
@@ -342,6 +631,15 @@ async function startSlowLlm() {
         }];
         finishReason = "tool_calls";
       }
+      const delayed = Object.keys(queue).find(key => intent.includes("queue-" + key));
+      if (delayed) {
+        await queue[delayed].promise;
+        if (delayed === "error") {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: { message: "unavailable" } }));
+          return;
+        }
+      }
       await gate;
       res.writeHead(200, { "content-type": "application/json" });
       const message = { role: "assistant", content };
@@ -363,6 +661,7 @@ async function startSlowLlm() {
     calls,
     ttsCalls,
     ttsAudioBytes,
+    queue,
     isStarted: () => started,
     release: () => release(),
     close: () => new Promise((resolve) => server.close(resolve)),
@@ -770,6 +1069,7 @@ export default async function run() {
     assertEqual(afterOneShot.delayedFired, armedTimer.delayedFired, "the delayed stop timer is one-shot and never fires again");
     assertEqual(afterOneShot.delayedAttempts, armedTimer.delayedAttempts, "the one-shot delayed stop makes no second attempt");
     assertEqual(obs.state.stopStreams, delayedBaseline + 1, "the one-shot delayed stop sends no second StopStream request");
+    await checkLiveActivity(desktop);
 
     const runTwitchOp = async (op, args) => {
       const before = await desktop.rpc("instances.state", { instanceId: "live-obs" });
@@ -1059,6 +1359,7 @@ export default async function run() {
     assert(slowFinal.state.chatCount === 1 && slowFinal.state.lastChat === "during slow" && slowFinal.state.error === "", "the async effect preserves chat state and has no error");
     assert(slowLlm.calls.length === 1 && slowLlm.calls[0].headers.authorization === "Bearer live-byok-key", "the slow LLM effect reached the fixed loopback endpoint");
     assertFixedRouteWire(slowLlm.calls[0], "ordinary completion");
+    await checkQueuedActivity(desktop, slowLlm);
 
     const ttsSource = join(repoRoot, "e2e", "fixtures", "tts-audio");
     const ttsDest = join(desktop.profile, "workspace", "goofs", "tts-audio");
@@ -1256,6 +1557,7 @@ export default async function run() {
     try {
       const first = await startDesktop({ profile: recoveryProfile });
       try {
+        await checkLiveActivity(first, true);
         await first.rpc("instances.create", { goofId: "chat-chaos-meter", id: "recovered" });
         await first.rpc("instances.start", { instanceId: "recovered" });
         const before = await first.rpc("instances.state", { instanceId: "recovered" });
@@ -1272,8 +1574,106 @@ export default async function run() {
           event: { type: "chat", user: "alice", text: "!hype" },
         });
         assert(event.state.meter === 10, "the recovered instance still processes events");
+        const db = new DatabaseSync(join(recoveryProfile, "goofs.db"));
+        try {
+          db.exec(`CREATE TRIGGER reject_pause BEFORE UPDATE ON settings
+            WHEN NEW.key='instance.boot.recovered' AND json_extract(NEW.value, '$.controls.threshold')=75
+            BEGIN SELECT RAISE(ABORT, 'fixture rejected the last control'); END`);
+          const run = { instanceId: "recovered" };
+          const progress = db.prepare(`SELECT i.status, json_extract(i.state_json, '$.threshold') AS current,
+              json_extract(d.state_json, '$.threshold') AS durable, json_extract(b.value, '$.controls.threshold') AS boot
+            FROM instances i JOIN durable_state d ON d.instance_id=i.id
+            JOIN settings b ON b.key='instance.boot.' || i.id WHERE i.id='recovered'`);
+          await expectRpcError(second.rpc("instances.controls.set", { ...run, controlId: "threshold", value: 75 }), "storage_error");
+          const pending = await second.rpc("instances.get", run);
+          assert(pending.controls.threshold === 75 && pending.state.threshold === 75, "the last control reached the runner");
+          await expectRpcError(second.rpc("instances.stop", run), "storage_error");
+          const rejected = await second.rpc("instances.event", {
+            ...run, event: { type: "chat", user: "alice", text: "!hype" },
+          }).then(() => null, error => error);
+          assert(rejected?.code === "instance_not_running", "the runner has stopped even when its status cannot be saved");
+          const previous = { status: "running", current: 60, durable: 60, boot: 60 };
+          assertEqual(progress.get(), previous, "the failed Stop leaves all parts of the previous save intact");
+          const saved = await second.rpc("instances.get", run);
+          assert(saved.status === "stopped" && saved.state.meter === 10,
+            "a rejected status write cannot present a phantom live goof");
+          await second.rpc("ui.start");
+          const home = await waitFor(async () => {
+            const view = await second.rpc("ui.snapshot", { waitMs: 80 });
+            return view.instances.some(i => i.id === run.instanceId) ? view : null;
+          }, { label: "stopped run on Home" });
+          assert(home.instances.some(i => i.id === run.instanceId && i.status === "stopped") &&
+            !home.elements.some(e => e.key === "return-live"), "the title bar only advertises a real runner");
+          await second.rpc("ui.click", { target: "role:button:Library" });
+          await second.rpc("ui.click", { target: "key:library-manage-chat-chaos-meter" });
+          const menu = await waitFor(async () => {
+            const view = await second.rpc("ui.snapshot", { waitMs: 80 });
+            return view.elements.some(e => e.key === "library-actions") && view;
+          }, { label: "manage the unsaved Stop" });
+          assert(menu.elements.some(e => e.name === "Retry saving Stop" && !e.disabled) &&
+            !menu.elements.some(e => e.name === "Run"), "Manage offers recovery instead of restarting a stopped goof");
+          await second.rpc("ui.click", { target: "role:button:Live controls" });
+          await waitFor(async () => {
+            const view = await second.rpc("ui.snapshot", { waitMs: 80 });
+            return view.texts.some(t => t.includes("Goofs Factory may retry on restart.")) &&
+              view.elements.some(e => e.role === "button" && e.name === "Start fresh" && e.disabled);
+          }, { label: "Live explains the unsaved status and protects saved progress" });
+          const paused = await second.rpc("ui.snapshot", { waitMs: 120 });
+          assert(paused.elements.some(e => e.role === "button" && e.name === "Retry saving Stop" && !e.disabled) &&
+            !paused.elements.some(e => e.key === "start-goof" && !e.disabled),
+            "an unsaved Stop can be retried instead of offering a broken Resume");
+          const retry = "Retry saving Stop for " + saved.name;
+          await second.rpc("ui.key", { key: "cmd+k" });
+          const palette = await second.rpc("ui.setInput", { key: "palette", value: retry });
+          assert(palette.paletteLabel === retry, "the palette also offers the recovery action");
+          await second.rpc("ui.key", { key: "Escape" });
+          await second.rpc("ui.click", { target: "role:button:Retry saving Stop" });
+          await waitFor(async () => {
+            const view = await second.rpc("ui.snapshot", { waitMs: 80 });
+            return view.toast?.title === "Goof stopped, but the status couldn’t be saved" &&
+              view.elements.some(e => e.name === "Retry saving Stop" && !e.disabled);
+          }, { label: "an unsuccessful retry keeps the last change available" });
+          assertEqual(progress.get(), previous, "the retry cannot save just the stopped status");
+          await expectRpcError(second.rpc("instances.start", run), "instance_changed");
+          db.exec("DROP TRIGGER reject_pause");
+          await second.rpc("ui.key", { key: "Escape" });
+          await second.rpc("ui.click", { target: "role:button:Retry saving Stop" });
+          await waitFor(async () => {
+            const view = await second.rpc("ui.snapshot", { waitMs: 80 });
+            return view.elements.some(e => e.key === "start-goof" && !e.disabled) &&
+              !view.texts.some(t => t.includes("Goofs Factory may retry on restart."));
+          }, { label: "Resume becomes available after saving Stop" });
+          assertEqual(progress.get(), { status: "stopped", current: 75, durable: 75, boot: 75 },
+            "retry saves the last control and stops automatic recovery in one transaction");
+          await second.rpc("ui.click", { target: "key:start-goof" });
+          await waitFor(async () => {
+            const resumed = await second.rpc("instances.get", run);
+            return resumed.status === "running" && resumed.state.meter === 10 &&
+              resumed.controls.threshold === 75 && resumed.state.threshold === 75;
+          }, { label: "Resume keeps progress after retrying Stop", timeout: 15000 });
+        } finally {
+          db.exec("DROP TRIGGER IF EXISTS reject_pause");
+          db.close();
+        }
       } finally {
         await second.close({ keepProfile: true });
+      }
+      const path = join(recoveryProfile, "workspace", "goofs", "chat-chaos-meter", "view.tsx");
+      const original = readFileSync(path, "utf8");
+      writeFileSync(path, original + "\n");
+      const changed = await startDesktop({ profile: recoveryProfile });
+      try {
+        const run = { instanceId: "recovered" };
+        const paused = await changed.rpc("instances.get", run);
+        assert(paused.status === "needs_regeneration" && paused.state.meter === 10,
+          "a changed build cannot leave a phantom running meter after failed recovery");
+        writeFileSync(path, original);
+        const resumed = await changed.rpc("instances.start", run);
+        assert(resumed.status === "running" && resumed.state.meter === 10 &&
+          resumed.controls.threshold === 75 && resumed.state.threshold === 75,
+          "restoring the checked build recovers the score and final control after restart");
+      } finally {
+        await changed.close({ keepProfile: true });
       }
     } finally {
       rmSync(recoveryProfile, { recursive: true, force: true });

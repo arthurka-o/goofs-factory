@@ -26,8 +26,9 @@ use super::events::{
     DeterministicRandom, EventQueue, QueuedEvent, SeededClock, TaskTable, TimerSet,
 };
 use super::{
-    CapabilityGate, EffectOutcome, GoofRunner, GrantSet, HostEffect, HostEvent, LogicBundle,
-    PendingEffect, RunnerConfig, RunnerError, RunnerLimits, SimulationHost, StepResult, TaskError,
+    CapabilityGate, EffectOutcome, GoofRunner, GrantSet, HostEffect, HostEvent, InputStatus,
+    LogicBundle, PendingEffect, RunnerConfig, RunnerError, RunnerLimits, SimulationHost,
+    StepResult, TaskError,
 };
 
 /// Which host call a waiter belongs to.
@@ -88,7 +89,6 @@ pub(crate) struct Waiter {
     pub(crate) order: u64,
     pub(crate) waker: Option<Waker>,
     pub(crate) ready: Option<Ready>,
-    pub(crate) parked: bool,
     pub(crate) consumed: bool,
 }
 
@@ -99,7 +99,6 @@ impl Waiter {
             order,
             waker: None,
             ready: None,
-            parked: false,
             consumed: false,
         }
     }
@@ -204,8 +203,6 @@ pub(crate) struct Inner {
     pub(crate) host_calls: u64,
     pub(crate) tick_effects: usize,
     pub(crate) tick_steps: u64,
-    pub(crate) outstanding_ready: usize,
-    pub(crate) parked: usize,
     pub(crate) vm_parked: bool,
     pub(crate) started: bool,
     pub(crate) finished: Option<RunEnd>,
@@ -237,8 +234,6 @@ impl Inner {
             host_calls: 0,
             tick_effects: 0,
             tick_steps: 0,
-            outstanding_ready: 0,
-            parked: 0,
             vm_parked: false,
             started: false,
             finished: None,
@@ -271,8 +266,6 @@ impl Inner {
         self.host_calls = 0;
         self.tick_effects = 0;
         self.tick_steps = 0;
-        self.outstanding_ready = 0;
-        self.parked = 0;
         self.vm_parked = false;
         self.started = false;
         self.finished = None;
@@ -292,7 +285,10 @@ impl Inner {
 
     /// Whether the program is parked and nothing is left to run.
     pub(crate) fn is_idle(&self) -> bool {
-        self.finished.is_none() && self.outstanding_ready == 0 && self.vm_parked && self.parked > 0
+        self.finished.is_none()
+            && self.vm_parked
+            && self.waiters.values().all(|w| w.ready.is_none())
+            && self.waiters.values().any(|w| w.waker.is_some())
     }
 
     /// Registers a host call, keeping the waiter if the run already made it.
@@ -328,11 +324,6 @@ impl Inner {
             return false;
         }
         waiter.ready = Some(ready);
-        if waiter.parked {
-            waiter.parked = false;
-            self.parked = self.parked.saturating_sub(1);
-        }
-        self.outstanding_ready += 1;
         self.vm_parked = false;
         if let Some(waker) = waiter.waker.take() {
             waker.wake();
@@ -590,7 +581,6 @@ impl Inner {
                         order: state.order,
                         waker: None,
                         ready: state.ready.as_ref().map(Ready::from_state),
-                        parked: false,
                         consumed: false,
                     },
                 )
@@ -609,12 +599,6 @@ impl Inner {
         self.host_calls = envelope.host_calls;
         self.tick_effects = 0;
         self.tick_steps = 0;
-        self.outstanding_ready = self
-            .waiters
-            .values()
-            .filter(|waiter| waiter.ready.is_some())
-            .count();
-        self.parked = 0;
         self.vm_parked = false;
         self.finished = None;
         self.stop_requested = false;
@@ -678,40 +662,18 @@ impl Future for HostWait {
             let order = inner.waiter_order;
             inner.waiters.insert(key.clone(), Waiter::new(kind, order));
         }
-        let mut newly = false;
-        let taken = {
-            let waiter = inner
-                .waiters
-                .get_mut(&key)
-                .expect("the waiter was just inserted");
-            if let Some(ready) = waiter.ready.take() {
-                waiter.consumed = true;
-                waiter.waker = None;
-                Some(ready)
-            } else {
-                waiter.waker = Some(cx.waker().clone());
-                newly = !waiter.parked;
-                waiter.parked = true;
-                None
-            }
-        };
-        match taken {
-            Some(ready) => {
-                inner.outstanding_ready = inner.outstanding_ready.saturating_sub(1);
-                inner.vm_parked = false;
-                drop(inner);
-                self.shared.notify();
-                Poll::Ready(ready.into_host_result())
-            }
-            None => {
-                if newly {
-                    inner.parked += 1;
-                }
-                inner.vm_parked = true;
-                drop(inner);
-                self.shared.notify();
-                Poll::Pending
-            }
+        let waiter = inner
+            .waiters
+            .get_mut(&key)
+            .expect("the waiter was just inserted");
+        if let Some(ready) = waiter.ready.take() {
+            waiter.consumed = true;
+            waiter.waker = None;
+            inner.vm_parked = false;
+            Poll::Ready(ready.into_host_result())
+        } else {
+            waiter.waker = Some(cx.waker().clone());
+            Poll::Pending
         }
     }
 }
@@ -1067,23 +1029,28 @@ impl PsychoRunner {
             let mut inner = self.shared.lock();
             inner.finished = None;
             inner.vm_parked = false;
-            inner.parked = 0;
-            inner.outstanding_ready = inner
-                .waiters
-                .values()
-                .filter(|waiter| waiter.ready.is_some())
-                .count();
             for waiter in inner.waiters.values_mut() {
                 waiter.waker = None;
-                waiter.parked = false;
             }
         }
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .map_err(|error| RunnerError::Other(format!("vm executor: {error}")))?;
         let suspender = program.suspender();
         let shared = self.shared.clone();
         let handle = std::thread::Builder::new()
             .name(format!("goof-vm-{}", self.instance_id()))
             .spawn(move || {
-                let outcome = program.run_resumable();
+                let mut vm = std::pin::pin!(program.run_resumable_async());
+                let outcome = executor.block_on(std::future::poll_fn(|cx| {
+                    let poll = vm.as_mut().poll(cx);
+                    // One worker can park while another still has work, especially after resuming a checkpoint.
+                    if poll.is_pending() {
+                        shared.lock().vm_parked = true;
+                        shared.notify();
+                    }
+                    poll
+                }));
                 let end = match outcome {
                     Ok(RunOutcome::Done(outcome)) => match outcome.result {
                         Ok(_) => RunEnd::Done,
@@ -1158,7 +1125,9 @@ impl PsychoRunner {
         let program = runtime
             .resume_bytes(&bytes)
             .map_err(|_| RunnerError::IncompatibleSnapshot)?;
-        self.spawn(program)
+        // A resumed VM must park its saved waiters again before the host can deliver another input.
+        self.spawn(program)?;
+        self.pump(0).map(|_| ())
     }
 
     fn suspend_now(&self) -> Result<Option<Vec<u8>>, RunnerError> {
@@ -1347,11 +1316,22 @@ impl GoofRunner for PsychoRunner {
         Ok(())
     }
 
-    fn push_event(&mut self, event: HostEvent) -> Result<(), RunnerError> {
+    fn push_event(&mut self, event: HostEvent) -> Result<InputStatus, RunnerError> {
         let mut inner = self.shared.lock();
+        if inner.config.triggers.blocked(&event) {
+            return Ok(InputStatus::TriggerOff);
+        }
         let now = inner.clock.now_ms();
         if let HostEvent::Cancelled { task_id } = &event {
             let task_id = task_id.clone();
+            inner.queue.push(
+                now,
+                String::new(),
+                HostEvent::Custom {
+                    name: "task.cancelled".to_string(),
+                    payload: json!({ "taskId": task_id }),
+                },
+            )?;
             inner.tasks.cancel(&task_id);
             let keys: Vec<String> = inner
                 .effect_order
@@ -1371,17 +1351,11 @@ impl GoofRunner for PsychoRunner {
             for key in keys {
                 inner.cancel_effect(&key);
             }
-            inner.queue.push(
-                now,
-                String::new(),
-                HostEvent::Custom {
-                    name: "task.cancelled".to_string(),
-                    payload: json!({ "taskId": task_id }),
-                },
-            )?;
             drop(inner);
             self.shared.notify();
-            return Ok(());
+            // Unblocking a cancelled await can start recovery work before a worker can take the cancellation event.
+            self.pump(0)?;
+            return Ok(InputStatus::Queued);
         }
 
         if let HostEvent::Chat {
@@ -1406,7 +1380,7 @@ impl GoofRunner for PsychoRunner {
                     )?;
                     drop(inner);
                     self.shared.notify();
-                    return Ok(());
+                    return Ok(InputStatus::Queued);
                 }
                 Ok(None) => {}
                 Err(error) => inner.record_task_error(&error.tag, &error.message),
@@ -1421,20 +1395,36 @@ impl GoofRunner for PsychoRunner {
         }
         drop(inner);
         self.shared.notify();
-        Ok(())
+        Ok(InputStatus::Queued)
     }
 
-    fn tick(&mut self, now_ms: i64) -> Result<Vec<PendingEffect>, RunnerError> {
+    fn input_queue(&self) -> std::ops::Range<u64> {
+        let inner = self.shared.lock();
+        let next = inner.queue.next_seq();
+        inner.queue.peek().map_or(next, |q| q.seq)..next
+    }
+
+    fn begin_tick(&mut self, now_ms: i64) -> Result<(), RunnerError> {
         self.ensure_running()?;
         {
             let mut inner = self.shared.lock();
             inner.clock.advance_to(now_ms);
             inner.tick_effects = 0;
             inner.tick_steps = 0;
+            inner.prune_effects();
             let now = inner.clock.now_ms();
             inner.replay.push(ReplayEntry::Clock { seq: 0, at_ms: now });
         }
-        self.fire_timers()?;
+        self.fire_timers()
+    }
+
+    fn dispatch_one(&mut self) -> Result<Option<&'static str>, RunnerError> {
+        let kind = self.shared.lock().queue.peek().map(|q| q.event.kind());
+        Ok(if self.pump(1)? == 0 { None } else { kind })
+    }
+
+    fn tick(&mut self, now_ms: i64) -> Result<Vec<PendingEffect>, RunnerError> {
+        self.begin_tick(now_ms)?;
         let max_inputs = self
             .config
             .as_ref()
@@ -1674,6 +1664,11 @@ impl GoofRunner for PsychoRunner {
         self.shared.lock().timers.next_deadline()
     }
 
+    fn timer_revision(&self) -> (u64, usize) {
+        let inner = self.shared.lock();
+        (inner.timers.next_seq(), inner.timers.len())
+    }
+
     fn replay_log(&self) -> Vec<ReplayEntry> {
         self.shared.lock().replay.entries().to_vec()
     }
@@ -1708,7 +1703,9 @@ pub fn replay_entries(
 ) -> Result<(), RunnerError> {
     for entry in entries {
         match entry {
-            ReplayEntry::Event { event, .. } => runner.push_event(event.clone())?,
+            ReplayEntry::Event { event, .. } => {
+                runner.push_event(event.clone())?;
+            }
             ReplayEntry::Clock { at_ms, .. } => {
                 runner.tick(*at_ms)?;
             }

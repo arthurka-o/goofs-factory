@@ -30,8 +30,8 @@ use crate::integrations::tts::{
 };
 use crate::integrations::twitch::{
     DEFAULT_TWITCH_CLIENT_ID, FakeTwitchClient, LoopbackAuthorization, TWITCH_CLIENT_ID_ENV,
-    TwitchClient, TwitchConfig, TwitchError, TwitchEvent, TwitchEventKind, TwitchEventSink,
-    TwitchService, TwitchStatus, TwitchToken, all_scopes, scopes_for_binding,
+    TwitchClient, TwitchConfig, TwitchError, TwitchEvent, TwitchEventSink, TwitchService,
+    TwitchStatus, TwitchToken, all_scopes, scopes_for_binding,
 };
 use crate::integrations::usage::{
     HttpVendorUsageClient, PersistedUsageCounter, StorageUsageSink, UsageBudget, UsageCredential,
@@ -548,7 +548,7 @@ impl ObsRuntime {
         Ok((!state.scenes.is_empty(), state))
     }
 
-    fn backend_online(&self) -> bool {
+    pub(crate) fn backend_online(&self) -> bool {
         match self.backend() {
             ObsBackend::Fake(fake) => Self::fake_snapshot(&fake).is_ok_and(|(online, _)| online),
             ObsBackend::Live(client) => client.is_online(),
@@ -1441,13 +1441,13 @@ enum TwitchBackend {
 
 enum PendingTwitchAuth {
     Loopback {
-        identity: String,
+        service: Arc<TwitchService>,
         verifier: String,
         redirect_uri: String,
         authorization: LoopbackAuthorization,
     },
     Device {
-        identity: String,
+        service: Arc<TwitchService>,
         device_code: String,
     },
 }
@@ -1575,8 +1575,8 @@ impl TwitchRuntime {
         let client_id = Self::configured_client_id(core);
         let identity = Self::configured_identity(core);
         let service = build_twitch_service(core, sink.clone(), client_id, identity)?;
-        if let Ok(Some(token)) = service.tokens().load()
-            && let Err(error) = activate_twitch_service(&service, &token)
+        if let Ok(Some(_)) = service.tokens().load()
+            && let Err(error) = service.subscribe_available()
         {
             tracing::warn!(%error, "resuming the stored twitch connection failed");
         }
@@ -1635,16 +1635,17 @@ impl TwitchRuntime {
             identity.trim().to_string()
         };
         let service = build_twitch_service(&self.core, self.sink.clone(), client_id, identity)?;
-        if let Some(previous) = self.live_service() {
+        self.replace_live(&service);
+        Ok(service)
+    }
+
+    fn replace_live(&self, service: &Arc<TwitchService>) {
+        let mut backend = self.backend.write().unwrap_or_else(|e| e.into_inner());
+        if let TwitchBackend::Live(previous) = &*backend {
             previous.disconnect();
         }
         self.chat.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        *self
-            .backend
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-            TwitchBackend::Live(service.clone());
-        Ok(service)
+        *backend = TwitchBackend::Live(service.clone());
     }
 
     #[cfg_attr(not(feature = "rune-ui"), allow(dead_code))]
@@ -1656,15 +1657,20 @@ impl TwitchRuntime {
     ) -> GoofResult<Value> {
         let service = self.configure_live(client_id, identity)?;
         service.tokens().store(&token).map_err(twitch_error)?;
-        if let Err(error) = subscribe_twitch_service(&service, &token) {
-            service.disconnect();
-            return Err(twitch_error(error));
-        }
+        service.subscribe_available().map_err(twitch_error)?;
         Ok(self.status_json())
     }
 
     #[cfg_attr(not(feature = "rune-ui"), allow(dead_code))]
     pub(crate) fn disconnect(&self) -> Value {
+        let pending = self
+            .auth_pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(PendingTwitchAuth::Loopback { authorization, .. }) = pending {
+            authorization.cancel();
+        }
         if let Some(service) = self.live_service() {
             service.disconnect();
         }
@@ -1713,8 +1719,16 @@ impl TwitchRuntime {
             .unwrap_or_else(|| "loopback".to_string())
             .to_ascii_lowercase();
         let identity = param_text(params, &["identity"])
-            .filter(|value| !value.trim().is_empty())
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
             .unwrap_or_else(|| service.config().identity.clone());
+        // Poll the selected identity with the original OAuth client until it has credentials.
+        let service = build_twitch_service(
+            &self.core,
+            self.sink.clone(),
+            service.config().client_id.clone(),
+            identity.clone(),
+        )?;
         if flow == "device" {
             let authorization = service
                 .oauth()
@@ -1725,7 +1739,7 @@ impl TwitchRuntime {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) =
                 Some(PendingTwitchAuth::Device {
-                    identity: identity.clone(),
+                    service,
                     device_code: authorization.device_code.clone(),
                 });
             return Ok(json!({
@@ -1748,7 +1762,7 @@ impl TwitchRuntime {
         .map_err(twitch_error)?;
         let out = json!({
             "flow": "loopback",
-            "identity": identity.clone(),
+            "identity": identity,
             "authorizeUrl": authorization.authorize_url,
             "redirectUri": authorization.redirect_uri,
             "state": authorization.state,
@@ -1759,7 +1773,7 @@ impl TwitchRuntime {
             .auth_pending
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(PendingTwitchAuth::Loopback {
-            identity,
+            service,
             verifier,
             redirect_uri,
             authorization,
@@ -1781,32 +1795,29 @@ impl TwitchRuntime {
         };
         match pending {
             PendingTwitchAuth::Device {
-                identity,
+                service,
                 device_code,
-            } => {
-                let service = self.configure_live("", &identity)?;
-                match service.oauth().poll_device_code(&device_code) {
-                    Ok(token) => {
-                        service.connect_with_token(token).map_err(twitch_error)?;
-                        self.finish_twitch_auth(&service)?;
-                        Ok(self.status_json())
-                    }
-                    Err(TwitchError::Pending) => {
-                        *self
-                            .auth_pending
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-                            Some(PendingTwitchAuth::Device {
-                                identity,
-                                device_code,
-                            });
-                        Ok(json!({ "status": "pending" }))
-                    }
-                    Err(error) => Err(twitch_error(error)),
+            } => match service.oauth().poll_device_code(&device_code) {
+                Ok(token) => {
+                    service.connect_with_token(token).map_err(twitch_error)?;
+                    self.replace_live(&service);
+                    self.finish_twitch_auth(&service)
                 }
-            }
+                Err(TwitchError::Pending) => {
+                    *self
+                        .auth_pending
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                        Some(PendingTwitchAuth::Device {
+                            service,
+                            device_code,
+                        });
+                    Ok(json!({ "status": "pending" }))
+                }
+                Err(error) => Err(twitch_error(error)),
+            },
             PendingTwitchAuth::Loopback {
-                identity,
+                service,
                 verifier,
                 redirect_uri,
                 authorization,
@@ -1817,7 +1828,7 @@ impl TwitchRuntime {
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner()) =
                         Some(PendingTwitchAuth::Loopback {
-                            identity,
+                            service,
                             verifier,
                             redirect_uri,
                             authorization,
@@ -1825,23 +1836,22 @@ impl TwitchRuntime {
                     Ok(json!({ "status": "pending" }))
                 }
                 Some(Ok(code)) => {
-                    let service = self.configure_live("", &identity)?;
                     service
                         .connect_with_code(&code, &verifier, &redirect_uri)
                         .map_err(twitch_error)?;
-                    self.finish_twitch_auth(&service)?;
-                    Ok(self.status_json())
+                    self.replace_live(&service);
+                    self.finish_twitch_auth(&service)
                 }
                 Some(Err(error)) => Err(twitch_error(error)),
             },
         }
     }
 
-    fn finish_twitch_auth(&self, service: &Arc<TwitchService>) -> GoofResult<()> {
-        if let Ok(Some(token)) = service.tokens().load() {
-            subscribe_twitch_service(service, &token).map_err(twitch_error)?;
-        }
-        Ok(())
+    fn finish_twitch_auth(&self, service: &TwitchService) -> GoofResult<Value> {
+        // authPoll acknowledges OAuth; the window follows the asynchronous EventSub connection.
+        let authorized = self.status_json();
+        service.subscribe_available().map_err(twitch_error)?;
+        Ok(authorized)
     }
 
     pub(crate) fn recent_events(&self, kind: Option<&str>) -> Value {
@@ -2291,6 +2301,24 @@ impl TwitchRuntime {
         }
     }
 
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn window_status(
+        &self,
+    ) -> (
+        bool,
+        Option<crate::integrations::twitch::TwitchTokenMetadata>,
+        Option<crate::integrations::twitch::TwitchSubscriptions>,
+    ) {
+        match self.backend() {
+            TwitchBackend::Fake(client) => (
+                matches!(client.status(), TwitchStatus::Connected { .. }),
+                None,
+                None,
+            ),
+            TwitchBackend::Live(client) => client.window_status(),
+        }
+    }
+
     fn status_json(&self) -> Value {
         let status = match self.backend() {
             TwitchBackend::Fake(client) => client.status(),
@@ -2360,6 +2388,7 @@ impl TwitchRuntime {
                             .collect::<Vec<_>>()
                     })
                     .unwrap_or_default();
+                service.remember_rewards(&broadcaster, &rewards);
                 Ok(rewards)
             }
         }
@@ -2379,6 +2408,9 @@ impl TwitchRuntime {
                 let identity = param_text(params, &["identity"]).unwrap_or_default();
                 let service = if !client_id.trim().is_empty() || !identity.trim().is_empty() {
                     self.configure_live(&client_id, &identity)?
+                } else if params.get("token").is_some() || params.get("code").is_some() {
+                    // A replacement token can belong to a different broadcaster than Helix cached.
+                    self.configure_live(&service.config().client_id, &service.config().identity)?
                 } else {
                     service
                 };
@@ -2394,12 +2426,7 @@ impl TwitchRuntime {
                     service
                         .connect_with_code(code, verifier, redirect)
                         .map_err(twitch_error)?;
-                    if let Ok(Some(token)) = service.tokens().load()
-                        && let Err(error) = subscribe_twitch_service(&service, &token)
-                    {
-                        service.disconnect();
-                        return Err(twitch_error(error));
-                    }
+                    return self.finish_twitch_auth(&service);
                 } else if let Some(token) = params.get("token") {
                     let token: TwitchToken = if token.is_string() {
                         TwitchToken {
@@ -2427,16 +2454,10 @@ impl TwitchRuntime {
                             .map_err(|error| GoofError::new("invalid_request", error.to_string()))?
                     };
                     service.tokens().store(&token).map_err(twitch_error)?;
-                    if let Err(error) = subscribe_twitch_service(&service, &token) {
-                        service.disconnect();
-                        return Err(twitch_error(error));
-                    }
-                } else if let Ok(Some(token)) = service.tokens().load()
-                    && let Err(error) = subscribe_twitch_service(&service, &token)
-                {
-                    service.disconnect();
-                    return Err(twitch_error(error));
+                } else if service.tokens().load().map_err(twitch_error)?.is_none() {
+                    return Ok(self.status_json());
                 }
+                service.subscribe_available().map_err(twitch_error)?;
                 Ok(self.status_json())
             }
         }
@@ -2477,34 +2498,6 @@ fn build_twitch_service(
         service
     };
     Ok(Arc::new(service))
-}
-
-fn subscribe_twitch_service(
-    service: &TwitchService,
-    token: &TwitchToken,
-) -> Result<(), TwitchError> {
-    let kinds: Vec<TwitchEventKind> = TwitchEventKind::ALL
-        .into_iter()
-        .filter(|kind| {
-            kind.required_scopes()
-                .iter()
-                .all(|scope| token.scopes.iter().any(|have| have == scope))
-        })
-        .collect();
-    if kinds.is_empty() {
-        return Ok(());
-    }
-    service.subscribe(&kinds)
-}
-
-fn activate_twitch_service(
-    service: &TwitchService,
-    token: &TwitchToken,
-) -> Result<(), TwitchError> {
-    service.tokens().store(token)?;
-    subscribe_twitch_service(service, token).inspect_err(|_| {
-        service.disconnect();
-    })
 }
 
 fn twitch_scopes_json() -> Value {
