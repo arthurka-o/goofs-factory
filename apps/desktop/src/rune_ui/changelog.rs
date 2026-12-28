@@ -17,6 +17,8 @@ const TITLE: &str = "What’s new";
 struct Entry {
     id: String,
     kind: Kind,
+    #[serde(default)]
+    grouped: bool,
     en: Translation,
     ru: Translation,
 }
@@ -116,6 +118,9 @@ fn show(state: &mut Ui, unread_only: bool) {
     notes
         .seen
         .extend(notes.visible.iter().map(|entry| entry.id.clone()));
+    // Mark every release's group as seen before showing just one at the end.
+    notes.visible.sort_by_key(|entry| entry.grouped);
+    notes.visible.dedup_by(|a, b| a.grouped && b.grouped);
     if notes.seen.len() != previous {
         let value = serde_json::json!(notes.seen).to_string();
         state.send(Command::SetSetting {

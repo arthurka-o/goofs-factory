@@ -16,6 +16,7 @@
     "id": "pr-105",
     "version": "0.3.7",
     "kind": "fixed",
+    "grouped": true,
     "en": {
       "title": "Other bug fixes",
       "body": "See the full list of changes on GitHub."
@@ -36,6 +37,20 @@
     "ru": {
       "title": "Меньше перезапусков",
       "body": "Теперь мы объединяем изменения в одно обновление бета-версии за день. Перезапустите приложение, когда вам удобно, или дождитесь установки при выходе."
+    }
+  },
+  {
+    "id": "pr-100",
+    "version": "0.3.6",
+    "kind": "fixed",
+    "grouped": true,
+    "en": {
+      "title": "Other bug fixes",
+      "body": "See the full list of changes on GitHub."
+    },
+    "ru": {
+      "title": "Другие исправления",
+      "body": "Полный список изменений доступен на GitHub."
     }
   }
 ]

@@ -98,7 +98,7 @@ export async function collect(version, history, prs, translate) {
     const [first] = minor;
     entries = entries.filter(entry => !minor.has(entry));
     entries.push({
-      id: first.id, version, kind: "fixed",
+      id: first.id, version, kind: "fixed", grouped: true,
       en: { title: "Other bug fixes", body: "See the full list of changes on GitHub." },
       ru: { title: "Другие исправления", body: "Полный список изменений доступен на GitHub." },
     });

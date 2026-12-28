@@ -306,6 +306,11 @@ export default async function run() {
     env.GOOFS_OBS_RUNNING = "0";
     await start();
     const update = await screen("Russian release notes", dialog);
+    const checkOrder = (snapshot, lang) => {
+      const titles = [notes[0], notes[2], notes[1]].map(note => note[lang].title);
+      assertEqual(snapshot.texts.filter(text => titles.includes(text)), titles, "one group after all individual changes");
+    };
+    checkOrder(update, "ru");
     assert(update.account.connected && update.texts.includes("Что нового") &&
       notes.every(entry => update.texts.includes(entry.ru.title) && update.texts.includes(entry.ru.body)),
     "skipped updates show new and older notes in the saved language");
@@ -318,6 +323,7 @@ export default async function run() {
     await general();
     await click("What’s new");
     const history = await screen("reopened notes", dialog);
+    checkOrder(history, "en");
     assert(notes.slice(0, 2).every(entry => history.texts.includes(entry.en.title) && history.texts.includes(entry.en.body)),
       "General settings reopens notes in English");
     await click("Done");

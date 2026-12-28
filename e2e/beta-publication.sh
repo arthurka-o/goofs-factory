@@ -47,10 +47,10 @@ writeFileSync("assets/changelog.json", JSON.stringify(grouped, null, 2) + "\n");
 const action = change({ number: 106, title: "Reconnect Twitch", labels: [{ name: "bug" }] });
 const feature = change({ number: 102, title: "Past updates", labels });
 const single = await collect("0.3.7", history, [fixes[0], action, feature], translate);
-assert.deepEqual(single.map(row => row.id), ["pr-105", "pr-106", "pr-102", "pr-101"]);
+assert.deepEqual(single.map(row => row.id), ["pr-105", "pr-106", "pr-102", "pr-101", "pr-100"]);
 assert.deepEqual(single[0].en, valid.en);
 const mixed = await collect("0.3.7", history, [...fixes, action, feature], translate);
-assert.deepEqual(mixed.map(row => row.id), ["pr-106", "pr-102", "pr-105", "pr-101"]);
+assert.deepEqual(mixed.map(row => row.id), ["pr-106", "pr-102", "pr-105", "pr-101", "pr-100"]);
 assert.deepEqual(mixed[0].en, reconnect.en);
 assert.deepEqual(mixed[0].ru, reconnect.ru);
 assert.deepEqual(mixed.slice(1), fixture);
@@ -58,7 +58,7 @@ assert.deepEqual(mixed.slice(1), fixture);
 const recovered = await collect("0.3.7", history, prs, async batch => batch.length === 3
   ? [invalid, valid, null, { pr: 999, kind: "new" }]
   : [{ ...valid, pr: 53 }, { pr: 103, kind: "internal" }]);
-assert.deepEqual(recovered.map(row => row.id), ["pr-53", "pr-102", "pr-101"]);
+assert.deepEqual(recovered.map(row => row.id), ["pr-53", "pr-102", "pr-101", "pr-100"]);
 const verbose = [
   { ...valid, en: { ...valid.en, body: "Open Settings. Read the notes." } },
   { ...valid, ru: { ...valid.ru, body: "Что изменилось? Смотрите в настройках." } },
@@ -235,6 +235,8 @@ grep -q 'previous_tag_name=v0.3.5' calls
 grep -q 'release edit v0.3.7 --prerelease=false --latest' calls
 grep -q 'Fewer restarts' release-notes.md
 grep -q 'Catch up after an update' release-notes.md
+[[ $(grep -c 'Other bug fixes' release-notes.md) == 1 ]]
+[[ $(grep '^- \*\*' release-notes.md | tail -1) == *'Other bug fixes'* ]]
 if grep -Eq 'release (create|upload)|/git/' calls; then exit 1; fi
 echo v0.3.8 > stable
 if bash scripts/publish-beta.sh promote v0.3.7; then exit 1; fi
