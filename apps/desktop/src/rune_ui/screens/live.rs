@@ -483,7 +483,10 @@ impl Checks<'_> {
             }
         }
         let settings = |label: &str, page| {
-            Some(link(p, label).on_press(move |s: &mut Ui| s.goto_settings(page)))
+            Some(
+                link(p, label)
+                    .on_press(move |s: &mut Ui, tx: &mut rune::Tx| s.goto_settings(page, tx)),
+            )
         };
         let overlay = requirements.uses_overlay();
         if overlay || requirements.needs("obs") {
@@ -507,8 +510,9 @@ impl Checks<'_> {
             };
             let action = if online {
                 requirements.needs("obs").then(|| {
-                    link(p, tr("Open OBS settings"))
-                        .on_press(|s: &mut Ui| s.goto_settings(SettingsPage::Obs))
+                    link(p, tr("Open OBS settings")).on_press(|s: &mut Ui, tx: &mut rune::Tx| {
+                        s.goto_settings(SettingsPage::Obs, tx)
+                    })
                 })
             } else {
                 Some(

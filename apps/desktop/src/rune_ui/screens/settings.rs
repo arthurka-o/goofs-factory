@@ -1,5 +1,8 @@
 //! The settings of the app and the state of the integrations.
 
+mod navigation;
+use navigation::Search;
+
 use crate::integrations::tts::{self, Setup};
 use crate::rune_ui::i18n::message;
 use crate::rune_ui::widgets::text;
@@ -14,13 +17,50 @@ use crate::rune_ui::model::{
 use crate::rune_ui::surface;
 use crate::rune_ui::theme::{Pal, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
-    Clickable, badge, button_state, divider, field, key_value, nav_row, neutral_button,
-    neutral_button_state, section, status_dot, titled_card,
+    Clickable, badge, button_state, divider, field, key_value, neutral_button,
+    neutral_button_state, status_dot,
 };
 use crate::rune_ui::{Command, Layout, Ui};
 
 impl SettingsPage {
-    /// The name of the page in the settings rail.
+    pub const ALL: [Self; 11] = [
+        SettingsPage::General,
+        SettingsPage::Appearance,
+        SettingsPage::Shortcuts,
+        SettingsPage::Twitch,
+        SettingsPage::Obs,
+        SettingsPage::Models,
+        SettingsPage::Tts,
+        SettingsPage::Updates,
+        SettingsPage::Extensions,
+        SettingsPage::Service,
+        SettingsPage::Workspace,
+    ];
+
+    pub fn anchor(self) -> String {
+        format!("settings-{self:?}")
+    }
+
+    pub fn nav_key(self) -> String {
+        format!("nav-{self:?}")
+    }
+
+    pub fn destination(self) -> Self {
+        if self == Self::Models && crate::integrations::server::beta_url().is_some() {
+            Self::Twitch
+        } else {
+            self
+        }
+    }
+
+    fn section_label(self) -> &'static str {
+        if self == Self::Twitch && Self::Models.destination() == self {
+            tr("Twitch & AI service")
+        } else {
+            self.label()
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             SettingsPage::General => tr("General"),
@@ -56,195 +96,122 @@ pub enum SettingsPage {
 
 /// The settings and the integrations.
 pub fn view(state: &Ui, pal: &Pal, layout: Layout, feedback_in_settings: bool) -> El {
-    let page = state.settings_page;
     let mut actions = row().gap(6.).child(connections(state, pal));
     if feedback_in_settings && crate::integrations::server::beta_url().is_some() {
         actions = actions.child(crate::rune_ui::feedback::icon(state, pal));
     }
     let header = surface::header(pal, layout, tr("Settings"), actions);
-    let mut cards = col().h_full().gap(8.0).min_w(0.0).min_h(0.0);
-    match page {
-        SettingsPage::Twitch | SettingsPage::Models
-            if crate::integrations::server::beta_url().is_some() =>
-        {
-            cards = cards.child(crate::rune_ui::beta::account(state, pal));
-        }
-        SettingsPage::General => {
-            cards = cards.child(general_card(state, pal));
-            if crate::integrations::server::beta_url().is_some()
-                && state.snapshot.integrations.server.connected
-                && !state.snapshot.integrations.server.account_id.is_empty()
-            {
-                cards = cards.child(diagnostics_card(state, pal));
-            }
-        }
-        SettingsPage::Appearance => cards = cards.child(appearance_card(state, pal)),
-        SettingsPage::Shortcuts => cards = cards.child(shortcuts_card(state, pal)),
-        SettingsPage::Twitch => cards = cards.child(twitch_card(state, pal)),
-        SettingsPage::Obs => cards = cards.child(obs_card(state, pal)),
-        SettingsPage::Models => {
-            cards = cards
-                .child(llm_card(state, pal))
-                .child(server_account_card(state, pal));
-        }
-        SettingsPage::Tts => cards = cards.child(tts_settings_card(state, pal)),
-        SettingsPage::Updates => {
-            cards = cards
-                .child(library_sync_card(state, pal))
-                .child(updates_card(state, pal));
-        }
-        SettingsPage::Extensions => cards = cards.child(extensions_card(state, pal)),
-        SettingsPage::Service => cards = cards.child(service_card(state, pal)),
-        SettingsPage::Workspace => cards = cards.child(workspace_card(state, pal)),
-    }
-    let cards = cards
-        .scroll(rune::ScrollSpec::default())
+    let mut search = Search::new(state, pal);
+    let narrow = layout.width < 840.;
+    let mut sections = col()
+        .key("settings-content")
+        .min_w(0.)
+        .min_h(0.)
+        .grow(1.)
         .shrink()
-        .min_h(0.0)
-        .grow(1.0);
-    let body = if layout.width >= 900.0 {
-        row()
+        .px(6.)
+        .scroll(rune::ScrollSpec::default())
+        .on_layout_tx(|s: &mut Ui, [_, top, _, _], tx| {
+            s.settings_top = top;
+            tx.live_only();
+        });
+    for page in SettingsPage::ALL {
+        if page.destination() != page {
+            continue;
+        }
+        search.section(page);
+        let mut group = col()
+            .key(page.anchor())
             .w_full()
-            .h_full()
-            .gap(8.0)
-            .min_w(0.0)
-            .min_h(0.0)
-            .grow(1.0)
-            .child(
-                rail(state, pal)
-                    .shrink()
-                    .w(if layout.compact() { 180.0 } else { 200.0 })
-                    .h_full(),
-            )
-            .child(cards.grow(1.0).min_w(0.0))
+            .min_w(0.)
+            .gap(18.)
+            .on_layout_tx(move |s: &mut Ui, [_, y, _, h], tx| {
+                let top = s.settings_top + 1.;
+                if y <= top && y + h > top && s.settings_page != page {
+                    s.settings_page = page;
+                    tx.scroll_into_view(page.nav_key());
+                } else {
+                    tx.live_only();
+                }
+            });
+        group = match page {
+            SettingsPage::General => {
+                let mut general = group.child(general_card(state, pal, &mut search));
+                let server = &state.snapshot.integrations.server;
+                if crate::integrations::server::beta_url().is_some()
+                    && server.connected
+                    && !server.account_id.is_empty()
+                {
+                    general = general
+                        .child(diagnostics_card(state, pal).key(
+                            search.target("Crash and error reports", "telemetry diagnostics"),
+                        ));
+                }
+                general
+            }
+            SettingsPage::Appearance => group.child(appearance_card(state, pal, &mut search)),
+            SettingsPage::Shortcuts => group.child(shortcuts_card(state, pal, &mut search)),
+            SettingsPage::Twitch if crate::integrations::server::beta_url().is_some() => group
+                .child(titled_card(pal, page.section_label(), None).child(
+                    crate::rune_ui::beta::account(
+                        state,
+                        pal,
+                        search.target("Refresh usage", "daily tokens"),
+                        search.target("Sign out", "account"),
+                    ),
+                )),
+            SettingsPage::Twitch => group.child(twitch_card(state, pal, &mut search)),
+            SettingsPage::Obs => group.child(obs_card(state, pal, &mut search)),
+            SettingsPage::Models => group
+                .child(llm_card(state, pal, &mut search))
+                .child(server_account_card(state, pal, &mut search)),
+            SettingsPage::Tts => group.child(if state.tts_catalog_open {
+                tts_catalog_card(state, pal)
+            } else {
+                tts_card(state, pal, &mut search)
+            }),
+            SettingsPage::Updates => group
+                .child(library_sync_card(state, pal, &mut search))
+                .child(
+                    updates_card(state, pal)
+                        .key(search.target("Updates", "check download restart version")),
+                ),
+            SettingsPage::Extensions => group.child(extensions_card(state, pal, &mut search)),
+            SettingsPage::Service => group.child(service_card(state, pal, &mut search)),
+            // Let the last heading reach the same reading position as every other destination.
+            SettingsPage::Workspace => group.min_h_frac(1.).child(workspace_card(state, pal)),
+        };
+        if page != SettingsPage::Workspace {
+            group = group.child(surface::rule(pal)).pb(18.);
+        }
+        sections = sections.child(group);
+    }
+    let nav = search.navigation(state, narrow, layout.height);
+    let body = if narrow {
+        col().gap(14.).child(nav).child(sections.w_full())
     } else {
-        col()
-            .w_full()
-            .h_full()
-            .min_w(0.0)
-            .min_h(0.0)
-            .gap(8.0)
-            .child(settings_tabs(state, pal).shrink())
-            .child(cards.w_full())
+        row()
+            .gap(if layout.compact() { 20. } else { 34. })
+            .child(nav.w(if layout.compact() { 184. } else { 218. }))
+            .child(sections.h_full())
     };
     surface::page(layout)
         .pb(12.)
-        .gap(12.)
+        .gap(18.)
         .child(header)
-        .child(body)
+        .child(body.w_full().h_full().min_w(0.).min_h(0.).grow(1.).shrink())
 }
 
-fn rail(state: &Ui, pal: &Pal) -> El {
-    let mut out = col().w_full().h_full().gap(2.0);
-    out = out.child(section(pal, tr("CLIENT")));
-    for page in [
-        SettingsPage::General,
-        SettingsPage::Appearance,
-        SettingsPage::Shortcuts,
-    ] {
-        out = out.child(
-            nav_row(pal, page.label(), state.settings_page == page, None, None).on_press(
-                move |s: &mut Ui| {
-                    s.tts_catalog_open = false;
-                    s.goto_settings(page);
-                },
-            ),
-        );
-    }
-    out = out.child(section(pal, tr("INTEGRATIONS")));
-    for page in [
-        SettingsPage::Twitch,
-        SettingsPage::Obs,
-        SettingsPage::Models,
-        SettingsPage::Tts,
-    ] {
-        out = out.child(
-            nav_row(pal, page.label(), state.settings_page == page, None, None).on_press(
-                move |s: &mut Ui| {
-                    s.tts_catalog_open = false;
-                    s.goto_settings(page);
-                },
-            ),
-        );
-    }
-    out = out.child(section(pal, tr("ACCOUNT")));
-    let page = SettingsPage::Updates;
-    out = out.child(
-        nav_row(pal, page.label(), state.settings_page == page, None, None).on_press(
-            move |s: &mut Ui| {
-                s.tts_catalog_open = false;
-                s.settings_page = page;
-            },
-        ),
+fn titled_card(p: &Pal, title: &str, subtitle: Option<&str>) -> El {
+    let mut block = col().w_full().min_w(0.).gap(11.).child(
+        surface::txt(title, 17., 590., 23., -0.42, p.text)
+            .role("heading")
+            .level(2),
     );
-    out = out.child(section(pal, tr("ADVANCED")));
-    for page in [
-        SettingsPage::Extensions,
-        SettingsPage::Service,
-        SettingsPage::Workspace,
-    ] {
-        out = out.child(
-            nav_row(pal, page.label(), state.settings_page == page, None, None).on_press(
-                move |s: &mut Ui| {
-                    s.tts_catalog_open = false;
-                    s.goto_settings(page);
-                },
-            ),
-        );
+    if let Some(detail) = subtitle {
+        block = block.child(surface::small(detail, p.text_muted).w_full().wrap());
     }
-    out = out.child(el().grow(1.0));
-    out = out.child(divider(pal));
-    out = out.child(text("Goofs Factory").font(UI_SMALL).color(pal.text_faint));
-    out
-}
-
-fn settings_tabs(state: &Ui, pal: &Pal) -> El {
-    let mut out = row().w_full().min_w(0.0).gap(4.0).flex_wrap();
-    for page in [
-        SettingsPage::General,
-        SettingsPage::Appearance,
-        SettingsPage::Shortcuts,
-        SettingsPage::Twitch,
-        SettingsPage::Obs,
-        SettingsPage::Models,
-        SettingsPage::Tts,
-        SettingsPage::Updates,
-        SettingsPage::Extensions,
-        SettingsPage::Service,
-        SettingsPage::Workspace,
-    ] {
-        let selected = state.settings_page == page;
-        out = out.child(
-            row()
-                .h(26.0)
-                .px(9.0)
-                .items_center()
-                .radius(6.0)
-                .fill(if selected { pal.layer2 } else { pal.bg_base })
-                .border(
-                    1.0,
-                    if selected {
-                        pal.border_base
-                    } else {
-                        pal.border_muted
-                    },
-                )
-                .hover(pal.hover)
-                .press(pal.pressed)
-                .child(
-                    text(page.label())
-                        .font(if selected { UI_MED } else { UI_SMALL })
-                        .color(if selected { pal.text } else { pal.text_muted }),
-                )
-                .checked(selected)
-                .clickable(pal, page.label())
-                .on_press(move |s: &mut Ui| {
-                    s.tts_catalog_open = false;
-                    s.goto_settings(page);
-                }),
-        );
-    }
-    out
+    block
 }
 
 fn version_row(pal: &Pal, version: &str) -> El {
@@ -256,7 +223,7 @@ fn version_row(pal: &Pal, version: &str) -> El {
         .child(crate::rune_ui::changelog::trigger(pal))
 }
 
-fn general_card(state: &Ui, pal: &Pal) -> El {
+fn general_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
     let profile = &state.snapshot.profile;
     let mut out = titled_card(
         pal,
@@ -266,16 +233,18 @@ fn general_card(state: &Ui, pal: &Pal) -> El {
     let mut choices = row().gap(4.).flex_wrap();
     for language in Language::ALL {
         let selected = profile.language == language;
-        choices = choices.child(choice_chip(pal, language.name(), selected).on_press(
-            move |s: &mut Ui| {
-                if s.snapshot.profile.language != language {
-                    s.send(Command::SetSetting {
-                        key: i18n::KEY.into(),
-                        value: language.code().into(),
-                    });
-                }
-            },
-        ));
+        let mut chip = choice_chip(pal, language.name(), selected);
+        if selected {
+            chip = chip.key(search.target("Language", "English Русский язык"));
+        }
+        choices = choices.child(chip.on_press(move |s: &mut Ui| {
+            if s.snapshot.profile.language != language {
+                s.send(Command::SetSetting {
+                    key: i18n::KEY.into(),
+                    value: language.code().into(),
+                });
+            }
+        }));
     }
     out = out.child(
         row()
@@ -287,7 +256,9 @@ fn general_card(state: &Ui, pal: &Pal) -> El {
             .child(el().grow(1.))
             .child(choices),
     );
-    out = out.child(version_row(pal, &profile.version));
+    out = out.child(
+        version_row(pal, &profile.version).key(search.target("Version", "what’s new changelog")),
+    );
     out = out.child(key_value(pal, tr("Profile"), &profile.root));
     out = out.child(key_value(pal, tr("Server"), &profile.url));
     out = out.child(key_value(
@@ -333,30 +304,33 @@ fn diagnostics_card(state: &Ui, pal: &Pal) -> El {
     .child(choices)
 }
 
-fn appearance_card(state: &Ui, pal: &Pal) -> El {
+fn appearance_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
     let mut out = titled_card(pal, tr("Appearance"), None);
-    out = out.child(
-        row()
-            .w_full()
-            .min_w(0.0)
-            .gap(8.0)
-            .items_center()
-            .flex_wrap()
-            .child(text(tr("Theme")).font(UI).color(pal.text))
-            .child(el().grow(1.0))
-            .child(
-                row()
-                    .gap(4.0)
-                    .flex_wrap()
-                    .child(theme_chip(state, pal, "dark"))
-                    .child(theme_chip(state, pal, "light"))
-                    .child(theme_chip(state, pal, "system")),
-            ),
-    );
+    out =
+        out.child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(8.0)
+                .items_center()
+                .flex_wrap()
+                .child(text(tr("Theme")).font(UI).color(pal.text))
+                .child(el().grow(1.0))
+                .child(
+                    row()
+                        .gap(4.0)
+                        .flex_wrap()
+                        .child(theme_chip(state, pal, "dark").key(
+                            search.target("Theme", "dark light system тёмная светлая системная"),
+                        ))
+                        .child(theme_chip(state, pal, "light"))
+                        .child(theme_chip(state, pal, "system")),
+                ),
+        );
     out
 }
 
-fn shortcuts_card(state: &Ui, pal: &Pal) -> El {
+fn shortcuts_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
     let mut out = titled_card(
         pal,
         tr("Shortcuts"),
@@ -385,6 +359,8 @@ fn shortcuts_card(state: &Ui, pal: &Pal) -> El {
                         .grow(1.0)
                         .min_w(120.0)
                         .max_w(180.0)
+                        .key(search.target(&item.label, "keyboard shortcut"))
+                        .label(tr(&item.label))
                         .on_edit(move |s: &mut Ui| s.input_mut(&input_key)),
                 )
                 .child(neutral_button(pal, tr("Save")).on_press(move |s: &mut Ui| {
@@ -439,7 +415,7 @@ fn choice_chip(pal: &Pal, label: &str, selected: bool) -> El {
     chip.checked(selected).clickable(pal, label)
 }
 
-fn twitch_card(state: &Ui, pal: &Pal) -> El {
+fn twitch_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
     let twitch = &state.snapshot.integrations.twitch;
     let mut out = titled_card(pal, "Twitch", None);
     out = out.child(
@@ -474,6 +450,8 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
                     state.input("twitch.identity"),
                     &twitch.identity,
                 )
+                .key(search.target("Identity", "channel"))
+                .label(tr("Identity"))
                 .on_edit(|s: &mut Ui| s.input_mut("twitch.identity")),
             ),
     );
@@ -511,6 +489,7 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
             .flex_wrap()
             .child(
                 neutral_button_state(pal, tr("Connect"), state.is_pending("twitch-connect"))
+                    .key(search.target("Connect", ""))
                     .on_press(|s: &mut Ui| {
                         let mut identity = s.input_text("twitch.identity");
                         if identity.trim().is_empty() {
@@ -523,6 +502,7 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
             )
             .child(
                 neutral_button_state(pal, tr("Device code"), state.is_pending("twitch-device"))
+                    .key(search.target("Device code", ""))
                     .on_press(|s: &mut Ui| {
                         let mut identity = s.input_text("twitch.identity");
                         if identity.trim().is_empty() {
@@ -534,14 +514,15 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
                     }),
             )
             .child(
-                neutral_button_state(pal, tr("Check"), state.is_pending("twitch-poll")).on_press(
-                    |s: &mut Ui| {
+                neutral_button_state(pal, tr("Check"), state.is_pending("twitch-poll"))
+                    .key(search.target("Check", ""))
+                    .on_press(|s: &mut Ui| {
                         s.dispatch("twitch-poll", Command::TwitchPoll);
-                    },
-                ),
+                    }),
             )
             .child(
                 neutral_button_state(pal, tr("Disconnect"), state.is_pending("twitch-disconnect"))
+                    .key(search.target("Disconnect", ""))
                     .on_press(|s: &mut Ui| {
                         s.dispatch("twitch-disconnect", Command::TwitchDisconnect);
                     }),
@@ -550,7 +531,7 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
     out
 }
 
-fn llm_card(state: &Ui, pal: &Pal) -> El {
+fn llm_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
     let integrations = &state.snapshot.integrations;
     let llm = &integrations.llm;
     let server = &integrations.server;
@@ -566,35 +547,40 @@ fn llm_card(state: &Ui, pal: &Pal) -> El {
     );
     out = out.child(key_value(pal, tr("Provider"), "MiniMax"));
     out = out.child(key_value(pal, tr("Model"), &llm.model));
-    out = out.child(
-        row()
-            .w_full()
-            .min_w(0.0)
-            .gap(8.0)
-            .items_center()
-            .flex_wrap()
-            .child(text(tr("Mode")).font(UI).color(pal.text))
-            .child(el().grow(1.0))
-            .child(
-                row()
-                    .gap(4.0)
-                    .flex_wrap()
-                    .child(
-                        vendor_chip(pal, KEY_LLM_MODE, &llm.mode, "managed", tr("Managed"))
-                            .test_id("llm-mode-managed"),
-                    )
-                    .child(
-                        vendor_chip(
-                            pal,
-                            KEY_LLM_MODE,
-                            &llm.mode,
-                            "byok",
-                            tr("Direct MiniMax key"),
+    out =
+        out.child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(8.0)
+                .items_center()
+                .flex_wrap()
+                .child(text(tr("Mode")).font(UI).color(pal.text))
+                .child(el().grow(1.0))
+                .child(
+                    row()
+                        .gap(4.0)
+                        .flex_wrap()
+                        .child(
+                            vendor_chip(pal, KEY_LLM_MODE, &llm.mode, "managed", tr("Managed"))
+                                .test_id("llm-mode-managed")
+                                .key(search.target(
+                                    "Mode",
+                                    "managed direct MiniMax key provider model API",
+                                )),
                         )
-                        .test_id("llm-mode-byok"),
-                    ),
-            ),
-    );
+                        .child(
+                            vendor_chip(
+                                pal,
+                                KEY_LLM_MODE,
+                                &llm.mode,
+                                "byok",
+                                tr("Direct MiniMax key"),
+                            )
+                            .test_id("llm-mode-byok"),
+                        ),
+                ),
+        );
     if managed {
         out = out.child(
             row()
@@ -633,6 +619,8 @@ fn llm_card(state: &Ui, pal: &Pal) -> El {
                 field(pal, state.input("llm.key"), tr("your MiniMax API key"))
                     .secure()
                     .test_id("secure-field")
+                    .key(search.target("MiniMax API key", "save"))
+                    .label(tr("MiniMax API key"))
                     .on_edit(|s: &mut Ui| s.input_mut("llm.key")),
             ),
     );
@@ -679,7 +667,7 @@ fn llm_card(state: &Ui, pal: &Pal) -> El {
     out
 }
 
-fn server_account_card(state: &Ui, pal: &Pal) -> El {
+fn server_account_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
     let server = &state.snapshot.integrations.server;
     let self_hosted = server.mode == crate::integrations::SERVER_MODE_SELF_HOSTED;
     let mut out = titled_card(
@@ -702,13 +690,16 @@ fn server_account_card(state: &Ui, pal: &Pal) -> El {
                 row()
                     .gap(4.0)
                     .flex_wrap()
-                    .child(vendor_chip(
-                        pal,
-                        KEY_SERVER_MODE,
-                        &server.mode,
-                        crate::integrations::SERVER_MODE_MANAGED,
-                        tr("Managed"),
-                    ))
+                    .child(
+                        vendor_chip(
+                            pal,
+                            KEY_SERVER_MODE,
+                            &server.mode,
+                            crate::integrations::SERVER_MODE_MANAGED,
+                            tr("Managed"),
+                        )
+                        .key(search.target("Server account", "mode managed self-hosted")),
+                    )
                     .child(vendor_chip(
                         pal,
                         KEY_SERVER_MODE,
@@ -730,6 +721,8 @@ fn server_account_card(state: &Ui, pal: &Pal) -> El {
                         state.input("server.url"),
                         "https://goofs.example or http://127.0.0.1:8787",
                     )
+                    .key(search.target("Server URL", ""))
+                    .label(tr("Server URL"))
                     .on_edit(|s: &mut Ui| s.input_mut("server.url")),
                 ),
         );
@@ -802,21 +795,27 @@ fn server_account_card(state: &Ui, pal: &Pal) -> El {
     }
     actions = actions
         .child(
-            neutral_button_state(pal, tr("Sign in"), state.is_pending("server-sign-in")).on_press(
+            neutral_button_state(pal, tr("Sign in"), state.is_pending("server-sign-in"))
+                .key(search.target("Sign in", ""))
+                .on_press(
                 |s: &mut Ui| {
                     s.dispatch("server-sign-in", Command::ServerSignIn);
                 },
             ),
         )
         .child(
-            neutral_button_state(pal, tr("Refresh"), state.is_pending("server-refresh")).on_press(
+            neutral_button_state(pal, tr("Refresh"), state.is_pending("server-refresh"))
+                .key(search.target("Refresh", ""))
+                .on_press(
                 |s: &mut Ui| {
                     s.dispatch("server-refresh", Command::ServerRefresh);
                 },
             ),
         )
         .child(
-            neutral_button_state(pal, tr("Sign out"), state.is_pending("server-sign-out")).on_press(
+            neutral_button_state(pal, tr("Sign out"), state.is_pending("server-sign-out"))
+                .key(search.target("Sign out", ""))
+                .on_press(
                 |s: &mut Ui| {
                     s.open_confirm(
                         tr("Sign out of the server account?"),
@@ -832,19 +831,21 @@ fn server_account_card(state: &Ui, pal: &Pal) -> El {
     out
 }
 
-fn library_sync_card(state: &Ui, pal: &Pal) -> El {
+fn library_sync_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
     let mut out = titled_card(
         pal,
         tr("Library sync"),
         Some(tr("Signed curated artifacts cached from the server")),
     );
-    out = out.child(row().w_full().min_w(0.0).gap(8.0).flex_wrap().child(
-        neutral_button_state(pal, tr("Sync library"), state.is_pending("library-sync")).on_press(
-            |s: &mut Ui| {
-                s.dispatch("library-sync", Command::LibrarySync);
-            },
+    out = out.child(
+        row().w_full().min_w(0.0).gap(8.0).flex_wrap().child(
+            neutral_button_state(pal, tr("Sync library"), state.is_pending("library-sync"))
+                .key(search.target("Library sync", "sync library"))
+                .on_press(|s: &mut Ui| {
+                    s.dispatch("library-sync", Command::LibrarySync);
+                }),
         ),
-    ));
+    );
     if state.snapshot.curated.is_empty() {
         out = out.child(status_dot(
             pal,
@@ -891,7 +892,7 @@ fn updates_card(state: &Ui, pal: &Pal) -> El {
     out
 }
 
-fn extensions_card(state: &Ui, pal: &Pal) -> El {
+fn extensions_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
     let extensions = &state.snapshot.extensions;
     let mut out = titled_card(
         pal,
@@ -913,6 +914,8 @@ fn extensions_card(state: &Ui, pal: &Pal) -> El {
                 )
                 .grow(1.0)
                 .min_w(0.0)
+                .key(search.target("Install pack", "path"))
+                .label(tr("Install pack"))
                 .on_edit(|s: &mut Ui| s.input_mut("extensions.path")),
             )
             .child(
@@ -1023,7 +1026,7 @@ fn extensions_card(state: &Ui, pal: &Pal) -> El {
     out
 }
 
-fn service_card(state: &Ui, pal: &Pal) -> El {
+fn service_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
     let service = &state.snapshot.integrations.service;
     let mut out = titled_card(
         pal,
@@ -1076,8 +1079,9 @@ fn service_card(state: &Ui, pal: &Pal) -> El {
     );
     let mut buttons = row().w_full().min_w(0.0).gap(8.0).flex_wrap();
     buttons = buttons.child(
-        neutral_button_state(pal, tr("Issue pairing code"), state.is_pending(&pair_key)).on_press(
-            move |s: &mut Ui| {
+        neutral_button_state(pal, tr("Issue pairing code"), state.is_pending(&pair_key))
+            .key(search.target("Issue pairing code", "overlay"))
+            .on_press(move |s: &mut Ui| {
                 let key = format!(
                     "pair:{}",
                     pair_instance
@@ -1090,14 +1094,15 @@ fn service_card(state: &Ui, pal: &Pal) -> El {
                         instance_id: pair_instance.clone(),
                     },
                 );
-            },
-        ),
+            }),
     );
     if let Some(instance) = rotate_instance {
         let rotate_key = format!("rotate-instance:{instance}");
         let pending = state.is_pending(&rotate_key);
         buttons = buttons.child(
-            neutral_button_state(pal, tr("Rotate instance key"), pending).on_press(
+            neutral_button_state(pal, tr("Rotate instance key"), pending)
+                .key(search.target("Rotate instance key", ""))
+                .on_press(
                 move |s: &mut Ui| {
                     s.open_confirm(
                         tr("Rotate the instance key?"),
@@ -1118,6 +1123,7 @@ fn service_card(state: &Ui, pal: &Pal) -> El {
             tr("Rotate install key"),
             state.is_pending("rotate-install"),
         )
+        .key(search.target("Rotate install key", ""))
         .on_press(|s: &mut Ui| {
             s.open_confirm(
                 tr("Rotate the install key?"),
@@ -1132,7 +1138,7 @@ fn service_card(state: &Ui, pal: &Pal) -> El {
     out
 }
 
-fn obs_card(state: &Ui, pal: &Pal) -> El {
+fn obs_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
     let obs = &state.snapshot.integrations.obs;
     let mut out = titled_card(pal, "OBS", None);
     out = out.child(
@@ -1175,6 +1181,8 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
             .child(text(tr("Address")).font(UI_SMALL).color(pal.text_muted))
             .child(
                 crate::rune_ui::widgets::field(pal, state.input("obs.url"), "ws://127.0.0.1:4455")
+                    .key(search.target("Address", "websocket url manual connection"))
+                    .label(tr("Address"))
                     .on_edit(|s: &mut Ui| s.input_mut("obs.url")),
             ),
     );
@@ -1191,6 +1199,8 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
                 )
                 .secure()
                 .test_id("secure-field")
+                .key(search.target("Password", "websocket manual connection"))
+                .label(tr("Password"))
                 .on_edit(|s: &mut Ui| s.input_mut("obs.password")),
             ),
     );
@@ -1207,7 +1217,10 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
                 row()
                     .gap(4.0)
                     .flex_wrap()
-                    .child(write_mode_chip(state, pal, "read_only"))
+                    .child(
+                        write_mode_chip(state, pal, "read_only")
+                            .key(search.target("Write mode", "read only confirm live")),
+                    )
                     .child(write_mode_chip(state, pal, "confirm"))
                     .child(write_mode_chip(state, pal, "live")),
             ),
@@ -1289,8 +1302,9 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
             .gap(8.0)
             .flex_wrap()
             .child(
-                neutral_button_state(pal, tr("Connect"), state.is_pending("obs-connect")).on_press(
-                    |s: &mut Ui| {
+                neutral_button_state(pal, tr("Connect"), state.is_pending("obs-connect"))
+                    .key(search.target("Connect", ""))
+                    .on_press(|s: &mut Ui| {
                         let url = s.input_text("obs.url");
                         let password = s.input_text("obs.password");
                         let write_mode = s.snapshot.integrations.obs.write_mode.clone();
@@ -1307,18 +1321,18 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
                             },
                             write_mode,
                         });
-                    },
-                ),
+                    }),
             )
             .child(
-                neutral_button_state(pal, tr("Probe"), state.is_pending("obs-probe")).on_press(
-                    |s: &mut Ui| {
+                neutral_button_state(pal, tr("Probe"), state.is_pending("obs-probe"))
+                    .key(search.target("Probe", ""))
+                    .on_press(|s: &mut Ui| {
                         s.dispatch("obs-probe", Command::ObsRefresh);
-                    },
-                ),
+                    }),
             )
             .child(
                 neutral_button_state(pal, tr("Reset OBS state"), state.is_pending("obs-reset"))
+                    .key(search.target("Reset OBS state", ""))
                     .on_press(|s: &mut Ui| {
                         s.dispatch("obs-reset", Command::ObsReset);
                     }),
@@ -1399,15 +1413,7 @@ fn vendor_chip(pal: &Pal, key: &str, current: &str, value: &str, label: &str) ->
         })
 }
 
-fn tts_settings_card(state: &Ui, pal: &Pal) -> El {
-    if state.tts_catalog_open {
-        tts_catalog_card(state, pal)
-    } else {
-        tts_card(state, pal)
-    }
-}
-
-fn tts_card(state: &Ui, pal: &Pal) -> El {
+fn tts_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
     let integrations = &state.snapshot.integrations;
     let tts = &integrations.tts;
     let local = &integrations.tts_local;
@@ -1443,11 +1449,14 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
                 col()
                     .gap(2.0)
                     .min_w(0.0)
+                    .shrink()
                     .child(text(tr("Current engine")).font(UI_MED).color(pal.text))
                     .child(
                         text(tr(
                             "Goofs ask the host to speak and the host uses this engine.",
                         ))
+                        .w_full()
+                        .wrap()
                         .font(UI_SMALL)
                         .color(pal.text_muted),
                     ),
@@ -1455,13 +1464,10 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
             .child(el().grow(1.0))
             .child(status_dot(pal, &status, tone)),
     );
-    let mut modes = row().gap(4.0).flex_wrap().child(vendor_chip(
-        pal,
-        KEY_TTS_MODE,
-        mode,
-        "local",
-        tr("Local"),
-    ));
+    let mut modes = row().gap(4.0).flex_wrap().child(
+        vendor_chip(pal, KEY_TTS_MODE, mode, "local", tr("Local"))
+            .key(search.target("Mode", "engine local managed api key voice speech")),
+    );
     if tts::managed_supported() {
         modes = modes.child(vendor_chip(
             pal,
@@ -1523,13 +1529,16 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
                     row()
                         .gap(4.0)
                         .flex_wrap()
-                        .child(vendor_chip(
-                            pal,
-                            KEY_TTS_VENDOR,
-                            &tts.vendor,
-                            "elevenlabs",
-                            "ElevenLabs",
-                        ))
+                        .child(
+                            vendor_chip(
+                                pal,
+                                KEY_TTS_VENDOR,
+                                &tts.vendor,
+                                "elevenlabs",
+                                "ElevenLabs",
+                            )
+                            .key(search.target("Vendor", "speech provider")),
+                        )
                         .child(vendor_chip(
                             pal,
                             KEY_TTS_VENDOR,
@@ -1552,6 +1561,8 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
                     )
                     .secure()
                     .test_id("secure-field")
+                    .key(search.target("API key", "speech save"))
+                    .label(tr("API key"))
                     .on_edit(|s: &mut Ui| s.input_mut("tts.key")),
                 ),
         );
@@ -1607,21 +1618,18 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
         );
     } else if setup == Setup::SignIn {
         out = out.child(
-            text(tr(
-                "Sign in from the AI service page to use the managed gateway.",
-            ))
-            .font(UI_SMALL)
-            .color(pal.text_muted)
-            .w_full()
-            .min_w(0.0)
-            .wrap(),
+            text(tr("Sign in under AI service to use the managed gateway."))
+                .font(UI_SMALL)
+                .color(pal.text_muted)
+                .w_full()
+                .min_w(0.0)
+                .wrap(),
         );
-        out = out.child(
-            row().w_full().min_w(0.0).gap(8.0).flex_wrap().child(
-                neutral_button(pal, tr("Open AI service"))
-                    .on_press(|s: &mut Ui| s.goto_settings(SettingsPage::Models)),
-            ),
-        );
+        out = out.child(row().w_full().min_w(0.0).gap(8.0).flex_wrap().child(
+            neutral_button(pal, tr("Open AI service")).on_press(|s: &mut Ui, tx: &mut rune::Tx| {
+                s.goto_settings(SettingsPage::Models, tx)
+            }),
+        ));
     }
     out = out.child(divider(pal));
     out = out.child(
@@ -1652,7 +1660,11 @@ fn tts_card(state: &Ui, pal: &Pal) -> El {
             )
             .child(
                 neutral_button(pal, tr("Install new TTS"))
-                    .on_press(|s: &mut Ui| s.open_tts_catalog()),
+                    .key(search.target("Install new TTS", "download local voices model catalog голос"))
+                    .on_press(|s: &mut Ui, tx: &mut rune::Tx| {
+                        s.open_tts_catalog();
+                        tx.scroll_key_to(SettingsPage::Tts.anchor(), 0.);
+                    }),
             ),
     );
     out
@@ -1676,9 +1688,12 @@ fn tts_catalog_card(state: &Ui, pal: &Pal) -> El {
             .gap(8.0)
             .items_center()
             .flex_wrap()
-            .child(
-                neutral_button(pal, tr("Back to TTS")).on_press(|s: &mut Ui| s.close_tts_catalog()),
-            )
+            .child(neutral_button(pal, tr("Back to TTS")).on_press(
+                |s: &mut Ui, tx: &mut rune::Tx| {
+                    s.close_tts_catalog();
+                    tx.scroll_key_to(SettingsPage::Tts.anchor(), 0.);
+                },
+            ))
             .child(el().grow(1.0))
             .child(status_dot(
                 pal,

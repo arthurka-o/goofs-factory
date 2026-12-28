@@ -26,7 +26,7 @@ pub fn copy_code(pal: &Pal, code: &str, copied: bool) -> El {
 pub use super::surface::{Glyph, glyph};
 
 impl Glyph {
-    /// The icon that fits a navigation row, button or palette command label.
+    /// The icon that fits a button or palette command label.
     pub fn for_label(label: &str) -> Option<Self> {
         const ICONS: &[(Glyph, &[&str])] = &[
             (Glyph::Home, &["Home", "Go to Home"]),
@@ -319,54 +319,6 @@ pub fn empty(pal: &Pal, message: &str) -> El {
 /// A hairline between two groups.
 pub fn divider(pal: &Pal) -> El {
     hairline(pal.border_muted)
-}
-
-/// A row of the navigation: 28 points high, radius 6.
-pub fn nav_row(
-    pal: &Pal,
-    label: &str,
-    selected: bool,
-    hint: Option<&str>,
-    trailing: Option<(&str, Tone)>,
-) -> El {
-    let icon = Glyph::for_label(label);
-    let mut out = row()
-        .w_full()
-        .min_w(0.0)
-        .h(ROW_H)
-        .px(8.0)
-        .gap(8.0)
-        .items_center()
-        .radius(ROW_RADIUS);
-    if let Some(name) = icon {
-        out = out.child(glyph(
-            name,
-            16.0,
-            if selected { pal.text } else { pal.text_muted },
-        ));
-    }
-    out = out
-        .child(
-            text(label)
-                .font(if selected { UI_MED } else { UI })
-                .color(if selected { pal.text } else { pal.text_muted })
-                .shrink()
-                .min_w(0.0)
-                .truncate(),
-        )
-        .child(el().grow(1.0));
-    if let Some((label, tone)) = trailing {
-        out = out.child(badge(pal, label, tone));
-    }
-    if let Some(hint) = hint {
-        out = out.child(keycap(pal, hint));
-    }
-    if selected {
-        out = out.fill(pal.layer2).checked(true);
-    }
-    out.hover(pal.hover)
-        .press(pal.pressed)
-        .clickable(pal, label)
 }
 
 /// A key hint, as the shortcuts of the palette.

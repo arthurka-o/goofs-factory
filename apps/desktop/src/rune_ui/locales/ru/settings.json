@@ -1,4 +1,7 @@
 {
+  "Twitch & AI service": "Twitch и ИИ-сервис",
+  "Search settings": "Поиск настроек",
+  "No matching settings": "Настройки не найдены",
   "What’s new": "Что нового",
   "New feature": "Новое",
   "Improved": "Улучшено",
@@ -229,7 +232,7 @@
   "Server URL": "URL сервера",
   "Sign in": "Войти",
   "Sign in for Managed AI, managed TTS and the curated library": "Войдите, чтобы использовать управляемый ИИ, управляемый TTS и отобранную библиотеку",
-  "Sign in from the AI service page to use the managed gateway.": "Войдите на странице сервиса ИИ, чтобы использовать управляемый шлюз.",
+  "Sign in under AI service to use the managed gateway.": "Войдите в разделе «ИИ-сервис», чтобы использовать управляемый шлюз.",
   "Sign in through your browser to connect. A new email creates the account.": "Войдите через браузер, чтобы подключиться. Новый адрес почты создаст аккаунт.",
   "Sign in to your server account below to use the managed gateway": "Войдите в аккаунт сервера ниже, чтобы использовать управляемый шлюз",
   "Sign out": "Выйти",

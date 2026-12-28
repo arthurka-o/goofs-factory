@@ -442,13 +442,6 @@ export default async function run() {
     await desktop.rpc("ui.key", { key: "Escape" });
     await waitSnapshot((snap) => snap.palette === false ? snap : null, "instance action palette closes without running");
 
-    const settings = await key("cmd+,");
-    assert(settings.screen === "Settings" && settings.settingsPage === "General", "mod+, opens Settings");
-    const connections = await clickWait("key:integrations-toggle", s => dialog(s, "Connections"), "Settings shows connections");
-    await guardDialog(connections, "Connections");
-    await clickWait("role:button:Twitch settings", s => s.settingsPage === "Twitch" && !dialog(s, "Connections") &&
-      s.texts.includes("Channel"), "Connections links to the Twitch settings");
-
     const openSettings = async (page) => {
       await desktop.rpc("ui.key", { key: "cmd+p" });
       await waitSnapshot((snap) => snap.palette === true ? snap : null, "palette opens for " + page);
@@ -458,6 +451,16 @@ export default async function run() {
       await desktop.rpc("ui.key", { key: "Enter" });
       return waitSnapshot((snap) => snap.screen === "Settings" && snap.settingsPage === page && snap.palette === false ? snap : null, "Settings page " + page);
     };
+    const last = await openSettings("Workspace");
+    assert(last.elements.some(e => e.key === "settings-Workspace" && e.visible[3] > 400), "direct navigation reaches the last section on first open");
+    await clickWait("role:button:Home", s => s.screen === "Dashboard", "leave Settings");
+    const settings = await key("cmd+,");
+    assert(settings.screen === "Settings" && settings.settingsPage === "General", "mod+, opens Settings");
+    const connections = await clickWait("key:integrations-toggle", s => dialog(s, "Connections"), "Settings shows connections");
+    await guardDialog(connections, "Connections");
+    await clickWait("role:button:Twitch settings", s => s.settingsPage === "Twitch" && !dialog(s, "Connections") &&
+      s.texts.includes("Channel"), "Connections links to the Twitch settings");
+
     const settingsPages = [
       ["General", "Version"],
       ["Appearance", "Theme"],
@@ -474,11 +477,39 @@ export default async function run() {
     for (const [page, snippet] of settingsPages) {
       const view = await openSettings(page);
       assert(view.texts.join("\n").includes(snippet), "Settings renders the " + page + " page");
+      const top = view.elements.find(e => e.key === "settings-content").rect[1];
+      const anchor = button(view, page).key.replace("nav-", "settings-");
+      const section = view.elements.find(e => e.key === anchor);
+      assert(section && Math.abs(section.rect[1] - top) < 2, page + " is aligned with the top of the scroll area");
       assertA11y(view, "Settings " + page);
     }
+    const search = async value => {
+      await desktop.rpc("ui.click", { target: "key:settings.search" });
+      return desktop.rpc("ui.setInput", { key: "settings.search", value });
+    };
+    const matches = await search("OBS address");
+    assert(button(matches, "OBS: Address") && !button(matches, "OBS: Password"), "search matches section and control together");
+    await key("Enter");
+    const address = await waitSnapshot(s => s.settingsPage === "OBS" && s.focusedKey === "setting-Obs-Address", "Enter focuses the OBS address");
+    const field = address.elements.find(e => e.key === address.focusedKey);
+    assert(field.visible[3] === field.rect[3], "the found field is fully visible");
+    const empty = await search("unmatched setting 555");
+    assert(empty.texts.includes("No matching settings"), "empty results explain what happened");
+    await key("Escape");
+    await clickWait("role:button:General", s => s.settingsPage === "General", "section rail jumps to General");
+    // Clicking an offscreen field wheels the document into view without using the rail.
+    await clickWait("key:setting-Obs-Address", s => s.settingsPage !== "General" && s.focusedKey === "setting-Obs-Address", "the rail follows scrolling");
+    await desktop.rpc("ui.resize", { width: 480, height: 700 });
+    await search("theme");
+    const compactJump = await clickWait("role:button:Appearance: Theme", s => s.settingsPage === "Appearance", "compact search jumps to Theme");
+    assert(compactJump.elements.some(e => e.key === "setting-Appearance-Theme" && e.visible[3] > 0), "compact search exposes the control");
+    await desktop.rpc("ui.resize", { width: 1280, height: 800 });
     await openSettings("General");
     const russian = await clickWait("Русский", s => s.texts.includes("Язык"), "switch to Russian");
     assertA11y(russian, "Russian settings");
+    const localized = await search("тема");
+    assert(button(localized, "Внешний вид: Тема"), "search matches translated control names");
+    await key("Escape");
     assert(russian.elements.some(e => e.role === "button" && e.name === "Главная"), "navigation has Russian accessible names");
     const workspace = await clickWait("role:button:Рабочая область", s => s.texts.includes("тест") && s.texts.includes("Рабочая область") &&
       s.texts.includes("Тестовый режим использует файловое хранилище и фиктивных поставщиков"), "Russian workspace mode");
@@ -501,7 +532,7 @@ export default async function run() {
     await clickWait("English", s => s.texts.includes("Language"), "restore English");
     const updatesPage = await openSettings("Library & Updates");
     assert(updatesPage.texts.includes("Updates") && updatesPage.texts.includes("Automatic updates are off for this build.") && !updatesPage.texts.includes("Check updates") && !updatesPage.updateReady, "development builds keep library sync separate from release updates");
-    assert(!updatesPage.texts.includes("Language model"), "Settings renders only one page at a time");
+    assert(updatesPage.texts.includes("Language") && updatesPage.texts.includes("Write mode"), "Settings keeps other sections on the same page");
     const ttsPage = await openSettings("TTS");
     assert(ttsPage.texts.includes("Install new TTS") && ttsPage.texts.includes("Managed"), "TTS settings expose the engine modes and the catalog action");
     const ttsCatalog = await clickWait("Install new TTS", (snap) => snap.ttsCatalogOpen === true ? snap : null, "TTS catalog opens");

@@ -263,11 +263,11 @@ pub(super) fn setting(
                     .wrap(),
                 )
                 .child(
-                    row().child(
-                        secondary(p, tr("Install voices"), None).on_press(|s: &mut Ui| {
-                            s.goto_settings(crate::rune_ui::SettingsPage::Tts)
-                        }),
-                    ),
+                    row().child(secondary(p, tr("Install voices"), None).on_press(
+                        |s: &mut Ui, tx: &mut rune::Tx| {
+                            s.goto_settings(crate::rune_ui::SettingsPage::Tts, tx)
+                        },
+                    )),
                 );
         }
         group = group.child(
