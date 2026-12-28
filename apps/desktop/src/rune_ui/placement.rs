@@ -100,6 +100,15 @@ pub(super) fn open(s: &mut Ui, instance_id: String) {
     });
     step(s, Step::Scenes);
 }
+pub(super) fn copy_url(s: &mut Ui, tx: &mut rune::Tx, id: &str, url: &str) {
+    tx.copy(url.to_owned());
+    s.send(Command::Placement {
+        instance_id: id.to_owned(),
+        action: Step::CopiedUrl,
+        request: None,
+    });
+}
+
 pub(super) fn stop(s: &mut Ui, id: String) {
     s.dispatch(
         format!("placement:{id}:Stop"),
@@ -163,7 +172,7 @@ pub(super) fn reply(s: &mut Ui, request: uuid::Uuid, view: PlacementView, error:
     };
     p.waiting = None;
     p.adding = false;
-    if view.following {
+    if view.following() {
         close(s);
         return;
     }

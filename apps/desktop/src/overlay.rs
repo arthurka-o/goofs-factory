@@ -284,6 +284,15 @@ impl std::fmt::Debug for OverlayBus {
 }
 
 impl OverlayBus {
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn has_listener(&self, instance: &str) -> bool {
+        self.channels
+            .lock()
+            .expect("overlay bus mutex poisoned")
+            .get(instance)
+            .is_some_and(|sender| sender.receiver_count() > 0)
+    }
+
     /// Subscribes to the events of one instance.
     pub fn subscribe(&self, instance: &str) -> broadcast::Receiver<OverlayEvent> {
         let mut channels = self.channels.lock().expect("overlay bus mutex poisoned");

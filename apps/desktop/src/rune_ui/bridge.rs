@@ -16,7 +16,7 @@ use crate::core::AppState;
 use crate::creation::contract::ContractItemStatus;
 use crate::creation::jobs::{CreationJob, CreationMode, JobStage};
 use crate::creation::service::{StartCreationRequest, StartRevisionRequest};
-use crate::desktop::placement::PlacementAction;
+use crate::desktop::placement::{PlacementAction, PlacementState};
 use crate::goofs::manifest::{GoofOrigin, GoofRecord};
 use crate::goofs::workspace::Workspace;
 use crate::instances::rehearsal::{Action, Rehearsal};
@@ -757,7 +757,14 @@ impl Worker {
                     &boot.disabled_triggers,
                 );
             }
-            instance.placement = self.state.services().obs.placement_view(&instance.id);
+            let services = self.state.services();
+            instance.placement = services.obs.placement_view(&instance.id);
+            // A browser may be OBS or a standalone tab. Only a confirmed placement identifies a scene.
+            if matches!(instance.placement.state, PlacementState::Unplaced)
+                && services.bus.has_listener(&instance.id)
+            {
+                instance.placement.state = PlacementState::Unverified(None);
+            }
         }
 
         snapshot

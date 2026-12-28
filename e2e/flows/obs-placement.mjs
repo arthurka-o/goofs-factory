@@ -2,6 +2,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { repoRoot, startDesktop } from "../lib/desktop.mjs";
+import { WsClient } from "../lib/ws.mjs";
 import { startFakeObs, startFakeTwitch } from "../lib/fake-services.mjs";
 import { assert, assertEqual, assertFieldCentered, expectRpcError, freePort, waitFor } from "../lib/util.mjs";
 
@@ -127,8 +128,13 @@ export default async function run() {
       const snap = await screen(s => button(s, name), "pick " + name);
       await desktop.rpc("ui.click", {target: "path:" + snap.elements.find(e => e.role === "button" && e.name === name).path});
     };
-    const choose = async () => {
-      await click("Place overlay");
+    const reviewScene = async () => {
+      const unverified = await screen(s => s.texts.includes("Check scene in OBS") && button(s, "Overlay setup"), "unverified source");
+      assert(!button(unverified, "Place overlay"), "check for the existing source before offering another");
+      await click("Overlay setup");
+    };
+    const choose = async (action = "Place overlay") => {
+      await click(action);
       await click("Scene");
       await screen(s => s.texts.includes("Whole scene · 1920 × 1080 px") && button(s, "Add to OBS"), "scene defaults to full canvas");
       await click("Match a source");
@@ -143,6 +149,16 @@ export default async function run() {
       "a running overlay goof can connect to OBS separately");
     assert(!button(studio, "Add to OBS"), "a preview is required before placement");
     assert(!(await desktop.rpc("obs.status")).online, "Studio started before OBS");
+    const html = await (await fetch(overlayUrl)).text();
+    const boot = JSON.parse(html.match(/id="goofs-overlay-config">([^<]+)<\/script>/)[1]);
+    const listener = await WsClient.connect(boot.wsUrl, 5000);
+    try {
+      await screen(s => s.texts.includes("Check scene in OBS") && !button(s, "Place overlay") &&
+        !button(s, "Stop following"), "a connected browser alone cannot confirm a scene");
+    } finally {
+      listener.close();
+    }
+    await screen(s => button(s, "Place overlay"), "a closed browser is no longer evidence of manual setup");
     obs = await startObs();
     const online = async () => (await desktop.rpc("obs.status")).online;
     await until(online, "connect automatically when OBS starts independently");
@@ -169,11 +185,16 @@ export default async function run() {
     await click("Add to OBS");
     await screen(s => JSON.stringify(s).includes("OBS is read-only"), "explain read-only refusal");
     assertEqual(writes().length, 0, "read-only mode blocks the explicit action");
+    await click("Cancel");
+    await screen(s => s.texts.includes("Couldn’t add overlay") && s.texts.some(t => t.includes("OBS is read-only")) &&
+      button(s, "Try again"), "the failed addition stays actionable outside the picker");
     await mode("Confirm");
-    await screen(s => !s.pending.some(key => key.startsWith("placement:")), "the refused action unlocks");
+    await choose("Try again");
+    assertEqual(writes().length, 0, "retry waits for confirmation");
     await click("Add to OBS");
     const following = () => screen(s => button(s, "Stop following"), "tracking active");
-    await following();
+    const placed = await following();
+    assert(placed.texts.includes("Placed in Scene") && !placed.texts.includes("Couldn’t add overlay"), "confirmed scene replaces the failure");
     const [create] = writes();
     assertEqual(create.requestType, "CreateInput", "placement creates the input first");
     assertEqual(create.data.sceneName, "Scene", "only the selected scene is changed");
@@ -207,6 +228,7 @@ export default async function run() {
     obs.updateSceneItem("Scene", 1, {sceneItemEnabled:true}, {positionX: 800});
     await new Promise(resolve => setTimeout(resolve, 2600));
     assertEqual(writes().length, stoppedAt, "no updates after stopping");
+    await reviewScene();
     await choose();
     await click("Add to OBS");
     await following();
@@ -216,6 +238,7 @@ export default async function run() {
     await until(() => !browser.sceneItemEnabled, "hide if OBS reuses the camera item ID");
     await screen(s => !button(s, "Stop following") && !button(s, "Add to OBS"), "discard the removed camera preview");
     const beforeRetry = writes().length;
+    await reviewScene();
     await choose();
     obs.updateSceneItem("Scene", 1, {}, { positionX: 900 });
     await click("Add to OBS");
@@ -242,6 +265,7 @@ export default async function run() {
     await until(() => rect()[2] === 1920, "follow canvas resize");
     assertEqual(browser.sceneItemIndex, 2, "above all sources");
     await click("Stop following");
+    await reviewScene();
     await click("Place overlay");
     const search = async value => desktop.rpc("ui.setInput", {key:"placement.search", value});
     await screen(s => button(s, "Scene"), "scene list");
@@ -283,9 +307,34 @@ export default async function run() {
     await desktop.rpc("ui.stop");
     await desktop.rpc("instances.stop", { instanceId: "placement-meter" });
 
+    const noGraphics = (goofId) => {
+      const dir = join(profile, "workspace", "goofs", goofId);
+      cpSync(join(repoRoot, "e2e", "fixtures", goofId), dir, { recursive: true });
+      writeFileSync(join(dir, "view.tsx"), "export default function View() { return null; }\n");
+      return dir;
+    };
+    for (const id of ["tts-audio", "sub-goal-tracker"]) {
+      noGraphics(id);
+      assert((await desktop.rpc("goofs.validate", { goofId: id })).ok, id + " validates without graphics");
+      await desktop.rpc("instances.create", { goofId: id, id, name: "Sound only" });
+      await desktop.rpc("instances.start", { instanceId: id });
+      await desktop.rpc("ui.start");
+      await click("Sound only");
+      await screen(s => button(s, "Place overlay") && s.texts.includes("Viewers hear this goof through an OBS Browser Source."), id + " needs a source");
+      await click("Live options");
+      await click("Set up OBS manually");
+      await click("Copy URL");
+      await reviewScene();
+      await click("Place overlay");
+      await click("Scene");
+      await screen(s => button(s, "Add to OBS"), id + " has automatic placement too");
+      await click("Cancel");
+      await desktop.rpc("ui.stop");
+      await desktop.rpc("instances.stop", { instanceId: id });
+    }
+
     const goofId = "chat-identity";
-    const chatDir = join(profile, "workspace", "goofs", goofId);
-    cpSync(join(repoRoot, "e2e", "fixtures", goofId), chatDir, { recursive: true });
+    const chatDir = noGraphics(goofId);
     const scenario = join(chatDir, "logic.test.ts");
     writeFileSync(scenario, readFileSync(scenario, "utf8").replace('"hello"', '"private-example"'));
     assert((await desktop.rpc("goofs.validate", { goofId })).ok, "chat without an explicit read grant validates");
@@ -294,9 +343,15 @@ export default async function run() {
     await desktop.rpc("ui.start");
     await click("Automatic chat");
     const automatic = await screen(s => s.focus.instanceId === "automatic-chat" && s.texts.includes("Live controls"), "chat-only goof");
+    assert(!button(automatic, "Place overlay") && !automatic.texts.includes("OBS overlay"), "chat alone uses no Browser Source");
     assert(button(automatic, "Reconnect Twitch") && !automatic.texts.includes("Ready for Twitch inputs.") &&
       !automatic.texts.some(t => t.includes("Manual only")), "chat still needs permission and there are no manual controls to promise");
     assert(!automatic.texts.some(t => t.includes("private-example")), "a hidden example still needs chat access");
+    await click("Live options");
+    const chatOptions = await screen(s => button(s, "Permissions"), "chat-only options");
+    assert(!button(chatOptions, "Set up OBS manually") && !button(chatOptions, "Open overlay in browser"),
+      "chat-only options omit the browser source");
+    await desktop.rpc("ui.key", { key: "Escape" });
     reject = "channel.chat.message";
     const rejected = await authorize("user:read:chat");
     assert(rejected.texts.includes("Check Twitch events") && button(rejected, "Reconnect Twitch") &&
@@ -325,6 +380,8 @@ export default async function run() {
     const points = await authorize("channel:read:redemptions");
     assert(button(points, "Start goof") && button(points, "Reconnect Twitch"), "Channel Points work without chat");
     const defaults = await authorize("channel:read:redemptions", "user:read:chat");
+    assert(defaults.texts.includes("OBS connected") && !defaults.texts.includes("OBS overlay") && !button(defaults, "How to place it"),
+      "before starting, only the connection can be set up");
     assert(defaults.texts.includes("Ready for Twitch inputs.") && !button(defaults, "Reconnect Twitch"),
       "disabled Cheers and unrelated events require no extra access");
     await authorize("bits:read");

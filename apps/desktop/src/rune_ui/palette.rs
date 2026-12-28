@@ -31,7 +31,7 @@ enum Action {
     StartInstance(String, String),
     StopInstance(String),
     OpenOverlay(String),
-    CopyText(String),
+    CopyOverlayUrl(String, String),
     Workspace(Workspace),
     ArmStreamStop(String),
     DisarmStreamStop(String),
@@ -291,9 +291,9 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
                 .keywords("instance start live"),
             );
         }
-        let visual = instance.access.as_ref().is_none_or(|a| a.visual);
         if instance.status == "running" {
-            if visual {
+            let overlay = super::screens::uses_overlay(state, instance);
+            if overlay {
                 entries.push(
                     Entry::new(
                         "Instances",
@@ -307,7 +307,7 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
                     Entry::new(
                         "Instances",
                         message("Copy overlay URL {name}", &[&name]),
-                        Action::CopyText(instance.overlay_url.clone()),
+                        Action::CopyOverlayUrl(instance.id.clone(), instance.overlay_url.clone()),
                     )
                     .detail(tr("Instance · copy the browser source URL"))
                     .keywords("instance overlay url copy browser source"),
@@ -334,8 +334,8 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
                     .keywords("instance stream stop arm obs"),
                 );
             }
-            if visual {
-                let action = if instance.placement.following {
+            if overlay {
+                let action = if instance.placement.following() {
                     PlacementAction::Stop
                 } else {
                     PlacementAction::Scenes
@@ -343,7 +343,7 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
                 entries.push(
                     Entry::new(
                         "Instances",
-                        if instance.placement.following {
+                        if instance.placement.following() {
                             message("Stop OBS placement {name}", &[&name])
                         } else {
                             message("Choose OBS source {name}", &[&name])
@@ -624,7 +624,7 @@ fn run(state: &mut Ui, entry: &Entry, tx: &mut Tx) {
                 },
             );
         }
-        Action::CopyText(text) => tx.copy(text.clone()),
+        Action::CopyOverlayUrl(id, url) => super::placement::copy_url(state, tx, id, url),
         Action::Workspace(workspace) => {
             state.select_workspace(*workspace);
             state.goto(Screen::Studio);

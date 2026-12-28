@@ -16,7 +16,6 @@ pub(crate) enum Sheet {
     Options,
     Defaults,
     Permissions,
-    PlacementHelp,
     Obs,
     Manual,
     Viewer,
@@ -197,7 +196,7 @@ fn options(
         && let Some(i) = i.filter(|i| i.status == "running")
     {
         list = list.child(link(Glyph::Shield, tr("Permissions"), Sheet::Permissions));
-        if live::Requirements::new(g, Some(i)).visual() {
+        if live::Requirements::new(g, Some(i)).uses_overlay() {
             let id = i.id.clone();
             list = list
                 .child(
@@ -269,24 +268,41 @@ fn practice(p: &Pal, r: &View) -> El {
     body(feedback, p.text_muted).min_w(0.).wrap()
 }
 
-fn manual(p: &Pal, i: Option<&InstanceRow>) -> El {
-    let mut out=col().w_full().min_w(0.).gap(12.)
-        .child(body(tr("In OBS, add a Browser Source. Paste the overlay URL, then set the source to 1920 × 1080."),p.text).wrap())
-        .child(small(tr("Keep the overlay URL private."),p.text_muted).wrap());
-    if let Some(i) = i {
-        let url = i.overlay_url.clone();
-        out = out.child(
-            surface::secondary(p, tr("Copy URL"), Some(Glyph::Copy))
-                .disabled(url.is_empty())
-                .on_press(move |s: &mut Ui, tx: &mut rune::Tx| {
-                    tx.copy(url.clone());
-                    dismiss(s)
-                }),
-        );
-    } else {
-        out=out.child(body(tr("After starting the goof, choose Place overlay to add it directly, or open Live options to copy the URL."),p.text).wrap());
+fn manual(p: &Pal, i: &InstanceRow) -> El {
+    let url = i.overlay_url.clone();
+    let id = i.id.clone();
+    let mut out = col().w_full().min_w(0.).gap(12.);
+    if matches!(
+        i.placement.state,
+        crate::desktop::placement::PlacementState::Unverified(_)
+    ) {
+        let instance = id.clone();
+        out = out
+            .child(
+                body(
+                    tr("Keep the existing source if this goof is already in your scene. Otherwise, choose automatic or manual setup."),
+                    p.text,
+                )
+                .wrap(),
+            )
+            .child(row().child(
+                surface::secondary(p, tr("Place overlay"), Some(Glyph::Monitor)).on_press(
+                    move |s: &mut Ui| {
+                        dismiss(s);
+                        placement::open(s, instance.clone());
+                    },
+                ),
+            ))
+            .child(rule(p));
     }
-    out
+    out.child(body(tr("In OBS, add a Browser Source. Paste the overlay URL, then set the source to 1920 × 1080."),p.text).wrap())
+        .child(small(tr("Keep the overlay URL private."),p.text_muted).wrap())
+        .child(surface::secondary(p, tr("Copy URL"), Some(Glyph::Copy))
+            .disabled(url.is_empty())
+            .on_press(move |s: &mut Ui, tx: &mut rune::Tx| {
+                placement::copy_url(s, tx, &id, &url);
+                dismiss(s);
+            }))
 }
 
 fn defaults(p: &Pal) -> El {
@@ -327,12 +343,11 @@ pub(super) fn overlay(root: El, s: &Ui, p: &Pal, l: Layout) -> El {
             };
             (tr("Connect OBS"), content)
         }
-        Some(Sheet::PlacementHelp) => (tr("How to place it"), manual(p, None)),
         Some(Sheet::Permissions) => (tr("Goof permissions"), live::permissions(s, p, g, i)),
         Some(Sheet::Details) if let Some(i) = i => {
             (tr("Event details"), activity::details(s, p, i))
         }
-        Some(Sheet::Manual) if let Some(i) = i => (tr("Set up OBS manually"), manual(p, Some(i))),
+        Some(Sheet::Manual) if let Some(i) = i => (tr("Overlay setup"), manual(p, i)),
         Some(Sheet::PracticeDetails) if let Some(r) = r => {
             (tr("Rehearsal details"), practice(p, r))
         }
