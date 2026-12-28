@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { join } from "node:path";
-const EXPECTED = "ea3b36fa0ac1277c6a35733481398c9e045311f8";
+const EXPECTED = "3354473c1f8902e7069929d76eff42f0daf894c0";
 const revs = new Set();
 function walk(dir) {
   if (!existsSync(dir)) return;

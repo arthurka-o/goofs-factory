@@ -79,6 +79,9 @@ impl Feed for DesktopFeed {
     }
 }
 
+// Platform::check flattens typed transport errors to strings on Linux and Windows.
+pub(super) const UNREACHABLE: &str = "update_feed_unreachable";
+
 struct DesktopTransport(UreqTransport);
 
 impl Transport for DesktopTransport {
@@ -88,7 +91,12 @@ impl Transport for DesktopTransport {
         {
             return Err(TransportError::Policy("Update requires HTTPS".into()));
         }
-        self.0.get(request)
+        match self.0.get(request) {
+            Err(TransportError::Network(_)) if Some(request.url.as_str()) == URL => {
+                Err(TransportError::Network(UNREACHABLE.into()))
+            }
+            result => result,
+        }
     }
 }
 

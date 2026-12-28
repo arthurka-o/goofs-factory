@@ -9,7 +9,7 @@ const fail = (message) => {
   console.error("fence-canary: " + message);
   process.exit(1);
 };
-const RUNE_REV = "ea3b36fa0ac1277c6a35733481398c9e045311f8";
+const RUNE_REV = "3354473c1f8902e7069929d76eff42f0daf894c0";
 
 const catalog = "apps/desktop/src/rune_ui/locales/ru/common.json";
 const cleanFiles = {

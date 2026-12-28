@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { assert, waitFor } from "./lib/util.mjs";
 
@@ -116,7 +117,7 @@ async function exercise() {
     await delay(400);
   };
   const check = async (label, offer, truncate = false) => {
-    next = { manifest: JSON.stringify(offer), truncate };
+    next = { manifest: JSON.stringify(offer), truncate, disconnect: offer === null };
     // Only a completed check enables the next click. Inspect staging before serving its response.
     await waitFor(() => {
       if (serving === next) return true;
@@ -174,6 +175,7 @@ async function exercise() {
       checks++;
       serving = next;
       serving.wasReady = ready();
+      if (serving.disconnect) return req.socket.destroy();
       return res.end(serving.manifest);
     }
     serving.downloaded = true;
@@ -190,7 +192,17 @@ async function exercise() {
     const upgrade = read("beta.json");
     let identity, panel;
     for (const phase of ["busy", "install", "verify"]) {
-      const child = spawn(app, [], { env: { ...env, GOOFS_OBS_RUNNING: phase === "busy" ? "1" : "0" }, stdio: "inherit" });
+      const child = spawn(app, [], {
+        env: { ...env, GOOFS_OBS_RUNNING: phase === "busy" ? "1" : "0" },
+        stdio: ["inherit", "inherit", phase === "busy" ? "pipe" : "inherit"],
+      });
+      let log = "";
+      child.stderr?.setEncoding("utf8").on("data", chunk => {
+        log += chunk;
+        process.stderr.write(chunk);
+      });
+      const failure = reason => waitFor(() => stripVTControlCharacters(log).includes("desktop update failed reason=" + reason),
+        { label: "update failure: " + reason });
       const exit = once(child, "exit");
       await waitFor(() => health(phase === "verify" ? "0.2.12" : "0.2.0"), { timeout: 30000, label: phase + " version" });
       const service = read(profile + "service.json");
@@ -218,10 +230,15 @@ async function exercise() {
         const current = read("current.json");
         const mismatched = structuredClone(upgrade);
         mismatched.release.targets[target].signature = current.release.targets[target].signature;
+        const disconnected = await check("lost connection", null);
+        await failure("Connection");
+        assert(!disconnected.downloaded && !ready(), "a lost connection never reaches the download");
         const older = await check("older release", read("older.json"));
         const other = await check("wrong channel", { ...upgrade, channel: "stable" });
         const invalid = await check("mismatched signature", mismatched);
+        await failure("Check");
         const partial = await check("short transfer", upgrade, true);
+        await failure("Download");
         assert(!older.downloaded && !other.downloaded && !invalid.downloaded, "version, channel and signature checked before download");
         await check("retry", upgrade);
         assert(partial.downloaded, "the incomplete download was attempted");

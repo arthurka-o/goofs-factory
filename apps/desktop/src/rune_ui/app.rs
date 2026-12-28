@@ -629,7 +629,9 @@ fn update_footer(state: &Ui, pal: &Pal) -> El {
         Status::Checking => tr("Checking…"),
         Status::Downloading => tr("Downloading…"),
         Status::Installing => tr("Installing…"),
-        Status::Failed(_) => tr("Retry update"),
+        Status::Installed => tr("Restart required"),
+        Status::Failed(_) if status.can_check() => tr("Retry update"),
+        Status::Failed(_) => tr("Update unavailable"),
         Status::Ready(next) => {
             let action = restart_button(pal, next);
             return col()
@@ -646,7 +648,7 @@ fn update_footer(state: &Ui, pal: &Pal) -> El {
         }
         Status::Idle | Status::Current => tr("Check updates"),
     };
-    let active = matches!(status, Status::Idle | Status::Current | Status::Failed(_));
+    let active = status.can_check();
     let ink = if active {
         pal.text_accent
     } else {
