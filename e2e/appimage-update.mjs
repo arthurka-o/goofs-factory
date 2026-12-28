@@ -1,8 +1,8 @@
 // Manual Linux integration: set APPIMAGETOOL and APPIMAGE_RUNTIME, then run node e2e/appimage-update.mjs.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, createReadStream, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, createReadStream, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
@@ -127,6 +127,44 @@ async function exercise() {
     assert(!serving.wasReady, "no rejected update staged before " + label);
     return serving;
   };
+  const recovery = async () => {
+    const image = "/case/recovery.AppImage";
+    const root = "/case/recovery/goofs-factory-beta/profile/";
+    const dir = root + "updates/beta/";
+    const receipt = dir + "installed-linux.json";
+    cpSync(app, image);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const { dev, ino } = statSync(image);
+    writeFileSync(receipt, JSON.stringify({ dev, ino, version: "0.2.12", sha256: read("beta.json").release.targets[target].sha256 }));
+    writeFileSync("/case/xdg-open", '#!/bin/sh\nprintf "%s" "$1" > /case/opened-url\n', { mode: 0o700 });
+    const child = spawn(image, [], {
+      env: { ...env, XDG_DATA_HOME: "/case/recovery", PATH: "/case:" + env.PATH, GOOFS_OBS_RUNNING: "0" },
+      stdio: "inherit",
+    });
+    await openUpdates();
+    const identity = read(root + "service.json").install_capability;
+    renameSync(receipt, receipt + ".seen");
+    // Make the relaunched app lose its in-place update target while fetching the signed offer.
+    next = { manifest: readFileSync("beta.json"), move: image };
+    x("mousemove", "314", "392", "click", "1");
+    await delay(500);
+    x("mousemove", "810", "402", "click", "1");
+    await waitFor(() => child.exitCode === 0 && serving === next, { timeout: 30000, label: "restart without installing" });
+    await openUpdates();
+    assert(identity && read(root + "service.json").install_capability === identity, "restart kept the profile");
+    await waitFor(() => {
+      if (existsSync("opened-url")) return true;
+      x("mousemove", "314", "392", "click", "1");
+      return false;
+    }, { interval: 400, label: "manual update opened the browser" });
+    assert(readFileSync("opened-url", "utf8") === "https://github.com/arthurka-o/goofs-factory/releases", "official releases page");
+    assert(!serving.downloaded && !existsSync(dir + "staged-linux.json"), "manual update did not install a payload");
+    x("key", "ctrl+q");
+    await waitFor(() => !spawnSync("xdotool", ["search", "--onlyvisible", "--name", "Goofs Factory"], { env }).stdout.length,
+      { label: "restarted window closed" });
+    next = { manifest: readFileSync("current.json") };
+    checks = 0;
+  };
   const rollback = async (afterExit, upgrade) => {
     const blocked = resources + "/0.2.12";
     const mode = statSync(resources).mode;
@@ -175,6 +213,7 @@ async function exercise() {
       checks++;
       serving = next;
       serving.wasReady = ready();
+      if (serving.move && existsSync(serving.move)) renameSync(serving.move, serving.move + ".moved");
       if (serving.disconnect) return req.socket.destroy();
       return res.end(serving.manifest);
     }
@@ -189,6 +228,7 @@ async function exercise() {
   await once(server, "listening");
   try {
     await waitFor(() => existsSync("/tmp/.X11-unix/X92"), { label: "private display" });
+    await recovery();
     const upgrade = read("beta.json");
     let identity, panel;
     for (const phase of ["busy", "install", "verify"]) {

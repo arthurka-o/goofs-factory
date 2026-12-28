@@ -880,14 +880,16 @@ fn updates_card(state: &Ui, pal: &Pal) -> El {
             &[version],
         ),
         Status::Installing => tr("Installing update…").to_owned(),
-        Status::Retry => tr("Update failed.").to_owned(),
-        Status::RestartRequired => tr("Update failed. Restart Goofs Factory.").to_owned(),
-        Status::ManualUpdate => tr("Update failed. Update Goofs Factory manually.").to_owned(),
-        Status::Installed => tr("Restart Goofs Factory.").to_owned(),
+        Status::Retry | Status::RestartRequired | Status::ManualUpdate => {
+            tr("Update failed.").to_owned()
+        }
+        Status::Installed => tr("Update installed.").to_owned(),
     };
     let mut out = titled_card(pal, tr("Updates"), Some(&detail))
         .child(version_row(pal, crate::build_info::VERSION));
-    if let Some(action) = crate::rune_ui::app::update_button(state, pal) {
+    if let Some(action) = crate::rune_ui::app::update_button(state, pal)
+        .or_else(|| crate::rune_ui::app::recovery_button(pal, status))
+    {
         out = out.child(row().child(action));
     } else if status.can_check() {
         let label = if *status == Status::Retry {
