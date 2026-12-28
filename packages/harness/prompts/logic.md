@@ -43,7 +43,7 @@ Import only `@goofs/goof-sdk` and files inside the goof directory.
 
 When a recognized trigger is rejected, explain it in Activity with one call such as
 `ctx.emit({ name: "trigger.ignored", payload: "audience" })`. Use a fixed code:
-`disabled`, `audience`, `cooldown`, `global_cooldown`, `threshold`, `reward`, `duplicate` or `paused`.
+`audience`, `cooldown`, `global_cooldown`, `threshold`, `reward`, `duplicate` or `paused`.
 Leave unrelated chat alone.
 
 ## Twitch activity

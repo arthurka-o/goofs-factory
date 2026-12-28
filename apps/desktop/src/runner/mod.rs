@@ -510,6 +510,8 @@ pub struct RunnerConfig {
     pub test_mode: bool,
     #[serde(default)]
     pub(crate) pinned_arguments: Vec<String>,
+    #[serde(skip)]
+    pub(crate) triggers: crate::instances::setup::triggers::Gate,
     /// Bound on the concurrent event loops inside one VM.
     #[serde(default = "default_concurrency")]
     pub concurrency: u32,
@@ -520,6 +522,11 @@ fn default_concurrency() -> u32 {
 }
 
 impl RunnerConfig {
+    pub(crate) fn pin_studio(&mut self, defs: &Value, values: &Value) {
+        self.pinned_arguments = crate::instances::pinned_arguments(defs);
+        self.triggers = crate::instances::setup::triggers::Gate::new(defs, values);
+    }
+
     /// A configuration with deterministic seeds.
     pub fn new(
         instance_id: impl Into<String>,
@@ -535,6 +542,7 @@ impl RunnerConfig {
             limits: RunnerLimits::default(),
             test_mode: false,
             pinned_arguments: Vec::new(),
+            triggers: Default::default(),
             concurrency: 1,
         }
     }
@@ -654,6 +662,12 @@ pub trait SimulationHost: Send + Sync + 'static {
     fn calls(&self) -> Vec<RecordedCall>;
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InputStatus {
+    Queued,
+    TriggerOff,
+}
+
 /// The runner boundary: load, run, snapshot, fork and step.
 pub trait GoofRunner: Send {
     /// Loads a bundle with its configuration and grants.
@@ -666,7 +680,13 @@ pub trait GoofRunner: Send {
     /// Starts the loaded logic.
     fn start(&mut self) -> Result<(), RunnerError>;
     /// Pushes a host event into the runner.
-    fn push_event(&mut self, event: HostEvent) -> Result<(), RunnerError>;
+    fn push_event(&mut self, event: HostEvent) -> Result<InputStatus, RunnerError>;
+    /// FIFO positions, including generated command events and host timers.
+    fn input_queue(&self) -> std::ops::Range<u64>;
+    /// Advances the clock and enqueues due timers without dispatching a waiting input.
+    fn begin_tick(&mut self, now_ms: i64) -> Result<(), RunnerError>;
+    /// Returns the kind delivered, keeping one shared budget for the tick.
+    fn dispatch_one(&mut self) -> Result<Option<&'static str>, RunnerError>;
     /// Advances the runner to a point in time and returns the pending effects.
     fn tick(&mut self, now_ms: i64) -> Result<Vec<PendingEffect>, RunnerError>;
     /// Serializes the current state.
@@ -696,6 +716,8 @@ pub trait GoofRunner: Send {
     fn schedule_timer(&mut self, id: &str, at_ms: i64) -> Result<(), RunnerError>;
     /// The earliest scheduled timer deadline, or none when no timer waits.
     fn next_timer_ms(&self) -> Option<i64>;
+    /// Scheduling or cancelling a later timer need not change the first deadline.
+    fn timer_revision(&self) -> (u64, usize);
     /// The ordered replay log.
     fn replay_log(&self) -> Vec<ReplayEntry>;
     /// The contained per-task errors.

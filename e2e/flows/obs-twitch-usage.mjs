@@ -5,6 +5,25 @@ import { join } from "node:path";
 import { startDesktop, repoRoot } from "../lib/desktop.mjs";
 import { assert, assertEqual, waitFor } from "../lib/util.mjs";
 
+async function openObsSettings(desktop) {
+  await desktop.rpc("ui.start");
+  const screen = (label, condition) => waitFor(async () => {
+    const snapshot = await desktop.rpc("ui.snapshot", { waitMs: 150 });
+    return condition(snapshot) && snapshot;
+  }, { timeout: 8000, interval: 120, label });
+  await screen("Settings on Home", s => s.screen === "Dashboard" &&
+    s.elements.some(e => e.role === "button" && e.name === "Settings" && !e.disabled));
+  await desktop.rpc("ui.click", { target: "role:button:Settings" });
+  await screen("Settings connection count", s => s.screen === "Settings" &&
+    s.elements.some(e => e.key === "integrations-toggle" && /^\d+ of \d+ connected$/.test(e.name)));
+  await desktop.rpc("ui.click", { target: "key:integrations-toggle" });
+  await screen("OBS in Connections", s => s.elements.some(e => e.key === "status-popover" && e.name === "Connections") &&
+    s.elements.some(e => e.role === "button" && e.name === "OBS settings" && !e.disabled));
+  await desktop.rpc("ui.click", { target: "role:button:OBS settings" });
+  await screen("Connections closes on the OBS page", s => s.screen === "Settings" &&
+    s.settingsPage === "OBS" && !s.elements.some(e => e.key === "status-popover"));
+}
+
 export default async function run() {
   const profile = mkdtempSync(join(tmpdir(), "goofs-obs-twitch-usage-"));
   const storedKey = "test-byok-key";
@@ -427,18 +446,7 @@ export default async function run() {
     const blockedByVirtualCamera = blocked.message.includes("virtual camera");
     assert(blockedByVirtualCamera === true, "the restart refusal names every active output");
 
-    await obsDesktop.rpc("ui.start");
-    const dashboardToggle = await waitFor(async () => {
-      const snapshot = await obsDesktop.rpc("ui.snapshot", { waitMs: 150 });
-      const toggle = snapshot.texts.find((item) => /^\d+ of \d+ connected$/.test(item));
-      return toggle ? { snapshot, toggle } : null;
-    }, { timeout: 8000, interval: 120, label: "Dashboard integrations toggle" });
-    await obsDesktop.rpc("ui.click", { target: dashboardToggle.toggle });
-    await waitFor(async () => {
-      const snapshot = await obsDesktop.rpc("ui.snapshot", { waitMs: 150 });
-      return snapshot.texts.includes("OBS settings") ? snapshot : null;
-    }, { timeout: 8000, interval: 120, label: "Dashboard OBS manage jump" });
-    await obsDesktop.rpc("ui.click", { target: "OBS settings" });
+    await openObsSettings(obsDesktop);
     const activeSnap = await waitFor(async () => {
       const snapshot = await obsDesktop.rpc("ui.snapshot", { waitMs: 150 });
       const text = snapshot.texts.join("\n");
@@ -506,18 +514,7 @@ export default async function run() {
     });
     const missing = await freshDesktop.rpc("obs.detect", {});
     assert(missing.configFound === false && missing.configEnabled === false && missing.running === false, "obs.detect reports a missing OBS config");
-    await freshDesktop.rpc("ui.start");
-    const freshToggle = await waitFor(async () => {
-      const snapshot = await freshDesktop.rpc("ui.snapshot", { waitMs: 150 });
-      const toggle = snapshot.texts.find((item) => /^\d+ of \d+ connected$/.test(item));
-      return toggle ? { snapshot, toggle } : null;
-    }, { timeout: 8000, interval: 120, label: "Fresh Dashboard integrations toggle" });
-    await freshDesktop.rpc("ui.click", { target: freshToggle.toggle });
-    await waitFor(async () => {
-      const snapshot = await freshDesktop.rpc("ui.snapshot", { waitMs: 150 });
-      return snapshot.texts.includes("OBS settings") ? snapshot : null;
-    }, { timeout: 8000, interval: 120, label: "Fresh Dashboard OBS manage jump" });
-    await freshDesktop.rpc("ui.click", { target: "OBS settings" });
+    await openObsSettings(freshDesktop);
     const setupSnap = await waitFor(async () => {
       const snapshot = await freshDesktop.rpc("ui.snapshot", { waitMs: 150 });
       return snapshot.settingsPage === "OBS" && snapshot.texts.includes("Enable WebSocket & Open OBS") ? snapshot : null;

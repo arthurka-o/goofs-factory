@@ -3,7 +3,7 @@ import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { launchBrowser } from "../lib/browser.mjs";
 import { repoRoot, startDesktop } from "../lib/desktop.mjs";
-import { assert, assertEqual, waitFor } from "../lib/util.mjs";
+import { assert, assertEqual, tempDir, waitFor } from "../lib/util.mjs";
 
 async function openOverlay(browser, url) {
   const page = await browser.newPage();
@@ -12,8 +12,8 @@ async function openOverlay(browser, url) {
   page.on("console", (message) => {
     if (message.type() === "error") errors.push("console: " + message.text());
   });
-  const response = await page.goto(url, { waitUntil: "load" });
-  assertEqual(response.status(), 200, "audio overlay page loads");
+  const response = await page.goto(url, { waitUntil: "load" }).catch(() => null);
+  assertEqual(response?.status(), 200, "audio overlay page loads");
   await page.waitForFunction(() => window.__GOOFS_OVERLAY__ && window.__GOOFS_OVERLAY__.isReady(), null, { timeout: 15000 });
   return { page, errors };
 }
@@ -42,8 +42,148 @@ function countPlay(events, cue, ok, code) {
   ).length;
 }
 
+async function openTicketOverlay(browser, desktop, url) {
+  await setPhase(desktop, "matrix", "idle");
+  const { page } = await openOverlay(browser, url);
+  const assetPath = await page.evaluate(() => {
+    const config = JSON.parse(document.getElementById("goofs-overlay-config").textContent);
+    return new URL(config.assets.long.url, location.href).pathname;
+  });
+  const responses = [];
+  page.on("response", response => {
+    if (new URL(response.url()).pathname === assetPath) responses.push(response.status());
+  });
+  return { page, assetPath, responses };
+}
+
+async function checkPendingLimit(browser, desktop, url, expire) {
+  const { page, assetPath, responses } = await openTicketOverlay(browser, desktop, url);
+  // Exercise the media element fallback, which registers a stoppable voice before play() settles.
+  await page.evaluate(() => { window.AudioContext = window.webkitAudioContext = undefined; });
+  const release = Promise.withResolvers();
+  const renewals = [];
+  await page.route(u => u.pathname === "/obs/matrix", async route => {
+    const request = route.request();
+    renewals.push(request.resourceType() === "fetch" && request.url() === url);
+    await release.promise;
+    await route.continue();
+  });
+  expire();
+  try {
+    await setPhase(desktop, "matrix", "one");
+    await waitFor(() => renewals.length, { timeout: 4000, label: "held audio renewal" });
+    await setPhase(desktop, "matrix", "stop");
+    await waitFor(async () => (await eventsOf(page)).some(e => e.type === "stop" && e.cue === "long"),
+      { timeout: 4000, label: "release a pending slot before retry" });
+    for (let i = 1; i <= 4; i++) {
+      await setPhase(desktop, "matrix", "one");
+      await waitFor(() => responses.length === i + 1, { timeout: 4000, label: "queue pending voice " + i });
+    }
+    assertEqual(responses, [403, 403, 403, 403, 403], "all replacements wait on the expired ticket");
+    assertEqual(await stateOf(page), { voiceCount: 0, voices: [] }, "pending plays are not active voices");
+    await setPhase(desktop, "matrix", "overflow");
+    await waitFor(async () => responses.length > 5 || countPlay(await eventsOf(page), "long", false, "rate_limited"),
+      { timeout: 4000, label: "fifth simultaneous voice decision" });
+    assertEqual(countPlay(await eventsOf(page), "long", false, "rate_limited"), 1,
+      "the fifth pending voice is rate limited before fetching");
+  } finally {
+    release.resolve();
+  }
+  await waitFor(async () => {
+    const events = await eventsOf(page);
+    return countPlay(events, "long", true, "played") === 4 && countPlay(events, "long", false, "blocked") === 1;
+  }, { timeout: 8000, label: "four replacements play and the cancelled start stays blocked" });
+  assertEqual(renewals, [true], "all pending voices share one authenticated shell fetch");
+  assertEqual(responses.slice(5), [200, 200, 200, 200, 200], "only admitted plays retry");
+  assertEqual((await stateOf(page)).voiceCount, 4, "only the four replacement loops are active");
+
+  await setPhase(desktop, "matrix", "stopall");
+  await waitFor(async () => (await stateOf(page)).voiceCount === 0, { label: "release all active voices" });
+  await page.route(u => u.pathname === assetPath, route => route.fulfill({
+    contentType: "audio/wav", body: "invalid audio",
+  }), { times: 1 });
+  await setPhase(desktop, "matrix", "one");
+  await waitFor(async () => countPlay(await eventsOf(page), "long", false, "unsupported") === 1,
+    { timeout: 5000, label: "invalid audio rejected" });
+  assertEqual((await stateOf(page)).voiceCount, 0, "a failed start releases its voice");
+  await page.close();
+}
+
+async function checkPendingStops(browser, desktop, url, expire) {
+  const { page, responses } = await openTicketOverlay(browser, desktop, url);
+  for (const [index, action] of ["stop", "stopall", "dispose"].entries()) {
+    const release = Promise.withResolvers();
+    let held = false;
+    await page.route(u => u.pathname === "/obs/matrix", async route => {
+      held = true;
+      await release.promise;
+      await route.continue();
+    }, { times: 1 });
+    expire();
+    try {
+      await setPhase(desktop, "matrix", "one");
+      await waitFor(() => held, { timeout: 5000, label: action + " during ticket renewal" });
+      if (action === "dispose") {
+        await page.evaluate(() => window.__GOOFS_OVERLAY__.dispose());
+      } else {
+        await setPhase(desktop, "matrix", action);
+        const cue = action === "stop" ? "long" : "";
+        await waitFor(async () => (await eventsOf(page)).some(e => e.type === "stop" && e.cue === cue),
+          { timeout: 4000, label: action + " acknowledged before renewal" });
+      }
+    } finally {
+      release.resolve();
+    }
+    const result = await waitFor(async () => (await eventsOf(page)).filter(e => e.type === "play" && e.cue === "long")[index],
+      { timeout: 8000, label: action + " pending play settles" });
+    assertEqual(responses.splice(0), [403, 200], action + " spans real ticket expiry and a successful retry");
+    assertEqual((await stateOf(page)).voiceCount, 0, action + " prevents a late looping voice");
+    assert(!result.ok && result.code === "blocked", action + " reports the cancelled play");
+  }
+  await page.close();
+}
+
+async function checkTicketScope(browser, desktop, url, expire) {
+  const { page, responses } = await openTicketOverlay(browser, desktop, url);
+  const base = desktop.ready.url;
+  const asset = await page.evaluate(() => JSON.parse(document.getElementById("goofs-overlay-config").textContent).assets.long.url);
+  await desktop.rpc("instances.create", { goofId: "audio-matrix", id: "sibling" });
+  await desktop.rpc("instances.start", { instanceId: "sibling" });
+  assertEqual((await fetch(base + asset)).status, 200, "the current ticket can fetch its own cue");
+  assertEqual((await fetch(base + asset.replace("/matrix/", "/sibling/"))).status, 403, "the ticket is scoped to one instance");
+
+  const renewals = [];
+  page.on("response", r => {
+    if (r.url() === url && r.request().resourceType() === "fetch") renewals.push(r.status());
+  });
+  // Supply an otherwise genuine renewal page for a changed cue.
+  await page.route(u => u.pathname === "/obs/matrix", async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(/(<script [^>]*id="goofs-overlay-config"[^>]*>)(.*?)<\/script>/s,
+      (_, tag, json) => {
+        const config = JSON.parse(json);
+        config.assets.long.bytes++;
+        return tag + JSON.stringify(config) + "</script>";
+      });
+    await route.fulfill({ response, body });
+  }, { times: 1 });
+  expire();
+  for (const [index, reason] of ["changed cue", "revoked access"].entries()) {
+    if (index) await desktop.rpc("overlay.rotate", { instanceId: "matrix" });
+    await setPhase(desktop, "matrix", "one");
+    await waitFor(async () => countPlay(await eventsOf(page), "long", false, "not_found") === index + 1,
+      { timeout: 8000, label: reason + " refuses renewal" });
+    assertEqual(responses.splice(0), [403], reason + " never retries with a new ticket");
+    assertEqual((await stateOf(page)).voiceCount, 0, reason + " starts no sound");
+  }
+  assertEqual(renewals, [200, 403], "renewal needs matching content and the original instance access");
+  await page.close();
+}
+
 export default async function run() {
-  const desktop = await startDesktop();
+  const profile = tempDir("goofs-e2e-audio-");
+  const clock = join(profile, "asset-clock");
+  const desktop = await startDesktop({ profile, env: { GOOFS_TEST_OVERLAY_CLOCK: clock } });
   let browser = null;
   try {
     const dest = join(desktop.profile, "workspace", "goofs", "audio-matrix");
@@ -187,7 +327,7 @@ export default async function run() {
     assertEqual(disposed.phase, "disposed", "dispose marks the overlay shell disposed");
     assertEqual(disposed.state.voiceCount, 0, "dispose stops every active voice");
     assertEqual(disposed.state.voices.length, 0, "dispose leaves no leaked voices");
-    assert(errors.length === 0, "the audio-matrix overlay produced no page or console errors: " + errors.join("; "));
+    assertEqual(errors.length, 0, "the audio-matrix overlay produced no page or console errors");
     const url = page.url();
     await page.close();
 
@@ -198,6 +338,11 @@ export default async function run() {
       { timeout: 8000, label: "synthesized cue plays through the overlay" });
     assert(!synth.errors.length, "the rendered cue decodes without overlay errors");
     await synth.page.close();
+    let minutes = 0;
+    const expire = () => writeFileSync(clock, String(minutes += 7));
+    await checkPendingLimit(browser, desktop, url, expire);
+    await checkPendingStops(browser, desktop, url.replace("127.0.0.1", "localhost"), expire);
+    await checkTicketScope(browser, desktop, url, expire);
   } finally {
     if (browser) await browser.close();
     await desktop.close();

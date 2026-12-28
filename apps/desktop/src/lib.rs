@@ -97,6 +97,8 @@ pub async fn run(cli: Cli) -> Result<()> {
     if cli.test_rpc {
         let registry = test_rpc::default_registry(state.clone());
         let outcome = test_rpc::run(state.clone(), registry).await;
+        #[cfg(feature = "rune-ui")]
+        rune_ui::shutdown_previews().await;
         handle.stop().await;
         outcome?;
         return Ok(());
@@ -105,6 +107,7 @@ pub async fn run(cli: Cli) -> Result<()> {
     #[cfg(feature = "rune-ui")]
     if !cli.headless {
         let outcome = rune_ui::run_native(state, cli.ui_args).await;
+        rune_ui::shutdown_previews().await;
         handle.stop().await;
         return outcome;
     }

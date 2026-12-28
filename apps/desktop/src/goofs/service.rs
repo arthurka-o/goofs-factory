@@ -17,7 +17,10 @@ use serde_json::{Value, json};
 
 use crate::contract::fingerprint;
 use crate::core::AppCore;
-use crate::storage::{ConsentRecord, GoofWorkspaceRecord, InstanceRecord, ScenarioRecord, now_ms};
+use crate::storage::{
+    ConsentRecord, GoofWorkspaceRecord, InstanceRecord, ProfileWriter, ScenarioRecord,
+    StorageResult, now_ms,
+};
 
 use super::candidate::{
     AcceptedContract, ApplyOptions, Candidate, CandidateKind, CandidateReport, CandidateStatus,
@@ -169,12 +172,11 @@ pub struct ResetOutcome {
     pub state: Value,
 }
 
-struct ResetCheck {
+struct ResetPlan {
     instance: InstanceRecord,
-    current: AcceptedContract,
     stored: Value,
-    had_durable: bool,
-    comparison: state::Compatibility,
+    revision: Option<i64>,
+    outcome: ResetOutcome,
 }
 
 /// Whether an instance may start.
@@ -194,6 +196,8 @@ struct Inner {
     candidates: CandidateStore,
     extensions: ExtensionStore,
     panels: PanelStore,
+    #[cfg(feature = "rune-ui")]
+    panel_reloads: std::sync::Mutex<std::collections::HashMap<String, panel::PanelBuild>>,
     records: Records,
     locks: Locks,
     hooks: Hooks,
@@ -248,6 +252,8 @@ impl GoofService {
                 candidates,
                 extensions,
                 panels,
+                #[cfg(feature = "rune-ui")]
+                panel_reloads: Default::default(),
                 records: Records::new(storage.clone()),
                 locks,
                 hooks,
@@ -746,9 +752,20 @@ impl GoofService {
         self.retire_workspace(goof_id)
     }
 
+    pub(crate) fn lock_goof(&self, goof_id: &str) -> GoofResult<super::locks::LockGuard> {
+        self.inner.locks.try_acquire(&format!("goof:{goof_id}"))
+    }
+
     /// Makes a curated goof editable by copying it into the workspace on its first edit.
     pub fn prepare_edit(&self, goof_id: &str) -> GoofResult<GoofRecord> {
-        let _guard = self.inner.locks.try_acquire(&format!("goof:{goof_id}"))?;
+        self.prepare_edit_locked(goof_id).map(|(record, _)| record)
+    }
+
+    pub(crate) fn prepare_edit_locked(
+        &self,
+        goof_id: &str,
+    ) -> GoofResult<(GoofRecord, super::locks::LockGuard)> {
+        let guard = self.lock_goof(goof_id)?;
         let dir = self.inner.workspace.goof_dir(goof_id)?;
         if !dir.try_exists()? {
             self.inner
@@ -771,7 +788,7 @@ impl GoofService {
                 &outcome.path,
             )?;
         }
-        GoofRecord::load(&dir, GoofOrigin::Workspace)
+        Ok((GoofRecord::load(&dir, GoofOrigin::Workspace)?, guard))
     }
 
     /// Exports a goof as a deterministic `.goof` archive.
@@ -977,31 +994,46 @@ impl GoofService {
     ) -> GoofResult<()> {
         self.inner
             .records_storage()
-            .upsert_goof_workspace(&GoofWorkspaceRecord {
-                goof_id: goof_id.to_string(),
-                version: version.to_string(),
-                digest: digest.to_string(),
-                lineage: lineage.map(|lineage| {
-                    format!(
-                        "{}:{}@{}",
-                        lineage.kind,
-                        lineage.parent_id,
-                        lineage
-                            .parent_version
-                            .clone()
-                            .unwrap_or_else(|| "0.0.0".to_string())
-                    )
-                }),
-                path: path.to_string_lossy().to_string(),
-                updated_at: now_ms(),
-            })?;
+            .write_profile(|tx| Self::write_pin(tx, goof_id, version, digest, lineage, path))?;
         Ok(())
     }
 
-    fn record_scenarios(&self, goof_id: &str, report: &CandidateReport) -> GoofResult<()> {
-        let storage = self.inner.records_storage();
+    fn write_pin(
+        tx: &ProfileWriter<'_>,
+        goof_id: &str,
+        version: &str,
+        digest: &str,
+        lineage: Option<&Lineage>,
+        path: &Path,
+    ) -> StorageResult<()> {
+        tx.upsert_goof_workspace(&GoofWorkspaceRecord {
+            goof_id: goof_id.to_string(),
+            version: version.to_string(),
+            digest: digest.to_string(),
+            lineage: lineage.map(|lineage| {
+                format!(
+                    "{}:{}@{}",
+                    lineage.kind,
+                    lineage.parent_id,
+                    lineage
+                        .parent_version
+                        .clone()
+                        .unwrap_or_else(|| "0.0.0".to_string())
+                )
+            }),
+            path: path.to_string_lossy().to_string(),
+            updated_at: now_ms(),
+        })?;
+        Ok(())
+    }
+
+    fn write_scenarios(
+        tx: &ProfileWriter<'_>,
+        goof_id: &str,
+        report: &CandidateReport,
+    ) -> StorageResult<()> {
         for scenario in &report.scenarios {
-            storage.upsert_scenario(&ScenarioRecord {
+            tx.upsert_scenario(&ScenarioRecord {
                 id: format!("{goof_id}:{}", scenario.id),
                 goof_id: goof_id.to_string(),
                 name: scenario
@@ -1021,9 +1053,20 @@ impl GoofService {
         digest: &str,
         granted: &[PermissionGrant],
     ) -> GoofResult<()> {
-        let storage = self.inner.records_storage();
+        self.inner
+            .records_storage()
+            .write_profile(|tx| Self::write_consents(tx, goof_id, digest, granted))?;
+        Ok(())
+    }
+
+    fn write_consents(
+        tx: &ProfileWriter<'_>,
+        goof_id: &str,
+        digest: &str,
+        granted: &[PermissionGrant],
+    ) -> StorageResult<()> {
         for grant in granted {
-            storage.record_consent(&ConsentRecord {
+            tx.record_consent(&ConsentRecord {
                 id: uuid::Uuid::new_v4().to_string(),
                 subject_type: "goof".to_string(),
                 subject_id: goof_id.to_string(),
@@ -1294,7 +1337,9 @@ impl GoofService {
             Some(&lineage),
             &target,
         )?;
-        self.record_scenarios(&target_id, &session.report)?;
+        self.inner
+            .records_storage()
+            .write_profile(|tx| Self::write_scenarios(tx, &target_id, &session.report))?;
         if let (Some(contract), Some(initial)) = (
             session.report.state_contract.clone(),
             session.report.initial_state.clone(),
@@ -1779,10 +1824,16 @@ impl GoofService {
             )
             .with_path(candidate.id));
         }
-        let _guard = self
-            .inner
-            .locks
-            .try_acquire(&format!("goof:{}", candidate.goof_id))?;
+        let _guard = self.lock_goof(&candidate.goof_id)?;
+        let mut reset_targets = Vec::new();
+        if options.reset_state {
+            for instance in self.inner.records_storage().instances()? {
+                if instance.goof_id == candidate.goof_id {
+                    Self::require_stopped(&instance)?;
+                    reset_targets.push(instance);
+                }
+            }
+        }
 
         let mut accepted_test_changes = false;
         if options.accept_test_changes
@@ -1844,11 +1895,41 @@ impl GoofService {
                 "The goof changed while this build was running. Review the current version and try again.",
             ).with_path(candidate.goof_id));
         }
+        let contract = candidate
+            .report
+            .state_contract
+            .clone()
+            .zip(candidate.report.initial_state.clone())
+            .map(|(contract, initial_state)| AcceptedContract {
+                contract,
+                initial_state,
+                tree_sha256: tree.clone(),
+                accepted_at: now_ms(),
+            });
+        let mut resets = Vec::new();
+        if options.reset_state {
+            let current = contract.as_ref().ok_or_else(|| {
+                GoofError::new(
+                    "contract_unknown",
+                    "The candidate is missing its checked state contract.",
+                )
+            })?;
+            for instance in reset_targets {
+                resets.push(self.plan_reset(instance, current, true)?);
+            }
+        }
         let backup = if existing {
             Some(self.archive_goof(&candidate.goof_id)?)
         } else {
             None
         };
+        for plan in &resets {
+            if plan.outcome.reset && (!existing || plan.revision.is_none()) {
+                self.inner
+                    .records
+                    .backup_state(&plan.instance.id, &plan.stored)?;
+            }
+        }
         let lineage = if existing {
             read_lineage(&target)
         } else {
@@ -1878,6 +1959,59 @@ impl GoofService {
             &staging,
             Skip::new(&[".git", "node_modules"], &[]),
         )?;
+        // Stage every file before retiring the installed copy. A failed database write can still restore it.
+        let authoring = AuthoringManifest::read(&staging)?;
+        let panel = candidate.report.checks.panel.as_ref();
+        panel::install_panel_file(&staging, panel)?;
+        let panel_change = self.inner.panels.change(&candidate.goof_id, panel)?;
+        let required = self.required_permissions(&authoring.permissions, panel);
+        let previous_install = self.inner.records.install_state(&candidate.goof_id)?;
+        let (package_digest, signature) = previous_install
+            .map(|state| (state.package_digest, state.signature))
+            .unwrap_or_else(|| (tree.clone(), SignatureStatus::Unsigned));
+        let installation = InstallState {
+            goof_id: candidate.goof_id.clone(),
+            package_digest,
+            tree_sha256: tree.clone(),
+            enabled: true,
+            required_capabilities: required.clone(),
+            capabilities: required,
+            signature,
+            accepted_at: Some(now_ms()),
+        };
+        candidate.status = CandidateStatus::Accepted;
+        let record = |tx: &ProfileWriter<'_>| -> StorageResult<()> {
+            let id = &candidate.goof_id;
+            Self::write_pin(
+                tx,
+                id,
+                &authoring.version_or_default(),
+                &tree,
+                lineage.as_ref(),
+                &target,
+            )?;
+            Self::write_scenarios(tx, id, &candidate.report)?;
+            if let Some(current) = &contract {
+                tx.set_setting(
+                    &format!("{}{id}", super::candidate::CONTRACT_PREFIX),
+                    &serde_json::to_string(current)?,
+                )?;
+            }
+            if let Some((key, value)) = &panel_change {
+                tx.set_setting(key, value)?;
+            }
+            tx.set_setting(
+                &format!("{}{id}", super::records::INSTALL_PREFIX),
+                &serde_json::to_string(&installation)?,
+            )?;
+            Self::write_consents(
+                tx,
+                id,
+                &installation.package_digest,
+                &installation.capabilities,
+            )?;
+            CandidateStore::write(tx, &candidate)
+        };
         // Let the test editor finish a real write in the gap between backup and retirement.
         #[cfg(feature = "test-tooling")]
         if let Some(barrier) = std::env::var_os("GOOFS_TEST_INSTALL_BARRIER") {
@@ -1906,7 +2040,20 @@ impl GoofService {
             }
             std::fs::rename(&staging, &target).map_err(|error| {
                 GoofError::new("io_error", format!("installing the candidate: {error}"))
-            })
+            })?;
+            let saved = match &contract {
+                Some(current) if !resets.is_empty() => self.commit_resets(current, &resets, record),
+                _ => self
+                    .inner
+                    .records_storage()
+                    .write_profile(record)
+                    .map_err(GoofError::from),
+            };
+            if let Err(error) = saved {
+                std::fs::rename(&target, &staging)?;
+                return Err(error);
+            }
+            Ok(())
         })();
         if let Err(error) = install {
             if existing
@@ -1925,70 +2072,11 @@ impl GoofService {
             let _ = fsutil::remove_tree(&staging);
             return Err(error);
         }
-        if existing {
-            fsutil::remove_tree(&retired)?;
-        }
-        // The candidate carries no lineage; the copy keeps the one of the goof it replaces.
-        if let Some(lineage) = &lineage {
-            write_lineage(&target, lineage)?;
+        if existing && let Err(error) = fsutil::remove_tree(&retired) {
+            tracing::warn!(%error, "The new goof was installed but its retired files could not be removed");
         }
 
-        let authoring = AuthoringManifest::read(&target)?;
-        self.record_pin(
-            &candidate.goof_id,
-            &authoring.version_or_default(),
-            &tree,
-            lineage.as_ref(),
-            &target,
-        )?;
-        self.record_scenarios(&candidate.goof_id, &candidate.report)?;
-        if let (Some(contract), Some(initial)) = (
-            candidate.report.state_contract.clone(),
-            candidate.report.initial_state.clone(),
-        ) {
-            record_accepted_contract(
-                self.inner.records_storage(),
-                &candidate.goof_id,
-                &AcceptedContract {
-                    contract,
-                    initial_state: initial,
-                    tree_sha256: tree.clone(),
-                    accepted_at: now_ms(),
-                },
-            )?;
-        }
-        let panel = candidate.report.checks.panel.clone();
-        panel::install_panel_file(&target, panel.as_ref())?;
-        self.sync_goof_panel(&candidate.goof_id, panel.as_ref(), true)?;
-        let previous_install = self.inner.records.install_state(&candidate.goof_id)?;
-        let required = self.required_permissions(&authoring.permissions, panel.as_ref());
-        // A packaged goof keeps its package digest; a local one is pinned by its tree.
-        let (package_digest, signature) = match &previous_install {
-            Some(state) => (state.package_digest.clone(), state.signature),
-            None => (tree.clone(), SignatureStatus::Unsigned),
-        };
-        self.inner.records.set_install_state(&InstallState {
-            goof_id: candidate.goof_id.clone(),
-            package_digest: package_digest.clone(),
-            tree_sha256: tree.clone(),
-            enabled: true,
-            required_capabilities: required.clone(),
-            capabilities: required.clone(),
-            signature,
-            accepted_at: Some(now_ms()),
-        })?;
-        self.record_consents(&candidate.goof_id, &package_digest, &required)?;
-
-        let mut reset_instances = Vec::new();
-        if options.reset_state {
-            for instance in self.inner.records_storage().instances()? {
-                if instance.goof_id == candidate.goof_id
-                    && self.reset_state(&instance.id, true).is_ok()
-                {
-                    reset_instances.push(instance.id);
-                }
-            }
-        }
+        let reset_instances = resets.into_iter().map(|plan| plan.instance.id).collect();
         let outcome = AcceptOutcome {
             candidate_id: candidate.id.clone(),
             goof_id: candidate.goof_id.clone(),
@@ -2000,8 +2088,6 @@ impl GoofService {
             state_compatibility: candidate.report.state_compatibility.clone(),
             reset_instances,
         };
-        candidate.status = CandidateStatus::Accepted;
-        self.inner.candidates.save(&candidate)?;
         Ok(outcome)
     }
 
@@ -2024,138 +2110,142 @@ impl GoofService {
 
     /// Resets the durable state of an instance to the initial state of its contract.
     pub fn reset_state(&self, instance_id: &str, confirm: bool) -> GoofResult<ResetOutcome> {
-        let check = self.reset_check(instance_id)?;
-        let instance = check.instance;
-        let current = check.current;
-        let stored = check.stored;
-        if check.comparison.report.compatible {
-            if check.comparison.filled != stored || !check.had_durable {
-                let storage = self.inner.records_storage();
-                storage.save_durable_state(
-                    instance_id,
-                    &instance.goof_id,
-                    &check.comparison.filled,
-                    &current.contract.fingerprint,
-                )?;
-                let mut updated = instance.clone();
-                updated.state_json = serde_json::to_string(&check.comparison.filled)?;
-                updated.state_fingerprint = fingerprint(&check.comparison.filled);
-                updated.updated_at = now_ms();
-                storage.upsert_instance(&updated)?;
+        let instance = self.reset_target(instance_id)?;
+        let _guard = self.lock_goof(&instance.goof_id)?;
+        let current = self.reset_contract(&instance.goof_id)?;
+        let mut plan = self.plan_reset(instance, &current, confirm)?;
+        if !plan.outcome.requires_confirmation {
+            Self::require_stopped(&plan.instance)?;
+            if plan.outcome.reset {
+                plan.outcome.backup_id =
+                    Some(self.inner.records.backup_state(instance_id, &plan.stored)?);
             }
-            self.inner
-                .records
-                .set_instance_contract(instance_id, &current)?;
-            return Ok(ResetOutcome {
-                instance_id: instance_id.to_string(),
-                goof_id: instance.goof_id,
-                reset: false,
-                requires_confirmation: false,
-                compatibility: check.comparison.report,
-                backup_id: None,
-                state: check.comparison.filled,
-            });
+            self.commit_resets(&current, std::slice::from_ref(&plan), |_| Ok(()))?;
         }
-        if !confirm {
-            return Ok(ResetOutcome {
-                instance_id: instance_id.to_string(),
-                goof_id: instance.goof_id,
-                reset: false,
-                requires_confirmation: true,
-                compatibility: check.comparison.report,
-                backup_id: None,
-                state: stored,
-            });
-        }
-        let backup_id = self.inner.records.backup_state(instance_id, &stored)?;
-        let storage = self.inner.records_storage();
-        storage.save_durable_state(
-            instance_id,
-            &instance.goof_id,
-            &current.initial_state,
-            &current.contract.fingerprint,
-        )?;
-        let mut updated = instance.clone();
-        updated.state_json = serde_json::to_string(&current.initial_state)?;
-        updated.state_fingerprint = fingerprint(&current.initial_state);
-        updated.updated_at = now_ms();
-        storage.upsert_instance(&updated)?;
-        self.inner
-            .records
-            .set_instance_contract(instance_id, &current)?;
-        Ok(ResetOutcome {
-            instance_id: instance_id.to_string(),
-            goof_id: instance.goof_id,
-            reset: true,
-            requires_confirmation: false,
-            compatibility: check.comparison.report,
-            backup_id: Some(backup_id),
-            state: current.initial_state,
-        })
+        Ok(plan.outcome)
     }
 
     /// Reports what a reset would do without changing state or the contract pin.
     pub fn reset_preview(&self, instance_id: &str) -> GoofResult<ResetOutcome> {
-        let check = self.reset_check(instance_id)?;
-        if check.comparison.report.compatible {
-            return Ok(ResetOutcome {
-                instance_id: instance_id.to_string(),
-                goof_id: check.instance.goof_id,
-                reset: false,
-                requires_confirmation: false,
-                compatibility: check.comparison.report,
-                backup_id: None,
-                state: check.comparison.filled,
-            });
-        }
-        Ok(ResetOutcome {
-            instance_id: instance_id.to_string(),
-            goof_id: check.instance.goof_id,
-            reset: false,
-            requires_confirmation: true,
-            compatibility: check.comparison.report,
-            backup_id: None,
-            state: check.stored,
-        })
+        let instance = self.reset_target(instance_id)?;
+        let current = self.reset_contract(&instance.goof_id)?;
+        Ok(self.plan_reset(instance, &current, false)?.outcome)
     }
 
-    fn reset_check(&self, instance_id: &str) -> GoofResult<ResetCheck> {
-        let storage = self.inner.records_storage();
-        let instance = storage.instance(instance_id)?.ok_or_else(|| {
-            GoofError::new("not_found", "instance is missing").with_path(instance_id)
-        })?;
-        let current = accepted_contract(storage, &instance.goof_id)?.ok_or_else(|| {
+    fn reset_target(&self, instance_id: &str) -> GoofResult<InstanceRecord> {
+        self.inner
+            .records_storage()
+            .instance(instance_id)?
+            .ok_or_else(|| {
+                GoofError::new("not_found", "instance is missing").with_path(instance_id)
+            })
+    }
+
+    fn reset_contract(&self, goof_id: &str) -> GoofResult<AcceptedContract> {
+        accepted_contract(self.inner.records_storage(), goof_id)?.ok_or_else(|| {
             GoofError::new(
                 "contract_unknown",
                 "the goof has no accepted state contract",
             )
-            .with_path(instance.goof_id.clone())
-        })?;
-        let base = self
-            .inner
-            .records
-            .instance_contract(instance_id)?
-            .map(|accepted| accepted.contract)
-            .unwrap_or_else(|| current.contract.clone());
-        let durable = storage.durable_state(instance_id)?;
-        let had_durable = durable.is_some();
+            .with_path(goof_id)
+        })
+    }
+
+    fn require_stopped(instance: &InstanceRecord) -> GoofResult<()> {
+        // A running row can also belong to a stopped runner with an outstanding final save.
+        if instance.status == "running" {
+            return Err(GoofError::new(
+                "instance_running",
+                "Stop every running copy of this goof and finish saving before resetting progress.",
+            )
+            .with_path(instance.id.clone())
+            .retryable());
+        }
+        Ok(())
+    }
+
+    fn plan_reset(
+        &self,
+        instance: InstanceRecord,
+        current: &AcceptedContract,
+        confirm: bool,
+    ) -> GoofResult<ResetPlan> {
+        let base = self.inner.records.instance_contract(&instance.id)?;
+        let durable = self.inner.records_storage().durable_state(&instance.id)?;
+        let revision = durable.as_ref().map(|(_, _, rev)| *rev);
         let stored = match durable {
             Some((state, _, _)) => state,
-            None => serde_json::from_str(&instance.state_json).unwrap_or(Value::Null),
+            None => serde_json::from_str(&instance.state_json)?,
         };
         let comparison = state::compare(
-            &base.schema,
+            &base.as_ref().unwrap_or(current).contract.schema,
             &current.contract.schema,
             &stored,
             &current.initial_state,
         )?;
-        Ok(ResetCheck {
+        let incompatible = !comparison.report.compatible;
+        let outcome = ResetOutcome {
+            instance_id: instance.id.clone(),
+            goof_id: instance.goof_id.clone(),
+            reset: incompatible && confirm,
+            requires_confirmation: incompatible && !confirm,
+            compatibility: comparison.report,
+            backup_id: None,
+            state: if !incompatible {
+                comparison.filled
+            } else if confirm {
+                current.initial_state.clone()
+            } else {
+                stored.clone()
+            },
+        };
+        Ok(ResetPlan {
             instance,
-            current,
             stored,
-            had_durable,
-            comparison,
+            revision,
+            outcome,
         })
+    }
+
+    fn commit_resets(
+        &self,
+        current: &AcceptedContract,
+        plans: &[ResetPlan],
+        finish: impl FnOnce(&ProfileWriter<'_>) -> StorageResult<()>,
+    ) -> GoofResult<()> {
+        let pin = serde_json::to_string(current)?;
+        let saved = self.inner.records_storage().write_profile(|tx| {
+            // Validate every selected copy first. A revision can change within one millisecond.
+            for plan in plans {
+                if !tx.still_stopped(&plan.instance, plan.revision)? {
+                    return Ok(false);
+                }
+            }
+            for plan in plans {
+                let row = &plan.instance;
+                let state = &plan.outcome.state;
+                if plan.outcome.reset || plan.revision.is_none() || *state != plan.stored {
+                    tx.reset_progress(
+                        row,
+                        &serde_json::to_string(state)?,
+                        &fingerprint(state),
+                        &current.contract.fingerprint,
+                    )?;
+                }
+                let key = format!("{}{}", super::records::INSTANCE_CONTRACT_PREFIX, row.id);
+                tx.set_setting(&key, &pin)?;
+            }
+            finish(tx)?;
+            Ok(true)
+        })?;
+        if !saved {
+            return Err(GoofError::new(
+                "instance_changed",
+                "The selected instance changed. Reopen it and try again.",
+            )
+            .retryable());
+        }
+        Ok(())
     }
 
     /// Pins an instance to the accepted contract of its goof.
@@ -2301,11 +2391,12 @@ impl GoofService {
                 }
             },
         }
-        if status == "needs_regeneration" && instance.status != "needs_regeneration" {
-            let mut paused: InstanceRecord = instance.clone();
-            paused.status = "needs_regeneration".to_string();
-            paused.updated_at = now_ms();
-            storage.upsert_instance(&paused)?;
+        // Readiness describes the next start. A live runner still owns its checked build.
+        if status == "needs_regeneration"
+            && instance.status != "running"
+            && instance.status != status
+        {
+            storage.set_checked_status(&instance, &status)?;
         }
         Ok(InstanceReadiness {
             instance_id: instance_id.to_string(),
@@ -2509,7 +2600,11 @@ impl GoofService {
         let dir = candidate.source.clone();
         let scratch = candidate.scratch.clone();
         let out = candidate.artifacts.join("panel.json");
+        let files = record.files.clone();
         let value = block_on(async move {
+            if fsutil::list_files(&dir, tree_skip())? != files {
+                return Err(GoofError::new("goof_changed", "Reload the changed goof."));
+            }
             let mut job = super::sidecar_job::SidecarJob::spawn(
                 &launcher,
                 &scratch,
@@ -2534,6 +2629,30 @@ impl GoofService {
         panel::panel_manifest(&record.id, tree, &derived)
     }
 
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn panel_reload(&self, id: &str) -> Option<panel::PanelBuild> {
+        self.inner.panel_reloads.lock().ok()?.get(id).cloned()
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn live_panel(
+        &self,
+        id: &str,
+        build: Option<&panel::PanelBuild>,
+    ) -> GoofResult<PanelManifest> {
+        let reload = self.panel_reload(id);
+        self.inner
+            .panels
+            .active(id)?
+            .filter(|active| build.is_some_and(|b| b.accepts(active, reload.as_ref())))
+            .ok_or_else(|| {
+                GoofError::new(
+                    "panel_inactive",
+                    "The panel changed. Check the live controls.",
+                )
+            })
+    }
+
     /// Compiles the panel of an accepted goof and makes it contribute. A failed compile
     /// never replaces the panel that currently contributes.
     pub fn panel_compile(&self, goof_id: &str) -> GoofResult<PanelOffer> {
@@ -2550,6 +2669,13 @@ impl GoofService {
             panel::install_panel_file(&record.path, Some(&manifest))?;
         }
         self.inner.panels.activate(&manifest)?;
+        #[cfg(feature = "rune-ui")]
+        if let Ok(mut reloads) = self.inner.panel_reloads.lock() {
+            reloads.insert(
+                goof_id.to_owned(),
+                panel::PanelBuild::new(&record, &manifest.tree_fingerprint),
+            );
+        }
         Ok(PanelOffer {
             status: PanelStatus::Active,
             manifest: manifest.clone(),

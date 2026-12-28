@@ -129,6 +129,14 @@ pub struct TwitchToken {
     pub expires_at: i64,
 }
 
+impl TwitchToken {
+    fn has_scopes(&self, scopes: &[&str]) -> bool {
+        scopes
+            .iter()
+            .all(|scope| self.scopes.iter().any(|known| known == scope))
+    }
+}
+
 impl std::fmt::Debug for TwitchToken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TwitchToken")
@@ -226,7 +234,7 @@ impl TwitchEventKind {
 /// The minimal scopes of one host binding id.
 pub fn scopes_for_binding(binding_id: &str) -> &'static [&'static str] {
     match binding_id {
-        "twitch.chat.send" => &["user:write:chat"],
+        "chat.send" | "twitch.chat.send" => &["user:write:chat"],
         "twitch.chat.read" => &["user:read:chat"],
         "twitch.stream.read" => &[],
         "twitch.events.read" => &[
@@ -493,7 +501,6 @@ impl LoopbackAuthorization {
         }
     }
 
-    #[cfg(feature = "rune-ui")]
     pub(crate) fn cancel(self) {
         let _ = std::net::TcpStream::connect(self.address);
     }
@@ -904,6 +911,8 @@ pub struct TwitchTokenStore {
     secrets: Arc<dyn SecretStore>,
     identity: String,
     on_metadata: Option<TwitchMetadataHook>,
+    #[cfg(feature = "rune-ui")]
+    current: Mutex<Option<TwitchTokenMetadata>>,
 }
 
 impl std::fmt::Debug for TwitchTokenStore {
@@ -922,6 +931,8 @@ impl TwitchTokenStore {
             secrets,
             identity: identity.into(),
             on_metadata: None,
+            #[cfg(feature = "rune-ui")]
+            current: Mutex::new(None),
         }
     }
 
@@ -943,30 +954,64 @@ impl TwitchTokenStore {
 
     /// The stored token pair.
     pub fn load(&self) -> Result<Option<TwitchToken>, TwitchError> {
-        read_json(self.secrets.as_ref(), &self.key())
-            .map_err(|error| TwitchError::Transport(error.to_string()))
+        let token = read_json(self.secrets.as_ref(), &self.key())
+            .map_err(|error| TwitchError::Transport(error.to_string()))?;
+        #[cfg(feature = "rune-ui")]
+        if let Some(token) = &token {
+            self.current
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_or_insert_with(|| self.describe(token));
+        }
+        Ok(token)
+    }
+
+    fn describe(&self, token: &TwitchToken) -> TwitchTokenMetadata {
+        TwitchTokenMetadata {
+            identity: self.identity.clone(),
+            scopes: token.scopes.clone(),
+            expires_at: token.expires_at,
+            updated_at: now_ms(),
+        }
     }
 
     /// Stores a token pair and reports its metadata.
     pub fn store(&self, token: &TwitchToken) -> Result<(), TwitchError> {
         write_json(self.secrets.as_ref(), &self.key(), token)
             .map_err(|error| TwitchError::Transport(error.to_string()))?;
+        let metadata = self.describe(token);
         if let Some(hook) = &self.on_metadata {
-            hook(&TwitchTokenMetadata {
-                identity: self.identity.clone(),
-                scopes: token.scopes.clone(),
-                expires_at: token.expires_at,
-                updated_at: now_ms(),
-            });
+            hook(&metadata);
         }
+        #[cfg(feature = "rune-ui")]
+        self.current
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .replace(metadata);
         Ok(())
+    }
+
+    // RPC activation and token refresh can differ from the last UI login. Window polling stays out of the keychain.
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn metadata(&self) -> Option<TwitchTokenMetadata> {
+        self.current
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Removes the stored token pair.
     pub fn clear(&self) -> Result<bool, TwitchError> {
-        self.secrets
+        let deleted = self
+            .secrets
             .delete(&self.key())
-            .map_err(|error| TwitchError::Transport(error.to_string()))
+            .map_err(|error| TwitchError::Transport(error.to_string()))?;
+        #[cfg(feature = "rune-ui")]
+        self.current
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        Ok(deleted)
     }
 
     /// The identity of this store.
@@ -1039,20 +1084,24 @@ impl HelixClient {
 
     /// A valid access token; an expired one is rotated and stored again.
     pub fn access_token(&self) -> Result<String, TwitchError> {
+        Ok(self.current_token()?.access_token)
+    }
+
+    fn current_token(&self) -> Result<TwitchToken, TwitchError> {
         let _guard = self
             .refresh_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let token = self.tokens.load()?.ok_or(TwitchError::NotConnected)?;
         if token.expires_at - REFRESH_MARGIN_MS > now_ms() && !token.access_token.is_empty() {
-            return Ok(token.access_token);
+            return Ok(token);
         }
         if token.refresh_token.is_empty() {
             return Err(TwitchError::NotConnected);
         }
         let refreshed = self.oauth.refresh(&token.refresh_token)?;
         self.tokens.store(&refreshed)?;
-        Ok(refreshed.access_token)
+        Ok(refreshed)
     }
 
     pub(crate) fn forget_token(&self) -> Result<bool, TwitchError> {
@@ -1637,6 +1686,26 @@ impl TierLookup {
     }
 }
 
+#[derive(Clone, Default, Debug)]
+pub(crate) struct TwitchSubscriptions {
+    pub(crate) active: Vec<TwitchEventKind>,
+    pub(crate) partial: bool,
+    #[cfg(feature = "rune-ui")]
+    pub(crate) rewards: Arc<HashMap<String, String>>,
+}
+
+#[cfg(feature = "rune-ui")]
+impl TwitchSubscriptions {
+    fn observe_reward(&mut self, id: &str, title: &str) {
+        if id.len() > 256 || title.len() > 256 || id.trim().is_empty() || title.trim().is_empty() {
+            return;
+        }
+        if self.rewards.len() < 128 || self.rewards.contains_key(id) {
+            Arc::make_mut(&mut self.rewards).insert(id.to_owned(), title.to_owned());
+        }
+    }
+}
+
 /// The EventSub socket of one identity; subscriptions are multiplexed on one session.
 pub struct TwitchEventSub {
     url: String,
@@ -1646,6 +1715,7 @@ pub struct TwitchEventSub {
     kinds: Vec<TwitchEventKind>,
     sink: Option<TwitchEventSink>,
     status: Arc<Mutex<TwitchStatus>>,
+    subscribed: Arc<Mutex<TwitchSubscriptions>>,
     dedup: Arc<Mutex<RecentIds>>,
     tiers: Option<TierLookup>,
 }
@@ -1686,6 +1756,7 @@ impl TwitchEventSub {
             kinds,
             sink,
             status,
+            subscribed: Arc::default(),
             dedup: Arc::new(Mutex::new(RecentIds::default())),
             tiers,
         }
@@ -1734,13 +1805,15 @@ async fn event_sub_loop(shared: Arc<TwitchEventSub>, stop: StopSignal) {
             break;
         }
         shared.set_status(TwitchStatus::Connecting);
-        match run_session(&shared, &url).await {
+        match run_session(&shared, &url, &stop).await {
             Ok(SessionOutcome::Reconnect(next)) => {
+                shared.set_status(TwitchStatus::Connecting);
                 url = next;
                 attempts = 0;
             }
             Ok(SessionOutcome::Stopped) => break,
             Ok(SessionOutcome::Closed) => {
+                shared.set_status(TwitchStatus::Connecting);
                 attempts += 1;
                 if attempts > RECONNECT_ATTEMPTS {
                     shared.set_status(TwitchStatus::Error {
@@ -1798,6 +1871,7 @@ async fn next_message(socket: &mut Socket) -> Result<Value, TwitchError> {
 async fn run_session(
     shared: &Arc<TwitchEventSub>,
     url: &str,
+    stop: &StopSignal,
 ) -> Result<SessionOutcome, TwitchError> {
     let (mut socket, _) = tokio_tungstenite::connect_async(url)
         .await
@@ -1832,8 +1906,22 @@ async fn run_session(
             "the eventsub welcome carried no session".to_string(),
         ));
     }
+    if stop.is_stopped() {
+        return Ok(SessionOutcome::Stopped);
+    }
+    // Refresh can change scopes, including when EventSub reconnects on its own.
+    let token = shared.helix.current_token()?;
+    let mut subscribed = TwitchSubscriptions::default();
     for kind in &shared.kinds {
-        for subscription_type in kind.subscription_types() {
+        if !token.has_scopes(kind.required_scopes()) {
+            continue;
+        }
+        let types = kind.subscription_types();
+        let mut registered = 0;
+        for &subscription_type in &types {
+            if stop.is_stopped() {
+                return Ok(SessionOutcome::Stopped);
+            }
             if let Err(error) = shared.helix.create_eventsub_subscription(
                 &session_id,
                 subscription_type,
@@ -1845,9 +1933,21 @@ async fn run_session(
                     %error,
                     "creating an eventsub subscription failed"
                 );
+            } else {
+                registered += 1;
+            }
+        }
+        if registered > 0 {
+            subscribed.partial |= registered < types.len();
+            if !subscribed.active.contains(kind) {
+                subscribed.active.push(*kind);
             }
         }
     }
+    if stop.is_stopped() {
+        return Ok(SessionOutcome::Stopped);
+    }
+    *shared.subscribed.lock().unwrap_or_else(|e| e.into_inner()) = subscribed;
     shared.set_status(TwitchStatus::Connected {
         identity: shared.broadcaster_id.clone(),
     });
@@ -1925,6 +2025,14 @@ async fn run_session(
                             &shared.sink,
                             normalize_event_parts(&subscription_type, &event, stable_id, tier),
                         ) {
+                            if stop.is_stopped() {
+                                return Ok(SessionOutcome::Stopped);
+                            }
+                            #[cfg(feature = "rune-ui")]
+                            if let TwitchEvent::Redemption { reward_id, reward, .. } = &normalized {
+                                shared.subscribed.lock().unwrap_or_else(|e| e.into_inner())
+                                    .observe_reward(reward_id, reward);
+                            }
                             sink(normalized);
                         }
                     }
@@ -2206,15 +2314,42 @@ fn first_non_empty(event: &Value, keys: &[&str]) -> String {
     String::new()
 }
 
+// Each worker publishes to its own session. Dropping the handle signals stop without waiting for Helix.
+struct TwitchSession {
+    status: Arc<Mutex<TwitchStatus>>,
+    subscribed: Arc<Mutex<TwitchSubscriptions>>,
+    #[cfg(feature = "rune-ui")]
+    selected: bool,
+    worker: Option<Background>,
+}
+
+impl TwitchSession {
+    fn new(status: TwitchStatus) -> Self {
+        Self {
+            #[cfg(feature = "rune-ui")]
+            selected: !matches!(status, TwitchStatus::Disconnected),
+            status: Arc::new(Mutex::new(status)),
+            subscribed: Arc::default(),
+            worker: None,
+        }
+    }
+
+    fn status(&self) -> TwitchStatus {
+        self.status
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+}
+
 /// The live Twitch service: tokens in the keychain, Helix calls and one EventSub socket.
 pub struct TwitchService {
     config: TwitchConfig,
     tokens: Arc<TwitchTokenStore>,
     oauth: Arc<TwitchOAuth>,
     helix: Arc<HelixClient>,
-    status: Arc<Mutex<TwitchStatus>>,
     sink: Option<TwitchEventSink>,
-    eventsub: Mutex<Option<Background>>,
+    session: Mutex<TwitchSession>,
 }
 
 impl std::fmt::Debug for TwitchService {
@@ -2253,15 +2388,13 @@ impl TwitchService {
             tokens.clone(),
             oauth.clone(),
         )?);
-        let status = Arc::new(Mutex::new(TwitchStatus::Disconnected));
         Ok(Self {
             config,
             tokens,
             oauth,
             helix,
-            status,
             sink,
-            eventsub: Mutex::new(None),
+            session: Mutex::new(TwitchSession::new(TwitchStatus::Disconnected)),
         })
     }
 
@@ -2313,50 +2446,76 @@ impl TwitchService {
         redirect_uri: &str,
     ) -> Result<(), TwitchError> {
         let token = self.oauth.exchange_code(code, verifier, redirect_uri)?;
-        self.tokens.store(&token)?;
-        *self
-            .status
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = TwitchStatus::Connected {
-            identity: self.config.identity.clone(),
-        };
-        Ok(())
+        self.connect_with_token(token)
     }
 
     /// Stores a token pair the user brought along.
     pub fn connect_with_token(&self, token: TwitchToken) -> Result<(), TwitchError> {
         self.tokens.store(&token)?;
-        *self
-            .status
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = TwitchStatus::Connected {
+        *self.session() = TwitchSession::new(TwitchStatus::Connected {
             identity: self.config.identity.clone(),
-        };
+        });
         Ok(())
+    }
+
+    fn session(&self) -> std::sync::MutexGuard<'_, TwitchSession> {
+        self.session.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn window_status(
+        &self,
+    ) -> (
+        bool,
+        Option<TwitchTokenMetadata>,
+        Option<TwitchSubscriptions>,
+    ) {
+        let session = self.session();
+        let status = session.status.lock().unwrap_or_else(|e| e.into_inner());
+        let connected =
+            session.worker.is_some() && matches!(*status, TwitchStatus::Connected { .. });
+        // A transport failure ends delivery, not the selection of credentials for Reconnect or Disconnect.
+        let metadata = if session.selected {
+            self.tokens.metadata()
+        } else {
+            None
+        };
+        let subscriptions = if connected {
+            session
+                .subscribed
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+        } else {
+            TwitchSubscriptions::default()
+        };
+        (connected, metadata, Some(subscriptions))
+    }
+
+    // A linked title belongs to the channel that supplied it, not to a goof that can outlive that connection.
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn remember_rewards(&self, broadcaster: &str, rewards: &[(String, String, u64)]) {
+        let session = self.session();
+        if !matches!(session.status(), TwitchStatus::Connected { identity } if identity == broadcaster)
+        {
+            return;
+        }
+        let mut current = session.subscribed.lock().unwrap_or_else(|e| e.into_inner());
+        current.rewards = Arc::default();
+        for (id, title, _) in rewards {
+            current.observe_reward(id, title);
+        }
     }
 
     /// Stops the EventSub socket and forgets the connection state; the token stays stored.
     pub fn disconnect(&self) {
-        let eventsub = self
-            .eventsub
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take();
-        if let Some(eventsub) = eventsub {
-            eventsub.stop();
-        }
-        *self
-            .status
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = TwitchStatus::Disconnected;
+        *self.session() = TwitchSession::new(TwitchStatus::Disconnected);
     }
 
     /// Whether the stored token carries every scope of a list.
     pub fn has_scopes(&self, scopes: &[&str]) -> Result<bool, TwitchError> {
         let token = self.tokens.load()?.ok_or(TwitchError::NotConnected)?;
-        Ok(scopes
-            .iter()
-            .all(|scope| token.scopes.iter().any(|known| known == scope)))
+        Ok(token.has_scopes(scopes))
     }
 
     fn require_scopes(&self, scopes: &[&str]) -> Result<(), TwitchError> {
@@ -2365,14 +2524,46 @@ impl TwitchService {
         }
         Err(TwitchError::ScopeMissing(scopes.join(" ")))
     }
+
+    pub(crate) fn subscribe_available(&self) -> Result<(), TwitchError> {
+        self.start_subscription(&TwitchEventKind::ALL)
+    }
+
+    fn start_subscription(&self, kinds: &[TwitchEventKind]) -> Result<(), TwitchError> {
+        let next = TwitchSession::new(TwitchStatus::Connecting);
+        let status = next.status.clone();
+        *self.session() = next;
+        let eventsub = self.helix.user_id().map(|user_id| {
+            TwitchEventSub::new(
+                self.config.eventsub_url.clone(),
+                self.helix.clone(),
+                user_id.clone(),
+                user_id,
+                kinds.to_vec(),
+                self.sink.clone(),
+                status.clone(),
+            )
+        });
+        let mut session = self.session();
+        if !Arc::ptr_eq(&session.status, &status) {
+            return Err(TwitchError::NotConnected);
+        }
+        let worker = eventsub
+            .and_then(|socket| {
+                session.subscribed = socket.subscribed.clone();
+                socket.spawn()
+            })
+            .inspect_err(|_| {
+                *status.lock().unwrap_or_else(|e| e.into_inner()) = TwitchStatus::Disconnected;
+            })?;
+        session.worker = Some(worker);
+        Ok(())
+    }
 }
 
 impl TwitchClient for TwitchService {
     fn status(&self) -> TwitchStatus {
-        self.status
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+        self.session().status()
     }
 
     fn send_chat(&self, channel: &str, message: &str) -> Result<(), TwitchError> {
@@ -2384,34 +2575,13 @@ impl TwitchClient for TwitchService {
         if kinds.is_empty() {
             return Ok(());
         }
+        let token = self.helix.current_token()?;
         for kind in kinds {
-            self.require_scopes(kind.required_scopes())?;
+            if !token.has_scopes(kind.required_scopes()) {
+                return Err(TwitchError::ScopeMissing(kind.required_scopes().join(" ")));
+            }
         }
-        let user_id = self.helix.user_id()?;
-        let broadcaster_id = user_id.clone();
-        let previous = self
-            .eventsub
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take();
-        if let Some(previous) = previous {
-            previous.stop();
-        }
-        let eventsub = TwitchEventSub::new(
-            self.config.eventsub_url.clone(),
-            self.helix.clone(),
-            broadcaster_id,
-            user_id,
-            kinds.to_vec(),
-            self.sink.clone(),
-            self.status.clone(),
-        );
-        let background = eventsub.spawn()?;
-        *self
-            .eventsub
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(background);
-        Ok(())
+        self.start_subscription(kinds)
     }
 
     fn viewer_count(&self, channel: &str) -> Result<i64, TwitchError> {

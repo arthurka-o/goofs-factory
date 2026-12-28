@@ -36,18 +36,22 @@ export async function exerciseStudio({ desktop, basePrompt, revisionPrompt, chec
     return predicate(snapshot) ? snapshot : null;
   }, { label, timeout: 15000 });
   const submit = async (mode, key, value, button, target) => {
+    const before = await rpc("ui.snapshot");
+    const existing = new Set(before.creation.map(row => row.id));
     await rpc("ui.setInput", { key, value });
-    await click(button);
-    const matches = job => job.mode === mode && (!target || job.goofId === target);
-    const snap = await screen(mode, s => s.creation.some(j => matches(j) && ["awaiting_contract", "failed"].includes(j.stage)));
+    await click("role:button:" + button);
+    const matches = job => !existing.has(job.id) && job.mode === mode && (!target || job.goofId === target);
+    const snap = await screen(mode, s => s.creation.some(j => matches(j) && j.stage !== "interpreting"));
     const row = snap.creation.find(matches);
+    const approve = mode === "create" ? "Approve & build" : "Approve change";
     check(mode === "create" ? "base.contract" : "revision.contract",
-      row.stage === "awaiting_contract" && snap.texts.includes(mode === "create" ? "Approve & build" : "Approve change"),
+      row.stage === "awaiting_contract" && snap.screen === "Workbench" && snap.texts.includes("Review the plan") &&
+      snap.elements.some(e => e.key === "creation-approve:" + row.id && e.name === approve && !e.disabled),
       "awaiting_contract", row.stage);
     return row.id;
   };
-  const approve = async (id, button, checkpoint) => {
-    await click(button);
+  const approve = async (id, checkpoint) => {
+    await click("key:creation-approve:" + id);
     const job = await waitFor(async () => {
       const current = await rpc("creation.get", { jobId: id });
       return ["done", "answered", "failed", "blocked", "cancelled", "interrupted"].includes(current.stage) ? current : null;
@@ -57,9 +61,9 @@ export async function exerciseStudio({ desktop, basePrompt, revisionPrompt, chec
   };
 
   await rpc("ui.start");
-  await screen("dashboard", s => s.screen === "Dashboard");
+  await screen("Home", s => s.screen === "Dashboard" && s.elements.some(e => e.key === "dashboard.prompt"));
   const baseId = await submit("create", "dashboard.prompt", basePrompt, "Send idea");
-  const base = await approve(baseId, "Approve & build", "base.delivered");
+  const base = await approve(baseId, "base.delivered");
   const { goofId } = base.result;
   const installed = async () => (await rpc("goofs.list")).goofs.find(row => row.id === goofId);
   const original = await installed();
@@ -71,19 +75,22 @@ export async function exerciseStudio({ desktop, basePrompt, revisionPrompt, chec
   const viewPath = join(desktop.profile, "instances", instanceId, "view.js");
   const oldView = readFileSync(viewPath);
   const path = join(desktop.profile, "workspace", "goofs", goofId, "logic.test.ts");
+  await screen("base ready", s => s.creation.some(j => j.id === baseId && j.stage === "done") &&
+    s.instances.some(i => i.id === instanceId && i.status === "running") && s.texts.includes("Your goof is ready"));
+  await click("role:button:Open goof");
+  await screen("Studio", s => s.screen === "Goof Studio" && s.focus.goofId === goofId &&
+    s.workspace === "Live" && s.elements.some(e => e.key === "configure"));
   check("seed.legacy", seedLegacy(desktop.profile, base, path));
-
-  await screen("base ready", s => s.texts.includes("Open goof"));
-  await click("Open goof");
-  await screen("Studio", s => s.screen === "Goof Studio" && s.focus.goofId === goofId);
-  await click("role:button:Configure");
-  const studio = await screen("Configure", s => s.texts.includes("Ask for a change"));
+  await click("key:configure");
+  await screen("Configure", s => s.elements.some(e => e.key === "studio-options" && e.name === "Setup options"));
+  await click("key:studio-options");
+  const studio = await screen("Setup options", s => s.elements.some(e => e.role === "button" && e.name === "Ask for a change"));
   check("studio.opened", studio.texts.includes("Ask for a change") && !studio.texts.includes("Review the change"));
   await click("role:button:Ask for a change");
   await screen("revision workspace", s => s.screen === "Workbench" && s.texts.includes("Back to Studio"));
   const jobId = await submit("revise", "studio.change", revisionPrompt, "Send", goofId);
-  const revision = await approve(jobId, "Approve change", "revision.delivered");
-  const ready = await screen("revision ready", s => s.texts.includes("The new version is ready"));
+  const revision = await approve(jobId, "revision.delivered");
+  const ready = await screen("revision ready", s => s.creation.some(j => j.id === jobId && j.stage === "done") && s.texts.includes("The new version is ready"));
   const { events } = await rpc("creation.events", { jobId });
   const ofKind = kind => events.filter(event => event.kind === kind);
   const alignment = ofKind("acceptance_controls_aligned");

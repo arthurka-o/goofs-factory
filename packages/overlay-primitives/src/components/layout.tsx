@@ -12,6 +12,7 @@ import type {
 } from "@goofs/goof-sdk/props";
 import { colorVar } from "../tokens.js";
 import { radiusVar, shadowVar, spaceVar, styleVars } from "../utils.js";
+import { StageScale } from "./stage-scale.js";
 
 function scaleFor(
   frameWidth: number,
@@ -20,8 +21,8 @@ function scaleFor(
   height: number,
   fit: StageProps["fit"],
 ): number {
+  if (frameWidth <= 0 || frameHeight <= 0) return 0;
   if (fit === "none" || fit === "fill") return 1;
-  if (frameWidth <= 0 || frameHeight <= 0) return 1;
   const horizontal = frameWidth / width;
   const vertical = frameHeight / height;
   return fit === "cover" ? Math.max(horizontal, vertical) : Math.min(horizontal, vertical);
@@ -37,7 +38,7 @@ export function Stage({
   children,
 }: StageProps): ReactNode {
   const frameRef = useRef<HTMLDivElement | null>(null);
-  const [scale, setScale] = useState(1);
+  const [scale, setScale] = useState(0);
 
   useEffect(() => {
     const frame = frameRef.current;
@@ -62,11 +63,13 @@ export function Stage({
         style={styleVars({
           "--gf-stage-width": width + "px",
           "--gf-stage-height": height + "px",
-          "--gf-stage-scale": String(scale),
+          "--gf-stage-scale": String(scale || 1),
           "--gf-stage-bg": background === "transparent" ? "transparent" : colorVar(background),
         })}
       >
-        <div className="gf-stage-safe">{children}</div>
+        <div className="gf-stage-safe">
+          <StageScale.Provider value={scale}>{children}</StageScale.Provider>
+        </div>
       </div>
     </div>
   );

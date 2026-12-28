@@ -86,9 +86,11 @@ pub struct PanelShortcut {
 }
 
 pub struct ActivePanel<'a> {
+    pub example: bool,
     pub target: PanelTarget,
     pub panel_id: &'a str,
     pub manifest: &'a PanelManifest,
+    pub images: &'a std::collections::BTreeMap<String, std::path::PathBuf>,
     pub state: &'a Value,
 }
 
@@ -187,19 +189,18 @@ pub fn active_panel(state: &Ui) -> Option<ActivePanel<'_>> {
         return None;
     }
     let goof_id = state.focus.goof_id.as_deref()?;
-    let entry = state
-        .snapshot
-        .panels
-        .iter()
-        .find(|entry| entry.panel_id == goof_id)?;
-    let manifest = entry.active.as_ref()?;
-    let (target, value) = match state.workspace {
+    let (target, value, example, run) = match state.workspace {
         Workspace::Configure => return None,
         Workspace::Live => {
             let live = state
                 .focused_instance(goof_id)
                 .filter(|row| row.status == "running")?;
-            (PanelTarget::Live(live.id.clone()), &live.state)
+            (
+                PanelTarget::Live(live.id.clone()),
+                &live.state,
+                live.example_panel.as_deref(),
+                Some(live.access.as_ref()?),
+            )
         }
         Workspace::Rehearse => {
             let rehearsal = state
@@ -210,12 +211,32 @@ pub fn active_panel(state: &Ui) -> Option<ActivePanel<'_>> {
             (
                 PanelTarget::Rehearsal(rehearsal.id.clone()),
                 rehearsal.state.as_ref(),
+                rehearsal.example_panel.as_deref(),
+                None,
             )
         }
     };
+    let (manifest, images) = if let Some(example) = example {
+        (&example.manifest, &example.images)
+    } else {
+        let entry = state
+            .snapshot
+            .panels
+            .iter()
+            .find(|entry| entry.panel_id == goof_id)?;
+        let active = entry.active.as_ref()?;
+        if let Some(run) = run
+            && !run.panel.as_ref()?.accepts(active, entry.reload.as_ref())
+        {
+            return None;
+        }
+        (active, &entry.images)
+    };
     Some(ActivePanel {
+        example: example.is_some(),
+        images,
         target,
-        panel_id: manifest.panel_id.as_str(),
+        panel_id: goof_id,
         manifest,
         state: value,
     })
@@ -269,6 +290,8 @@ fn suspended(state: &Ui, tx: &Tx) -> bool {
         || state.workspace == Workspace::Configure
         || state.palette
         || state.picker.is_some()
+        || state.studio_sheet.is_some()
+        || state.simulation.editing()
         || state.confirm.is_some()
         || state.alerts_open
         || state.integrations_open

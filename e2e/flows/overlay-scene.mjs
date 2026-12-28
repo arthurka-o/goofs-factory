@@ -23,8 +23,8 @@ function missingResourceLabel(response) {
   return "missing overlay resource (" + type + ", " + route + ")";
 }
 
-async function openOverlay(browser, url) {
-  const page = await browser.newPage();
+async function openOverlay(browser, url, deviceScaleFactor = 1) {
+  const page = await browser.newPage({ deviceScaleFactor });
   const errors = [];
   page.on("response", response => {
     if (response.status() === 404) errors.push(missingResourceLabel(response));
@@ -39,20 +39,52 @@ async function openOverlay(browser, url) {
   return { page, frame, errors };
 }
 
+async function checkSceneFallback(browser, url) {
+  const health = readFileSync(join(repoRoot, "apps/desktop/src/rune_ui/preview/health.js"), "utf8");
+  for (const allowCanvas of [true, false]) {
+    const page = await browser.newPage();
+    try {
+      await page.addInitScript(allow => {
+        if (window !== window.top) return;
+        const original = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function(kind, ...args) {
+          if (this.id === "goofs-scene-canvas" && !(allow && kind === "2d")) return null;
+          return original.call(this, kind, ...args);
+        };
+      }, allowCanvas);
+      await page.goto(url).catch(() => { throw new Error("could not load the scene fallback fixture"); });
+      await page.waitForFunction(() => {
+        const api = window.__GOOFS_OVERLAY__;
+        return api && (api.isReady() || api.phase === "failed") && (api.getBackend() ||
+          api.getHealth().some(e => e.message.includes("no scene backend")));
+      });
+      const result = await page.evaluate(health);
+      assertEqual(result, allowCanvas ? 1 : -1, allowCanvas ?
+        "successful canvas fallback keeps inline preview healthy" : "no renderer fails the shared inline preview probe");
+      if (allowCanvas) assertEqual(await page.evaluate(() => window.__GOOFS_OVERLAY__.getBackend()), "canvas2d", "GPU failure uses Canvas");
+    } finally {
+      await page.close();
+    }
+  }
+}
+
 async function checkInfoWidgets(desktop, browser) {
   const goofId = "chat-identity";
   const dir = join(desktop.profile, "workspace", "goofs", goofId);
   cpSync(join(repoRoot, "e2e", "fixtures", goofId), dir, { recursive: true });
-  writeFileSync(join(dir, "view.tsx"), `import { InfoWidget, Stage } from "@goofs/overlay-primitives";
+  writeFileSync(join(dir, "view.tsx"), `import { Image, InfoWidget, Stage, useViewport } from "@goofs/overlay-primitives";
 import type { ViewProps } from "@goofs/goof-sdk";
 import type { State } from "./state";
 
 export default function View({ state }: ViewProps<State>) {
+  const { width, height, dpr } = useViewport();
   return <>
     <InfoWidget label="Daily goal" headline="Messages" meta={state.chats + " / 4"}
       rows={[{ key: "today", label: "Today", value: state.chats, percent: state.chats * 25, highlight: state.chats >= 4 }]} />
+    {state.lastAuthor === "Image" && <Image asset={"green" + ".png"} alt="Tomato" />}
     <Stage width={960} height={540}>
       <InfoWidget label="Recent players" position="bottom-right" headline={state.lastAuthor || "Join in"}
+        meta={width + "x" + height + "@" + dpr}
         rows={state.recent.slice(0, -1).reverse().map((m, i) => ({ key: m.id, label: m.author, rank: i + 2 }))} />
     </Stage>
   </>;
@@ -60,7 +92,8 @@ export default function View({ state }: ViewProps<State>) {
   assert((await desktop.rpc("goofs.validate", { goofId })).ok, "the SDK and bundler accept information widgets");
   const { capability } = await desktop.rpc("instances.create", { goofId, id: "widgets" });
   await desktop.rpc("instances.start", { instanceId: "widgets" });
-  const { page, frame, errors } = await openOverlay(browser, desktop.ready.url + "/obs/widgets?key=" + capability);
+  const dpr = 1.5;
+  const { page, frame, errors } = await openOverlay(browser, desktop.ready.url + "/obs/widgets?key=" + capability, dpr);
   await frame.getByText("Join in").waitFor();
   const meter = frame.getByRole("meter", { name: "Today" });
   assertEqual(await meter.getAttribute("aria-valuenow"), "0", "the empty goal has a visible zero");
@@ -74,6 +107,7 @@ export default function View({ state }: ViewProps<State>) {
   for (const width of [960, 1920]) {
     const height = width * 9 / 16;
     await page.setViewportSize({ width, height });
+    await frame.getByText(width + "x" + height + "@" + dpr, { exact: true }).waitFor();
     await frame.waitForFunction(w => document.querySelector(".gf-stage").getBoundingClientRect().width === w, width);
     const [goal, players] = await frame.locator("section").evaluateAll(cards => cards.map(c => c.getBoundingClientRect().toJSON()));
     assert(goal.x > 0 && goal.y > 0 && goal.right < players.x && players.right < width && players.bottom < height,
@@ -82,6 +116,13 @@ export default function View({ state }: ViewProps<State>) {
   }
   assert(Math.abs(bounds[1].width - 2 * bounds[0].width) < 1, "the widget scales with the viewport");
   assertEqual(errors, [], "information widgets render without browser errors");
+  await desktop.rpc("instances.event", { instanceId: "widgets", event: {
+    type: "chat", message: { id: "image", author: "Image", body: "hi" },
+  } });
+  await frame.locator(".gf-image-placeholder").waitFor({ state: "attached" });
+  const health = readFileSync(join(repoRoot, "apps/desktop/src/rune_ui/preview/health.js"), "utf8");
+  await waitFor(async () => await page.evaluate(health) === -1,
+    { label: "a rejected asset request cannot leave a healthy placeholder", timeout: 3000 });
   await page.close();
   await desktop.rpc("instances.stop", { instanceId: "widgets" });
 }
@@ -171,10 +212,11 @@ async function checkScopedClear(desktop, browser) {
   }
   writeFileSync(join(dir, "goof.json"), JSON.stringify(manifest));
   writeFileSync(join(dir, "view.tsx"), `
-    import { SceneCanvas, Stage } from "@goofs/overlay-primitives";
+    import { SceneCanvas, Stage, Text, useScene } from "@goofs/overlay-primitives";
     export default function View() {
       return <Stage width={1920} height={1080}>
         <SceneCanvas sceneId="stage" /><SceneCanvas sceneId="scene-0" />
+        <Text>Stage: {useScene("stage").summary?.requestedCount ?? -1}</Text>
       </Stage>;
     }`);
   writeFileSync(join(dir, "logic.test.ts"), `export const scenarios = [{ id: "clear", steps: [
@@ -220,6 +262,8 @@ async function checkScopedClear(desktop, browser) {
               const entity = { id: 1, x: 600, y: 540, red: 255, green: 150, blue: 30, alpha: 255, depth: 1 };
               await ctx.scene.batch("stage", encodeBatch("stage", stageGeneration, seq - 1, seq - 1, [entity], []));
               await ctx.scene.batch("scene-0", encodeBatch("scene-0", stageGeneration, seq + 1, seq + 1, [entity], []));
+            } else if (input === "redraw") {
+              await ctx.scene.draw({ sceneId: "stage", spec: sceneSpec("stage", "probe"), generation: stageGeneration + 1 });
             } else if (input === "mismatch") {
               await ctx.scene.draw({ sceneId: "stage", spec: sceneSpec("scene-0", "probe") });
             } else if (input === "clear") {
@@ -256,10 +300,36 @@ async function checkScopedClear(desktop, browser) {
   try {
     ws.send({ _tag: "hello", ticket: capability });
     await ws.next(m => m._tag === "hello.ok", 5000, "scene probe hello");
-    assertEqual(await send("fill"), "accepted", "draw and batch reach both scenes");
+    const stalled = await browser.newPage();
+    try {
+      await stalled.clock.install();
+      const pixi = await page.evaluate(() => new URL(JSON.parse(document.getElementById("goofs-pixi-backend").textContent), location.href).pathname);
+      let requested = false;
+      await stalled.route(u => u.pathname === pixi, () => { requested = true; });
+      await stalled.goto(url).catch(() => { throw new Error("could not load a late scene"); });
+      await stalled.waitForFunction(() => window.__GOOFS_OVERLAY__?.isReady());
+      assertEqual(await stalled.evaluate(() => window.__GOOFS_OVERLAY__.getBackend()), null,
+        "an empty stage needs no renderer");
+      assertEqual(await send("fill"), "accepted", "draw and batch reach both scenes");
+      await waitFor(() => requested, { label: "the first batch requests the lazy renderer" });
+      await stalled.clock.fastForward(10_000);
+      const health = readFileSync(join(repoRoot, "apps/desktop/src/rune_ui/preview/health.js"), "utf8");
+      assertEqual(await stalled.evaluate(health), -1, "a stalled renderer cannot certify a blank scene");
+    } finally {
+      await stalled.close();
+    }
     await checkCounts(1, "a batch before the first spec cannot suppress the first valid frame");
+    const countInView = count => waitFor(() => page.frameLocator("#goofs-view-frame").getByText("Stage: " + count).isVisible(),
+      { label: "sandbox summary reflects " + count + " units", timeout: 4000 });
+    await countInView(1);
+    await page.setViewportSize({ width: 960, height: 540 });
+    await waitFor(() => page.evaluate(() => {
+      const canvas = document.getElementById("goofs-scene-canvas");
+      return canvas.width === 960 && canvas.height === 540;
+    }), { label: "the privileged canvas backing size follows a browser resize at 1x", timeout: 8000 });
     assertEqual(await send("clear"), "accepted", "SDK clear reaches the host");
     await checkCounts(0, "only the requested scene clears");
+    await countInView(0);
     const clear = await ws.next(m => m._tag === "scene.command", 5000, "generated clear");
     assertEqual(clear.command, { _tag: "scene.clear" }, "generated clients keep the tagged command");
     await page.reload();
@@ -287,7 +357,21 @@ async function checkScopedClear(desktop, browser) {
     });
     await page.waitForFunction(() => window.__GOOFS_OVERLAY__.getSummary("stage").recoveries > 0);
     await checkCounts(0, "context recovery respects the clear");
+    assertEqual(await send("fill"), "accepted", "a fresh batch repopulates the stage");
+    await checkCounts(1, "the stage holds one unit before replacement");
+    await countInView(1);
+    assertEqual(await send("redraw"), "accepted", "a new generation can start without a batch");
+    await checkCounts(0, "the new generation replaces only its own entities");
+    await countInView(0);
     assertEqual(sceneHealthErrors(await page.evaluate(() => window.__GOOFS_OVERLAY__.getHealth())), [], "no rejected overlay frames");
+    const health = readFileSync(join(repoRoot, "apps/desktop/src/rune_ui/preview/health.js"), "utf8");
+    await page.clock.install();
+    await page.evaluate(() => {
+      document.getElementById("goofs-scene-canvas").dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+    });
+    assertEqual(await page.evaluate(health), 1, "the renderer gets time to restore a lost context");
+    await page.clock.fastForward(10_000);
+    assertEqual(await page.evaluate(health), -1, "a permanently lost surface cannot report a working preview");
     assertEqual(errors, [], "the scene probe has no browser errors");
   } finally {
     ws.close();
@@ -323,6 +407,7 @@ export default async function run() {
     const rpsStarted = await desktop.rpc("instances.start", { instanceId: "rps" });
     assert(rps.status === "stopped" && rpsStarted.status === "running", "rps instance starts");
     const rpsUrl = desktop.ready.url + "/obs/rps?key=" + rps.capability;
+    await checkSceneFallback(browser, rpsUrl);
     const { page: rpsPage, frame: rpsFrame, errors: rpsErrors } = await openOverlay(browser, rpsUrl);
 
     const backend = await waitFor(() => rpsPage.evaluate(() => window.__GOOFS_OVERLAY__.getBackend()),

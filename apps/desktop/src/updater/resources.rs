@@ -57,9 +57,9 @@ fn only_packaged_files(path: &Path) -> bool {
         entries.all(|entry| {
             let Ok(entry) = entry else { return false };
             match entry.file_name().to_str() {
-                Some("sidecar.mjs" | "update.pub" | "library.pub" | PENDING) => {
-                    entry.file_type().is_ok_and(|ty| ty.is_file())
-                }
+                Some(
+                    "sidecar.mjs" | "update.pub" | "library.pub" | "Inter-LICENSE.txt" | PENDING,
+                ) => entry.file_type().is_ok_and(|ty| ty.is_file()),
                 Some("node" | "node_modules" | "harness" | "goofs" | "prompts" | "overlay") => {
                     directory(&entry.path())
                 }

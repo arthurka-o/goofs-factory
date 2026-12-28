@@ -42,8 +42,13 @@ static RU: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
     for source in [
         include_str!("locales/ru/common.json"),
         include_str!("locales/ru/shell.json"),
+        include_str!("locales/ru/workspace.json"),
+        include_str!("locales/ru/activity.json"),
         include_str!("locales/ru/settings.json"),
         include_str!("locales/ru/studio.json"),
+        include_str!("locales/ru/configure.json"),
+        include_str!("locales/ru/library.json"),
+        include_str!("locales/ru/workbench.json"),
         include_str!("locales/ru/feedback.json"),
     ] {
         match serde_json::from_str::<HashMap<String, String>>(source) {
@@ -71,6 +76,20 @@ pub fn tr(source: &str) -> &str {
         Language::English => source,
         Language::Russian => RU.get(source).map_or(source, String::as_str),
     }
+}
+
+pub fn counted(n: u64, one: &'static str, few: &'static str, many: &'static str) -> &'static str {
+    let source = match CURRENT.get() {
+        Language::English if n == 1 => one,
+        Language::English => few,
+        Language::Russian if (11..=14).contains(&(n % 100)) => many,
+        Language::Russian => match n % 10 {
+            1 => one,
+            2..=4 => few,
+            _ => many,
+        },
+    };
+    tr(source)
 }
 
 // Substitute only template slots; braces inside a viewer or file name are literal data.

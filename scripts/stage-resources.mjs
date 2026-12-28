@@ -51,6 +51,7 @@ function sameFile(source, target) {
 }
 
 const markerPath = join(out, ".staging.json");
+const interLicense = join(repoRoot, "assets", "fonts", "Inter-LICENSE.txt");
 const sources = [
   join(repoRoot, "packages", "harness", "dist", "sidecar.mjs"),
   join(repoRoot, "packages", "goof-sdk"),
@@ -59,6 +60,7 @@ const sources = [
   join(repoRoot, "goofs"),
   join(repoRoot, "packaging", "keys", "library.pub"),
   join(repoRoot, "packaging", "keys", "update.pub"),
+  interLicense,
 ];
 const sourceMtime = Math.max(...sources.map(newestMtime));
 const nodeVersion = process.version;
@@ -109,6 +111,7 @@ if (
   marker.stageVersion === stageVersion &&
   marker.nodeVersion === nodeVersion &&
   marker.sourceMtime === sourceMtime &&
+  sameFile(interLicense, join(out, "Inter-LICENSE.txt")) &&
   sameFile(
     join(repoRoot, "packages", "harness", "dist", "sidecar.mjs"),
     join(out, "sidecar.mjs"),
@@ -123,6 +126,7 @@ if (
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 copyFile(join(repoRoot, "packages", "harness", "dist", "sidecar.mjs"), join(out, "sidecar.mjs"));
+copyFile(interLicense, join(out, "Inter-LICENSE.txt"));
 
 for (const keyName of ["library.pub", "update.pub"]) {
   copyFile(join(repoRoot, "packaging", "keys", keyName), join(out, keyName));

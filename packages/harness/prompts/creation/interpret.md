@@ -37,6 +37,11 @@ text questions and all other outcomes. Treat their answer as the next message.
 Example fields for either question type:
 `"reply": "Who moves the spotlight?", "choices": ["The streamer", "Everyone in chat", "One viewer at a time"]`
 
+For `brainstorm`, summarize settled details for the draft preview in the Workbench language.
+Use a provisional `name` and one or two short lines in `cardDescription` (72 characters total,
+separated by a newline). Include `viewerOverlay` only when known. Omit uncertain details
+and keep `items` empty until the streamer has chosen a direction.
+
 ## Feasibility
 
 Separate what the goof controls from the stakes the streamer describes. A real-world

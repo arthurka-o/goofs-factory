@@ -57,6 +57,7 @@ pub enum Command {
     DiscardSetup,
     LoadRewards(uuid::Uuid),
     ChooseReward(uuid::Uuid, String, String),
+    ToggleTrigger(uuid::Uuid, String),
     ToggleAudience(uuid::Uuid, String, String),
     InspectSetup(String),
     ResetSetup(String, String),
@@ -65,12 +66,9 @@ pub enum Command {
     Media(crate::instances::media::manage::Change),
     ImportMedia(String, String, String, std::path::PathBuf),
     Assign(String, String, String, Value),
+    SampleSetup(uuid::Uuid, String),
     Refresh,
-    Focus {
-        goof_id: Option<String>,
-        instance_id: Option<String>,
-        creation_id: Option<String>,
-    },
+    Focus(Focus),
     SetTheme(String),
     SetSetting {
         key: String,
@@ -85,6 +83,10 @@ pub enum Command {
     CreationFeedback {
         job_id: String,
         message: String,
+    },
+    KeepReviewedPlan {
+        job_id: String,
+        updated_at: i64,
     },
     CreationApprove {
         job_id: String,
@@ -111,10 +113,14 @@ pub enum Command {
     StartSaved {
         goof_id: String,
         instance_id: String,
-        fresh: bool,
+        replace: Option<crate::instances::SavedProgress>,
     },
     InstanceStop {
         instance_id: String,
+    },
+    SaveStopped {
+        instance_id: String,
+        updated_at: i64,
     },
     InstanceStreamStop {
         instance_id: String,
@@ -274,7 +280,6 @@ pub enum Level {
 pub enum Event {
     ReportSubmitted(bool),
     QuitAfterUpdate,
-    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
     Preview(Option<super::preview::Endpoint>),
     Snapshot(Box<Snapshot>),
     Placement(
@@ -283,6 +288,8 @@ pub enum Event {
         String,
     ),
     SetupRoute(String, bool),
+    RevisionSubmitted(String, String),
+    CreationFeedbackFailed(String),
     PracticeReady(String),
     Replayed(String, String),
     PracticeStopped(String),
@@ -436,7 +443,6 @@ struct Worker {
     focus: Focus,
     probe: Probe,
     goofs: Vec<GoofRow>,
-    recommended: Vec<GoofRow>,
     goofs_at: i64,
     panels: Vec<PanelEntry>,
     panels_at: i64,
@@ -460,7 +466,6 @@ impl Worker {
             focus: Focus::default(),
             probe: Probe::default(),
             goofs: Vec::new(),
-            recommended: Vec::new(),
             goofs_at: 0,
             panels: Vec::new(),
             panels_at: 0,
@@ -493,11 +498,11 @@ impl Worker {
 
     fn refresh(&mut self) -> Snapshot {
         let now = now_ms();
-        let twitch_status = self.state.services().twitch.status();
-        self.probe.twitch_connected = twitch_status
-            .get("connected")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        (
+            self.probe.twitch_connected,
+            self.probe.twitch_metadata,
+            self.probe.twitch_subscribed,
+        ) = self.state.services().twitch.window_status();
         if !self.probed_obs {
             self.probed_obs = true;
             let _ = self.obs_detect();
@@ -609,7 +614,6 @@ impl Worker {
         self.probe.creation = creation;
         if now - self.goofs_at > LIBRARY_TTL_MS {
             self.goofs = model::load_library(&self.ctx);
-            self.recommended = model::load_recommended(&self.ctx);
             self.goofs_at = now;
             if self.rehearsal.as_ref().is_some_and(|session| {
                 !self
@@ -639,6 +643,9 @@ impl Worker {
         }
         if now - self.panels_at > PANEL_TTL_MS {
             self.panels = model::load_panels(&self.ctx);
+            for entry in &mut self.panels {
+                entry.reload = self.state.services().goofs.panel_reload(&entry.panel_id);
+            }
             self.panels_at = now;
         }
         let candidates = self
@@ -672,13 +679,15 @@ impl Worker {
         self.probe.candidates = candidates;
         self.probe.extensions = extensions;
         self.probe.curated = curated;
+        if !self.ctx.test_mode {
+            self.probe.obs_online = self.state.services().obs.backend_online();
+        }
         self.refresh_obs_pending();
         let mut snapshot = model::build(
             &self.ctx,
             &self.focus,
             &self.probe,
             self.goofs.clone(),
-            self.recommended.clone(),
             self.panels.clone(),
         );
         let instances = self.state.services().instances.clone();
@@ -704,23 +713,49 @@ impl Worker {
         }
         snapshot.setup = self.setup.clone();
         snapshot.media = self.media.clone();
-        snapshot.rehearsal = self.rehearsal.as_ref().map(|s| s.view.clone());
-        if let Some(view) = &mut snapshot.rehearsal
-            && snapshot
-                .goofs
-                .iter()
-                .any(|goof| goof.id == view.goof_id && goof.visual == Some(false))
-        {
-            view.visual = false;
-        }
+        snapshot.rehearsal = self.rehearsal.as_ref().map(|s| s.studio_view());
+        let selected = self.focus.instance_id.clone().or_else(|| {
+            let goof = self.focus.goof_id.as_ref()?;
+            snapshot.preferred_instance(goof).map(|i| i.id.clone())
+        });
         for instance in &mut snapshot.instances {
             instance.stream_stop_armed = instances.stream_stop_armed(&instance.id);
-            instance.can_arm_stream_stop = instances.can_arm_stream_stop(&instance.id);
+            instance.access = instances.live_access(&instance.id);
+            instance.can_arm_stream_stop = instance
+                .access
+                .as_ref()
+                .is_some_and(|a| a.can_arm_stream_stop);
             instance.feedback = instances.feedback(&instance.id);
-            if instance.status == "running"
+            if let Some(access) = &instance.access {
+                instance.status = "running".into();
+                instance.retry_on_restart = false;
+                // A missing installation can still have a live runner, but no editable source.
+                if !snapshot.goofs.iter().any(|g| g.id == instance.goof_id) {
+                    instance.live_only = Some(Box::new(GoofRow {
+                        id: instance.goof_id.clone(),
+                        name: instance.name.clone(),
+                        read_only: true,
+                        tree_sha256: access.tree_sha256.clone(),
+                        example: access.example.clone(),
+                        ..GoofRow::default()
+                    }));
+                }
+                let focused = self.focus.goof_id.as_ref() == Some(&instance.goof_id);
+                (instance.defs, instance.controls, instance.example_panel) =
+                    instances.studio_controls(&instance.id, focused);
+            } else if selected.as_ref() == Some(&instance.id)
                 && self.focus.goof_id.as_ref() == Some(&instance.goof_id)
+                && let Some(goof) = snapshot.goofs.iter().find(|g| g.id == instance.goof_id)
+                && let Some(boot) = instances.boot_info(&instance.id)
+                && boot.setup_tree.as_ref() == Some(&goof.tree_sha256)
             {
-                (instance.defs, instance.controls) = instances.studio_controls(&instance.id);
+                // A direct return to Live may never open Configure. Same-build Resume uses boot, not newer defaults.
+                instance.defs = boot.control_defs;
+                instance.controls = crate::instances::setup::trigger_fields(&boot.controls);
+                crate::instances::setup::triggers::project(
+                    &mut instance.controls,
+                    &boot.disabled_triggers,
+                );
             }
             instance.placement = self.state.services().obs.placement_view(&instance.id);
         }
@@ -754,7 +789,9 @@ impl Worker {
             Command::InstanceStart { .. } | Command::StartSaved { .. } => Some(Step::StartGoof),
             Command::CreationStart { .. } => Some(Step::Create),
             Command::CreationRevise { .. } => Some(Step::Revise),
-            Command::CreationFeedback { .. } => Some(Step::Review),
+            Command::CreationFeedback { .. } | Command::KeepReviewedPlan { .. } => {
+                Some(Step::Review)
+            }
             Command::CreationApprove { .. } => Some(Step::Build),
             _ => None,
         };
@@ -824,6 +861,7 @@ impl Worker {
                     self.rehearsal = None;
                 }
                 self.setup = Some(setup);
+                self.goofs_at = 0;
                 if begin {
                     self.rehearse(&goof, Action::Begin)
                 } else {
@@ -848,6 +886,12 @@ impl Worker {
                 }
             }
             Command::LoadRewards(_) | Command::SubmitReport(_) => Vec::new(),
+            Command::ToggleTrigger(draft, id) => {
+                if let Some(setup) = self.setup.as_mut().filter(|s| s.draft == draft) {
+                    setup.toggle_trigger(&id);
+                }
+                Vec::new()
+            }
             Command::ToggleAudience(draft, id, role) => {
                 if let Some(setup) = self.setup.as_mut().filter(|s| s.draft == draft) {
                     setup.toggle_audience(&id, &role);
@@ -902,6 +946,13 @@ impl Worker {
                     Err(e) => vec![Notice::goof_error(Op::ImportMedia, e)],
                 }
             }
+            Command::SampleSetup(draft, id) => {
+                if self.setup.as_ref().is_some_and(|s| s.draft == draft) {
+                    self.sample_assignment(&id)
+                } else {
+                    Vec::new()
+                }
+            }
             Command::Assign(goof, tree, id, value) => {
                 let Some(setup) = self
                     .setup
@@ -917,24 +968,16 @@ impl Worker {
             }
             Command::Rehearse(id, action) => self.rehearse(&id, action),
             Command::Replay(instance, row) => {
-                let Some((goof, event)) =
-                    self.state.services().instances.replay_input(&instance, row)
-                else {
+                let instances = &self.state.services().instances;
+                let Some((goof, build, event)) = instances.replay_input(&instance, row) else {
                     return vec![Notice::warning(
                         "Replay unavailable",
                         "This event has left the live feed.",
                     )];
                 };
-                let notices = self.rehearse(&goof, Action::Begin);
-                if !notices.is_empty() {
-                    return notices;
-                }
-                let Some(session) = self.rehearsal.as_mut().filter(|s| s.view.goof_id == goof)
-                else {
-                    return vec![Notice::warning(
-                        "Replay unavailable",
-                        "Open Rehearse and try again.",
-                    )];
+                let session = match instances.rehearse(&goof, &mut self.rehearsal, Some(&build)) {
+                    Ok(session) => session,
+                    Err(e) => return vec![Notice::warning("Replay unavailable", e.message)],
                 };
                 match session.apply(Action::Replay(Box::new(event))) {
                     Ok(()) => Vec::new(),
@@ -948,12 +991,9 @@ impl Worker {
                 self.invalidate();
                 Vec::new()
             }
-            Command::Focus {
-                goof_id,
-                instance_id,
-                creation_id,
-            } => {
-                if goof_id
+            Command::Focus(focus) => {
+                if focus
+                    .goof_id
                     .as_ref()
                     .is_some_and(|id| !self.goofs.iter().any(|goof| &goof.id == id))
                 {
@@ -962,15 +1002,11 @@ impl Worker {
                 if self
                     .rehearsal
                     .as_ref()
-                    .is_some_and(|s| goof_id.as_ref() != Some(&s.view.goof_id))
+                    .is_some_and(|s| focus.goof_id.as_ref() != Some(&s.view.goof_id))
                 {
                     self.rehearsal = None;
                 }
-                self.focus = Focus {
-                    goof_id,
-                    instance_id,
-                    creation_id,
-                };
+                self.focus = focus;
                 Vec::new()
             }
             Command::SetTheme(value) => self.set_setting(KEY_THEME, &value),
@@ -978,33 +1014,72 @@ impl Worker {
             Command::CreateGoof { source_id } => self.create_goof(&source_id),
             Command::CreationStart { description } => self.creation_start(&description),
             Command::CreationFeedback { job_id, message } => {
-                self.creation_feedback(&job_id, &message)
+                let notices = self.creation_feedback(&job_id, &message);
+                if !notices.is_empty() {
+                    let _ = events.send(Event::CreationFeedbackFailed(job_id));
+                }
+                notices
+            }
+            Command::KeepReviewedPlan { job_id, updated_at } => {
+                let result = self
+                    .state
+                    .services()
+                    .creation
+                    .keep_reviewed_plan(&job_id, updated_at);
+                self.invalidate();
+                match result {
+                    Ok(()) => Vec::new(),
+                    Err(error) => vec![Notice::detailed_error(Op::RefineContract, error)],
+                }
             }
             Command::CreationApprove { job_id } => self.creation_approve(&job_id),
             Command::CreationNarrow { job_id } => self.creation_narrow(&job_id),
             Command::CreationCancel { job_id } => self.creation_cancel(&job_id),
             Command::CreationResume { job_id } => self.creation_resume(&job_id),
             Command::CreationRevise { goof_id, message } => {
-                self.creation_revise(&goof_id, &message)
+                let notices = self.creation_revise(&goof_id, &message);
+                if notices.is_empty() {
+                    let _ = events.send(Event::RevisionSubmitted(goof_id, message));
+                }
+                notices
             }
             Command::GoofValidate { goof_id } => self.validate_goof(&goof_id),
             Command::InstanceStart { goof_id } => self.start_instance(&goof_id),
             Command::StartSaved {
                 goof_id,
                 instance_id,
-                fresh,
+                replace,
             } => {
                 if !matches!(self.ctx.storage.instance(&instance_id), Ok(Some(row))
                     if row.goof_id == goof_id && row.status != "running")
                 {
                     return vec![Notice::warning(
-                        "Could not start",
+                        "Review the change",
                         "The selected instance changed. Reopen it and try again.",
                     )];
                 }
-                self.start_selected(&goof_id, instance_id, fresh)
+                self.start_selected(&goof_id, instance_id, replace)
             }
             Command::InstanceStop { instance_id } => self.stop_instance(&instance_id),
+            Command::SaveStopped {
+                instance_id,
+                updated_at,
+            } => {
+                match self
+                    .state
+                    .services()
+                    .instances
+                    .save_stopped(&instance_id, updated_at)
+                {
+                    Ok(()) => Vec::new(),
+                    Err(error)
+                        if matches!(error.tag.as_str(), "instance_changed" | "not_found") =>
+                    {
+                        vec![Notice::warning("Review the change", error.message)]
+                    }
+                    Err(error) => vec![self.stop_error(&instance_id, error)],
+                }
+            }
             Command::InstanceStreamStop { instance_id, armed } => {
                 self.set_stream_stop_armed(&instance_id, armed)
             }
@@ -1169,11 +1244,14 @@ impl Worker {
                         "The rehearsal changed.",
                     )];
                 }
-                match crate::goofs::panel::checked_action(
+                match crate::instances::setup::panel_action(
                     &self.ctx.storage,
                     &panel_id,
                     &action_id,
                     payload,
+                    self.rehearsal
+                        .as_ref()
+                        .and_then(|r| r.view.example_panel.as_deref()),
                 ) {
                     Ok(action) => {
                         let (key, value) = crate::goofs::panel::control(action);
@@ -1206,10 +1284,7 @@ impl Worker {
                     &action_id,
                     payload,
                 ) {
-                    Ok(_) => vec![Notice::success(
-                        "Action applied",
-                        format!("{panel_id} · {action_id}"),
-                    )],
+                    Ok(_) => Vec::new(),
                     Err(error) => vec![Notice::detailed_error(Op::RunAction, error)],
                 }
             }
@@ -1421,10 +1496,7 @@ impl Worker {
         match self.state.services().creation.approve_contract(job_id) {
             Ok(_) => {
                 self.invalidate();
-                vec![Notice::success(
-                    "Contract approved",
-                    "Building the goof.".to_string(),
-                )]
+                Vec::new()
             }
             Err(error) => vec![Notice::detailed_error(Op::ApproveContract, error)],
         }
@@ -1462,47 +1534,48 @@ impl Worker {
     }
 
     fn start_instance(&mut self, goof_id: &str) -> Vec<Notice> {
-        let services = self.state.services();
-        let existing = self
-            .ctx
-            .storage
-            .instances()
-            .unwrap_or_default()
-            .into_iter()
-            .find(|record| record.goof_id == goof_id);
-        let instance_id = match existing {
-            Some(record) => record.id,
-            None => {
-                let id = goof_id.to_string();
-                if let Err(error) = services.instances.create(&serde_json::json!({
-                    "goofId": goof_id,
-                    "id": id,
-                })) {
-                    return vec![Notice::goof_error(Op::CreateInstance, error)];
-                }
-                id
+        // A first-start request must not resume a saved run that appeared after the button was drawn.
+        match self.ctx.storage.instances() {
+            Ok(rows) if !rows.iter().any(|r| r.goof_id == goof_id) => {}
+            Ok(_) => {
+                return vec![Notice::warning(
+                    "Review the change",
+                    "The selected instance changed. Reopen it and try again.",
+                )];
             }
-        };
-        self.start_selected(goof_id, instance_id, false)
+            Err(error) => return vec![Notice::goof_error(Op::CreateInstance, error.into())],
+        }
+        let id = goof_id.to_string();
+        if let Err(error) = self.state.services().instances.create(&serde_json::json!({
+            "goofId": goof_id,
+            "id": id,
+        })) {
+            return vec![Notice::goof_error(Op::CreateInstance, error)];
+        }
+        self.start_selected(goof_id, id, None)
     }
 
-    fn start_selected(&mut self, goof_id: &str, instance_id: String, fresh: bool) -> Vec<Notice> {
+    fn start_selected(
+        &mut self,
+        goof_id: &str,
+        instance_id: String,
+        replace: Option<crate::instances::SavedProgress>,
+    ) -> Vec<Notice> {
         match self
             .state
             .services()
             .instances
-            .start_with_state(&instance_id, fresh)
+            .start_with_state(&instance_id, replace)
         {
-            Ok(instance) => {
+            Ok(_) => {
                 self.rehearsal = None;
                 self.focus.instance_id = Some(instance_id.clone());
                 self.focus.goof_id = Some(goof_id.to_string());
                 self.invalidate();
-                let name = instance
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("Live controls are ready.");
-                vec![Notice::success("Goof started", name)]
+                Vec::new()
+            }
+            Err(error) if error.tag == "instance_changed" => {
+                vec![Notice::warning("Review the change", error.message)]
             }
             Err(error)
                 if error.tag == "instance_not_ready" && error.message.contains("tree_changed") =>
@@ -1522,8 +1595,18 @@ impl Worker {
                 self.invalidate();
                 vec![Notice::info("Goof stopped", instance_id.to_string())]
             }
-            Err(error) => vec![Notice::goof_error(Op::StopInstance, error)],
+            Err(error) => vec![self.stop_error(instance_id, error)],
         }
+    }
+
+    fn stop_error(&self, id: &str, error: crate::goofs::error::GoofError) -> Notice {
+        let unsaved = error.tag == "storage_error"
+            && self.state.services().instances.live_access(id).is_none();
+        let mut notice = Notice::goof_error(Op::StopInstance, error);
+        if unsaved {
+            notice.title = "Goof stopped, but the status couldn’t be saved".into();
+        }
+        notice
     }
 
     fn set_stream_stop_armed(&mut self, instance_id: &str, armed: bool) -> Vec<Notice> {
@@ -1551,11 +1634,8 @@ impl Worker {
     fn rehearse(&mut self, id: &str, action: Action) -> Vec<Notice> {
         if matches!(action, Action::Begin) {
             let instances = &self.state.services().instances;
-            return match instances.rehearse(id, self.rehearsal.take()) {
-                Ok(session) => {
-                    self.rehearsal = Some(session);
-                    Vec::new()
-                }
+            return match instances.rehearse(id, &mut self.rehearsal, None) {
+                Ok(_) => Vec::new(),
                 Err(e) => vec![Notice::goof_error(Op::Rehearse, e)],
             };
         }
@@ -2432,8 +2512,13 @@ impl Worker {
 
     fn twitch_disconnect(&mut self) -> Vec<Notice> {
         let identity = self
-            .ctx
-            .setting(KEY_TWITCH_IDENTITY)
+            .state
+            .services()
+            .twitch
+            .window_status()
+            .1
+            .map(|active| active.identity)
+            .or_else(|| self.ctx.setting(KEY_TWITCH_IDENTITY))
             .unwrap_or_else(|| "default".to_string());
         let store = TwitchTokenStore::new(self.ctx.secrets.clone(), identity.clone());
         match store.clear() {
@@ -3048,6 +3133,11 @@ fn creation_row(job: CreationJob) -> CreationRow {
             .contract
             .as_ref()
             .and_then(|contract| contract.viewer_overlay),
+        visual_direction: job
+            .contract
+            .as_ref()
+            .and_then(|contract| contract.visual_change.as_ref())
+            .map(|change| change.direction.clone()),
         description: job.description,
         platforms: job.platforms,
         items,
@@ -3241,8 +3331,7 @@ fn open_browser(url: &str) -> bool {
 fn publish(worker: &Arc<Mutex<Worker>>, events: &Sender<Event>, waker: &WakerSlot) {
     let mut worker = worker.lock().expect("worker lock");
     let snapshot = worker.refresh();
-    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
-    if !worker.ctx.core.mode().headless {
+    if !worker.ctx.core.mode().headless || super::capture_preview() {
         let endpoint = worker
             .rehearsal
             .as_ref()
@@ -3255,7 +3344,13 @@ fn publish(worker: &Arc<Mutex<Worker>>, events: &Sender<Event>, waker: &WakerSlo
                     .read()
                     .is_ok_and(|assets| assets.shell().is_some())
             })
-            .map(|s| super::preview::Endpoint(s.view.id.clone(), s.url().to_owned()));
+            .map(|s| {
+                super::preview::Endpoint(
+                    s.view.id.clone(),
+                    s.url().to_owned(),
+                    worker.ctx.paths.resources.clone(),
+                )
+            });
         let _ = events.send(Event::Preview(endpoint));
     }
     drop(worker);

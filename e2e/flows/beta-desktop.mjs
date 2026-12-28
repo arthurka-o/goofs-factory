@@ -124,7 +124,9 @@ export default async function run() {
       assert(voices.texts.includes("Choose a voice engine") && voices.texts.includes("Local") &&
         voices.texts.includes("API key") && !voices.texts.includes("Managed") &&
         !voices.texts.includes("Open AI service"), "beta speech offers local voices and API keys, not another sign-in");
-      assert(voices.texts.includes("3 of 5 connected"), "the sidebar counts model access but not managed speech");
+      assert(voices.screen === "Settings" && voices.settingsPage === "TTS" && voices.texts.includes("3 of 5 connected") &&
+        voices.elements.some(e => e.key === "integrations-toggle" && e.name === "3 of 5 connected"),
+        "Settings counts model access and excludes unconfigured speech");
       const error = await expectRpcError(desktop.rpc("integrations.tts.speak", { text: "test voice" }), "not_configured");
       assert(error.message.includes("Settings > TTS") && speechCalls === 0, "speech stops before the beta gateway");
     };
@@ -135,6 +137,10 @@ export default async function run() {
       !gate.elements.some(e => e.key === "beta.invite"), "sign in before entering an invite");
     assert(!gate.texts.some(t => /device code|Twitch token|Crash and error reports/i.test(t)),
       "the welcome card has one sign-in action and no account or reporting footer");
+    const locked = await desktop.rpc("ui.key", { key: "cmd+k" });
+    assert(!locked.palette && locked.texts.includes("Connect Twitch"), "the command palette stays locked before sign-in");
+    const quit = await desktop.rpc("ui.key", { key: "cmd+q" });
+    assert(quit.shell === "Quit", "Quit works without signing in");
     await click("Русский");
     await text("Подключить Twitch");
     assert(await desktop.rpc("ui.copyText", { target: "Закрытая бета-версия" }), "select and copy Cyrillic prose");
@@ -190,8 +196,19 @@ export default async function run() {
     });
     assertEqual(notes, fixture, "packaged history includes translated changes and skips internal PRs");
     const dialog = s => s.elements.some(e => e.key === "changelog-dialog");
-    assert(!dialog(await ready()), "fresh invite opens directly on the dashboard");
+    const home = await ready();
+    assert(!dialog(home) && home.screen === "Dashboard", "fresh invite opens directly on Home");
     assert(activated && checks === 1, "Twitch access checked before redemption");
+    const example = await screen("private example on Home", s => s.screen === "Dashboard" &&
+      s.elements.some(e => e.role === "button" && e.name === "Open Tomato Throw"));
+    assert(example.texts.includes("Or try one in private") && example.texts.includes("Try it") &&
+      example.elements.some(e => e.key === "dashboard-build" && e.disabled), "first visit offers a private example before an idea is entered");
+    await desktop.rpc("ui.click", { target: "role:button:Open Tomato Throw" });
+    const setup = await screen("first setup from Home", s => s.screen === "Goof Studio" &&
+      s.focus.goofId === "tomato-throw" && s.elements.some(e => e.key === "setup-choice:tomato"));
+    assert(!setup.instances.length && !setup.creation.length && !setup.rehearsal, "opening setup leaves creation, rehearsal and live runs idle");
+    await click("Home");
+    await screen("return to the Home prompt", s => s.screen === "Dashboard" && s.elements.some(e => e.key === "dashboard.prompt"));
     await checkSpeech();
     await desktop.rpc("settings.set", { key: "integration.tts.mode", value: "managed" });
     await desktop.close({ keepProfile: true });
@@ -209,11 +226,23 @@ export default async function run() {
     await text("179 044 / 8 000 000");
     const feedback = key => desktop.rpc("ui.click", { target: "key:feedback-" + key });
     const describe = value => desktop.rpc("ui.setInput", { key: "feedback.message", value });
+    for (const [width, chromeLeading, chromeTrailing, neighbor] of [
+      [460, 0, 0, "global-search"], [459, 0, 0, "integrations-toggle"],
+      [598, 0, 138, "global-search"], [598, 139, 0, "integrations-toggle"],
+      [598, 0, 139, "integrations-toggle"],
+    ]) {
+      const { elements } = await desktop.rpc("ui.resize", { width, height: 800, chromeLeading, chromeTrailing });
+      const buttons = elements.filter(e => e.key === "feedback-open");
+      assertEqual(buttons.length, 1, "one feedback button at " + width);
+      assert(elements.some(e => e.key === neighbor && e.parent === buttons[0].parent),
+        "feedback sits beside " + neighbor + " at " + width);
+    }
     await feedback("open");
     await text("Remove screenshot");
     await describe("discard this");
     await feedback("cancel");
     assertEqual(reports.length, 0, "capture and cancellation stay local");
+    await desktop.rpc("ui.resize", { width: 1280, height: 800 });
     await feedback("open");
     await text("Remove screenshot");
     await describe("Window will not move");
@@ -446,7 +475,12 @@ export default async function run() {
       await desktop.rpc("ui.click", { target: "role:button:Library" });
       await screen("Tomato Throw", s => s.elements.some(e => e.name === "Open Tomato Throw"));
       await desktop.rpc("ui.click", { target: "role:button:Open Tomato Throw" });
-      await click("Choose image");
+      await screen("Tomato image selector", s => s.focus.goofId === "tomato-throw" && s.elements.some(e => e.key === "setup-choice:tomato"));
+      await desktop.rpc("ui.click", { target: "key:setup-choice:tomato" });
+      await screen("custom image option", s => s.elements.some(e => e.role === "option" && e.name === "Choose my own image…"));
+      await desktop.rpc("ui.click", { target: "role:option:Choose my own image…" });
+      await screen("image import path", s => s.elements.some(e => e.key === "media.path") &&
+        s.elements.some(e => e.name === "Import path" && e.disabled));
       const file = join(profile, "private-viewer-secret.png");
       const importImage = async () => {
         await desktop.rpc("ui.setInput", { key: "media.path", value: file });

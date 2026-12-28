@@ -7,6 +7,8 @@ export const revisionPrompt = "Show the phrase and countdown on stream.";
 // The base goof id is slugify(basePrompt): "phrase-revision" in a fresh profile.
 const GOOF_ID = "phrase-revision";
 
+const CARD = "A chat match starts a five-second timer. Stop once in live mode.";
+
 const ITEM =
   "Keep the game phrase, count down five seconds in the panel after a matching chat, and stop the stream once at zero when live mode is on.";
 
@@ -206,7 +208,7 @@ const GOOF_JSON =
       goofApi: 1,
       id: GOOF_ID,
       name: "Phrase Revision",
-      description: "Reveals a secret phrase with a five-second countdown and stops the stream once when live mode is on.",
+      description: CARD,
       version: "0.1.0",
       author: "Goofs Factory",
       license: "MIT",
@@ -229,6 +231,7 @@ export const creation = {
       outcome: "contract",
       name: "Phrase Revision",
       reason: "",
+      cardDescription: CARD,
       viewerOverlay: false,
       items: [{ text: ITEM, outward: true }],
     },

@@ -13,6 +13,7 @@ data/
 !packages/overlay-runtime/dist/
 !packages/overlay-primitives/dist/
 preview/
+!apps/desktop/src/rune_ui/preview/
 bin/
 apps/desktop/resources/
 /docs/

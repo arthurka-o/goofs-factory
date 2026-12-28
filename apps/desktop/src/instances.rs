@@ -3,6 +3,7 @@
 #[cfg(feature = "rune-ui")]
 pub(crate) mod audition;
 mod live_feed;
+pub use live_feed::FeedText;
 pub mod media;
 #[cfg(feature = "rune-ui")]
 pub mod rehearsal;
@@ -30,8 +31,9 @@ use crate::integrations::twitch::TwitchEventKind;
 use crate::overlay::{AssetCatalog, OverlayBus};
 use crate::runner::sim::TestHost;
 use crate::runner::{
-    CommandEvent, EffectOutcome, GoofRunner, GrantSet, HostEffect, HostEvent, LogicBundle,
-    PendingEffect, PsychoRunner, RunnerConfig, RunnerError, SimulationHost, StepResult,
+    CommandEvent, EffectOutcome, GoofRunner, GrantSet, HostEffect, HostEvent, InputStatus,
+    LogicBundle, PendingEffect, PsychoRunner, RunnerConfig, RunnerError, SimulationHost,
+    StepResult,
 };
 use crate::storage::{CheckpointRecord, InstanceRecord, now_ms};
 
@@ -58,6 +60,8 @@ pub struct BootInfo {
     pub controls: Value,
     #[serde(default)]
     pub control_defs: Value,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disabled_triggers: Vec<String>,
     #[serde(default)]
     pub scene_spec: Option<Value>,
     pub theme: Value,
@@ -73,6 +77,15 @@ pub struct BootInfo {
     pub local_voices: BTreeMap<String, String>,
 }
 
+#[cfg(feature = "rune-ui")]
+impl BootInfo {
+    fn studio_values(&self) -> Value {
+        let mut values = self.controls.clone();
+        setup::triggers::project(&mut values, &self.disabled_triggers);
+        values
+    }
+}
+
 /// One live integration call: JSON params in, JSON value out.
 pub type IntegrationCall = Arc<dyn Fn(&Value) -> GoofResult<Value> + Send + Sync>;
 
@@ -85,12 +98,79 @@ pub struct LiveIntegrations {
     pub tts: IntegrationCall,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActivityKind {
+    Chat,
+    Command,
+    Twitch,
+    Manual,
+    Status,
+    Event,
+    Effect,
+}
+
 #[derive(Clone, Debug)]
 pub struct LiveEntry {
-    pub actor: String,
-    pub summary: String,
-    pub outcome: String,
+    pub at_ms: i64,
+    pub kind: ActivityKind,
+    pub failed: bool,
+    pub actor: FeedText,
+    pub summary: FeedText,
+    pub outcome: Vec<FeedText>,
     pub replay: Option<uuid::Uuid>,
+    id: uuid::Uuid,
+    waiting: Option<std::ops::Range<u64>>,
+    effects: Vec<ActivityEffect>,
+}
+
+#[derive(Clone, Debug)]
+struct ActivityEffect {
+    pending: Option<String>,
+    label: &'static str,
+    status: &'static str,
+}
+
+impl LiveEntry {
+    fn hide_chat(&mut self) {
+        if self.kind == ActivityKind::Chat {
+            self.kind = ActivityKind::Event;
+            self.summary = "Chat message".into();
+        }
+    }
+
+    fn fail(&mut self, reason: &'static str) {
+        self.waiting = None;
+        self.hide_chat();
+        self.failed = true;
+        self.outcome = vec![reason.into()];
+    }
+
+    fn snapshot(&self) -> Self {
+        let mut row = self.clone();
+        if row.waiting.is_some() {
+            // Only the handler can tell an ordinary chat message from a secret trigger.
+            if row.kind == ActivityKind::Chat {
+                row.summary = "Chat message".into();
+            }
+            row.replay = None;
+            row.outcome = vec!["Pending".into()];
+        }
+        for (index, effect) in row.effects.drain(..).enumerate() {
+            if effect.label == "Audio cue" && effect.status == "Accepted" && !row.outcome.is_empty()
+            {
+                continue;
+            }
+            let detail = if row.kind == ActivityKind::Effect && index == 0 {
+                effect.status.into()
+            } else {
+                FeedText::Message("{} · {}", vec![effect.label.into(), effect.status.into()])
+            };
+            if !row.outcome.contains(&detail) {
+                row.outcome.push(detail);
+            }
+        }
+        row
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -99,111 +179,139 @@ pub struct LiveFeedback {
     pub action: Option<(&'static str, &'static str)>,
     pub feed: VecDeque<LiveEntry>,
     originals: HashMap<uuid::Uuid, HostEvent>,
+    bundled: bool,
 }
 
 impl LiveFeedback {
     fn push(
         &mut self,
-        actor: String,
-        summary: String,
-        outcome: String,
-        replay: Option<uuid::Uuid>,
-    ) {
-        if self.feed.len() >= live_feed::FEED_LIMIT
-            && let Some(id) = self.feed.pop_front().and_then(|row| row.replay)
-        {
-            self.originals.remove(&id);
+        kind: ActivityKind,
+        actor: FeedText,
+        summary: FeedText,
+        event: Option<&HostEvent>,
+    ) -> uuid::Uuid {
+        if self.feed.len() >= live_feed::FEED_LIMIT {
+            // Reserve half for recent events so hidden chat cannot empty Events only.
+            let oldest = self
+                .feed
+                .iter()
+                .take(live_feed::FEED_LIMIT / 2 + 1)
+                .position(|row| row.kind == ActivityKind::Chat && row.waiting.is_none())
+                .unwrap_or(0);
+            if let Some(id) = self.feed.remove(oldest).and_then(|row| row.replay) {
+                self.originals.remove(&id);
+            }
         }
+        let id = uuid::Uuid::new_v4();
+        let replay = event.filter(|e| live_feed::replayable(e)).map(|e| {
+            self.originals.insert(id, e.clone());
+            id
+        });
         self.feed.push_back(LiveEntry {
+            at_ms: now_ms(),
+            id,
+            kind,
+            failed: false,
             actor,
-            summary,
-            outcome,
+            summary: if kind == ActivityKind::Chat && replay.is_none() {
+                "Chat message".into()
+            } else {
+                summary
+            },
+            outcome: Vec::new(),
+            waiting: None,
+            effects: Vec::new(),
             replay,
         });
+        id
     }
 
-    fn record_input(
-        &mut self,
-        pending: live_feed::PendingEntry,
-        event: &HostEvent,
-    ) -> Option<uuid::Uuid> {
-        let (actor, summary, outcome) = match pending {
-            live_feed::PendingEntry::Chat { actor, body } => (actor, body, String::new()),
-            live_feed::PendingEntry::Command {
-                actor,
-                summary,
-                raw,
-            } => {
-                if let Some(last) = self.feed.back()
-                    && last.actor == actor
-                    && last.summary == raw
-                    && last.outcome.is_empty()
-                    && let Some(id) = self.feed.pop_back().and_then(|row| row.replay)
-                {
-                    self.originals.remove(&id);
-                }
-                (actor, summary, "Command".into())
-            }
-            live_feed::PendingEntry::Entry {
-                actor,
-                summary,
-                outcome,
-            } => (actor, summary, outcome),
+    fn started(bundled: bool) -> Self {
+        let mut feedback = Self {
+            bundled,
+            ..Self::default()
         };
-        let replay = if live_feed::replayable(event) {
-            let id = uuid::Uuid::new_v4();
-            self.originals.insert(id, event.clone());
-            Some(id)
-        } else {
-            None
-        };
-        let summary = if replay.is_none() && outcome.is_empty() {
-            "Chat message".into()
-        } else {
-            summary
-        };
-        self.push(actor, summary, outcome, replay);
-        replay
+        feedback.push(
+            ActivityKind::Status,
+            "Goofs Factory".into(),
+            "Goof started".into(),
+            None,
+        );
+        feedback
     }
 
-    fn record_outcome(&mut self, label: &'static str, status: &'static str) {
-        if status != "Pending"
-            && let Some(entry) = self.feed.iter_mut().rev().find(|entry| {
-                entry.actor == "Goof" && entry.summary == label && entry.outcome == "Pending"
-            })
-        {
-            entry.outcome = status.to_string();
-            return;
-        }
-        self.push("Goof".into(), label.into(), status.into(), None);
+    fn row(&mut self, id: uuid::Uuid) -> Option<&mut LiveEntry> {
+        self.feed.iter_mut().rev().find(|row| row.id == id)
     }
 
-    fn finish_input(&mut self, id: uuid::Uuid, changed: bool, emitted: &[HostEvent]) {
-        let Some(row) = self
-            .feed
-            .iter_mut()
+    fn waiting(&self, seq: u64) -> Option<uuid::Uuid> {
+        self.feed
+            .iter()
             .rev()
-            .find(|row| row.replay == Some(id))
-        else {
-            return;
-        };
-        let reason = live_feed::ignored(emitted);
-        if row.outcome.is_empty() {
-            if !changed && reason.is_none() {
-                return;
-            }
-            row.summary = "Chat message".into();
-        }
-        row.outcome = reason
-            .unwrap_or(if changed {
-                "Triggered"
-            } else {
-                "No immediate change"
+            .find(|entry| {
+                entry
+                    .waiting
+                    .as_ref()
+                    .is_some_and(|range| range.contains(&seq))
             })
-            .into();
+            .map(|entry| entry.id)
     }
 
-    fn observe(&mut self, effect: &HostEffect, outcome: Option<&EffectOutcome>) {
+    fn fail(&mut self, id: Option<uuid::Uuid>, tag: &str) {
+        if let Some(row) = id.and_then(|id| self.row(id)) {
+            row.fail(live_feed::failure(tag));
+        }
+    }
+
+    fn finish_input(
+        &mut self,
+        id: uuid::Uuid,
+        before: &Value,
+        goof_id: &str,
+        after: &Value,
+        acted: bool,
+        emitted: &[HostEvent],
+    ) {
+        let example = self.bundled.then_some(goof_id);
+        let Some(row) = self.row(id) else {
+            return;
+        };
+        if row.failed && !row.outcome.is_empty() {
+            return;
+        }
+        let reason = live_feed::ignored(emitted);
+        let results = live_feed::outcomes(example, before, after);
+        if row.kind == ActivityKind::Chat
+            && !acted
+            && reason.is_none()
+            && live_feed::chat_bookkeeping(before, after)
+        {
+            return;
+        }
+        let chat_changed = row.kind == ActivityKind::Chat;
+        row.hide_chat();
+        row.outcome = if let Some(reason) = reason {
+            vec![reason.into()]
+        } else if !results.is_empty() {
+            results
+        } else if !row.effects.is_empty() {
+            Vec::new()
+        } else if row.kind == ActivityKind::Manual && (acted || before != after) {
+            vec!["Applied".into()]
+        } else if acted || chat_changed {
+            vec!["Triggered".into()]
+        } else {
+            vec!["No immediate change".into()]
+        };
+    }
+
+    fn observe(
+        &mut self,
+        row: Option<uuid::Uuid>,
+        id: &str,
+        effect: &HostEffect,
+        outcome: Option<&EffectOutcome>,
+    ) -> Option<uuid::Uuid> {
         let label = match effect {
             HostEffect::ChatSend { .. } => "Chat reply",
             HostEffect::TtsSpeak { .. } => "Speech request",
@@ -213,15 +321,18 @@ impl LiveFeedback {
             HostEffect::ObsStreamStop => "Stop OBS stream",
             HostEffect::Twitch { .. } => "Twitch request",
             HostEffect::AudioPlay { .. } => "Audio cue",
-            _ => return,
+            HostEffect::SceneCommand { .. }
+            | HostEffect::SceneDraw { .. }
+            | HostEffect::SceneBatch { .. }
+                if matches!(outcome, Some(EffectOutcome::Error { .. })) =>
+            {
+                "Scene update"
+            }
+            _ => return row,
         };
         let status = match outcome {
             None => "Pending",
-            Some(EffectOutcome::Error { tag, .. }) => match tag.as_str() {
-                "goofs_denied" | "permission_denied" => "Permission denied",
-                "integration_unavailable" => "Unavailable",
-                _ => "Failed",
-            },
+            Some(EffectOutcome::Error { tag, .. }) => live_feed::failure(tag),
             Some(EffectOutcome::Ok { value }) if value["pendingId"].is_string() => {
                 "Awaiting approval"
             }
@@ -243,8 +354,68 @@ impl LiveFeedback {
             Some(EffectOutcome::Ok { .. }) => "Accepted",
         };
         self.action = Some((label, status));
-        self.record_outcome(label, status);
+        let failed = !matches!(status, "Accepted" | "Pending" | "Awaiting approval");
+        let routine = matches!(
+            effect,
+            HostEffect::AudioPlay { .. } | HostEffect::ObsRead { .. }
+        ) || matches!(effect, HostEffect::Twitch { binding, .. } if binding.ends_with(".read"));
+        let row = match row.filter(|id| self.feed.iter().any(|entry| entry.id == *id)) {
+            Some(row) => row,
+            None if routine && !failed => return None,
+            None => self.push(ActivityKind::Effect, "Goof".into(), label.into(), None),
+        };
+        let row = self.row(row)?;
+        row.failed |= failed;
+        if let Some(pending) = row
+            .effects
+            .iter_mut()
+            .find(|e| e.pending.as_deref() == Some(id))
+        {
+            pending.pending = None;
+            pending.status = status;
+            return Some(row.id);
+        }
+        if row.effects.len() == 3 {
+            if !failed {
+                return Some(row.id);
+            }
+            row.effects.pop();
+        }
+        row.effects.push(ActivityEffect {
+            pending: outcome.is_none().then(|| id.to_owned()),
+            label,
+            status,
+        });
+        Some(row.id)
     }
+}
+
+#[cfg(feature = "rune-ui")]
+#[derive(Debug)]
+pub struct LiveAccess {
+    pub(crate) triggers: setup::triggers::ViewerTriggers,
+    pub(crate) bundled: bool,
+    pub uses_chat: bool,
+    pub event_grant: bool,
+    pub manual_controls: bool,
+    pub grants: Vec<crate::runner::PermissionGrant>,
+    pub integrations: Vec<goofs_protocol::IntegrationId>,
+    pub visual: bool,
+    pub can_arm_stream_stop: bool,
+    pub tree_sha256: String,
+    pub(crate) panel: Option<crate::goofs::panel::PanelBuild>,
+    pub example: Option<(String, String)>,
+}
+
+enum InFlight {
+    Waiting(Option<uuid::Uuid>),
+    Interrupted,
+}
+
+#[derive(Default)]
+struct Runs {
+    active: HashMap<String, Active>,
+    unsaved_stops: HashMap<String, (SavedProgress, BootInfo)>,
 }
 
 struct Active {
@@ -252,15 +423,131 @@ struct Active {
     config: RunnerConfig,
     grants: GrantSet,
     bundle: LogicBundle,
+    #[cfg(feature = "rune-ui")]
+    example_panel: Option<Arc<setup::ExamplePanel>>,
+    #[cfg(feature = "rune-ui")]
+    access: Arc<LiveAccess>,
     boot: BootInfo,
-    rev: i64,
+    unsaved: bool,
+    saved: SavedProgress,
     state_schema: Value,
     status: String,
-    in_flight: HashSet<String>,
+    in_flight: HashMap<String, InFlight>,
     feedback: LiveFeedback,
     stream_stop_arm: Arc<StreamStopArm>,
     clock_ms: i64,
     timer_wake: Arc<TimerWake>,
+}
+
+struct InputTrace {
+    id: uuid::Uuid,
+    seq: u64,
+    before: Value,
+    controls: Value,
+    timers: (u64, usize),
+    errors: Vec<crate::runner::TaskError>,
+}
+
+#[derive(Default)]
+struct Delivery {
+    effects: Vec<Value>,
+    emitted: Vec<HostEvent>,
+}
+
+impl InputTrace {
+    fn begin(active: &Active, seq: u64) -> Option<Self> {
+        Some(Self {
+            id: active.feedback.waiting(seq)?,
+            seq,
+            before: active.runner.state(),
+            controls: active.boot.controls.clone(),
+            timers: active.runner.timer_revision(),
+            errors: active.runner.task_errors(),
+        })
+    }
+
+    fn finish(self, active: &mut Active, delivery: &Delivery) {
+        let id = self.id;
+        if let Some(entry) = active.feedback.row(id)
+            && entry
+                .waiting
+                .as_ref()
+                .is_some_and(|r| self.seq + 1 == r.end)
+        {
+            entry.waiting = None;
+        }
+        if let Some(reason) = live_feed::task_failure(&self.errors, &active.runner.task_errors()) {
+            if let Some(row) = active.feedback.row(id) {
+                row.fail(reason);
+            }
+            return;
+        }
+        let acted = !delivery.effects.is_empty()
+            || !delivery.emitted.is_empty()
+            || self.timers != active.runner.timer_revision()
+            || self.controls != active.boot.controls;
+        active.feedback.finish_input(
+            id,
+            &self.before,
+            &active.bundle.goof_id,
+            &active.boot.initial_state,
+            acted,
+            &delivery.emitted,
+        );
+    }
+}
+
+impl Active {
+    fn interrupt_cancelled(&mut self) {
+        let pending = self.runner.pending_effects();
+        for (key, slot) in &mut self.in_flight {
+            let InFlight::Waiting(row) = *slot else {
+                continue;
+            };
+            if pending.iter().any(|effect| effect.id == *key) {
+                continue;
+            }
+            // Block checkpoint reuse until the detached call returns, while ignoring its late result.
+            *slot = InFlight::Interrupted;
+            if let Some(entry) = row.and_then(|id| self.feedback.row(id))
+                && let Some(effect) = entry
+                    .effects
+                    .iter_mut()
+                    .find(|e| e.pending.as_ref() == Some(key))
+            {
+                entry.failed = true;
+                effect.pending = None;
+                effect.status = "Interrupted";
+                self.feedback.action = Some((effect.label, effect.status));
+            }
+        }
+    }
+
+    fn project(&mut self) -> GoofResult<()> {
+        let state = self.runner.state();
+        let controls = self.runner.controls();
+        let boot = &mut self.boot;
+        if state == boot.initial_state && controls == boot.controls {
+            return Ok(());
+        }
+        if let Err(error) =
+            validate_runtime(&self.state_schema, &boot.control_defs, &state, &controls)
+        {
+            self.runner
+                .preset_host_state(boot.initial_state.clone(), boot.controls.clone());
+            return Err(error);
+        }
+        boot.initial_state = state;
+        boot.controls = controls;
+        self.unsaved = true;
+        Ok(())
+    }
+
+    fn begin_tick(&mut self, at_ms: i64) -> GoofResult<()> {
+        self.runner.begin_tick(at_ms).map_err(runner_error)?;
+        self.clock_ms = self.clock_ms.max(at_ms);
+        Ok(())
+    }
 }
 
 impl Drop for Active {
@@ -338,7 +625,7 @@ struct SchedulerHost {
     goofs: GoofService,
     bus: OverlayBus,
     assets: Arc<RwLock<AssetCatalog>>,
-    active: Weak<Mutex<HashMap<String, Active>>>,
+    runs: Weak<Mutex<Runs>>,
     media_pins: Arc<RwLock<()>>,
     sim: Arc<TestHost>,
     test_mode: bool,
@@ -352,7 +639,7 @@ impl SchedulerHost {
             goofs: manager.goofs.clone(),
             bus: manager.bus.clone(),
             assets: manager.assets.clone(),
-            active: Arc::downgrade(&manager.active),
+            runs: Arc::downgrade(&manager.runs),
             media_pins: manager.media_pins.clone(),
             sim: manager.sim.clone(),
             test_mode: manager.test_mode,
@@ -366,7 +653,7 @@ impl SchedulerHost {
             goofs: self.goofs.clone(),
             bus: self.bus.clone(),
             assets: self.assets.clone(),
-            active: self.active.upgrade()?,
+            runs: self.runs.upgrade()?,
             studio: Default::default(),
             media_pins: self.media_pins.clone(),
             sim: self.sim.clone(),
@@ -388,6 +675,8 @@ const EPOCH_FLOOR_MS: i64 = 1_000_000_000_000;
 
 /// Sleeps until the runner's next timer, then ticks the instance at that deadline.
 fn timer_loop(host: SchedulerHost, instance_id: String, slot: Arc<TimerWake>) {
+    // Reserve the scheduler before replacing progress. Publish wakes it; failed starts drop Active and stop it.
+    drop(slot.wait_for_change(slot.lock(), 0));
     // Maps one synthetic runner deadline to a monotonic instant so a notified
     // wait does not restart its full delay when no event moved the clock.
     let mut anchor: Option<(i64, i64, Instant)> = None;
@@ -556,6 +845,59 @@ impl StreamStopArm {
     }
 }
 
+enum RunWrite<'a> {
+    Start {
+        was_running: bool,
+        pin: Option<&'a AcceptedContract>,
+    },
+    Update,
+    Stop,
+}
+
+/// The identity and last committed revision of a run, including one that has yet to start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SavedProgress {
+    created_at: i64,
+    updated_at: i64,
+    revision: i64,
+}
+
+impl SavedProgress {
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn read(storage: &crate::Storage, record: &InstanceRecord) -> Option<Self> {
+        storage
+            .with_writer(|conn| {
+                conn.query_row(
+                    "SELECT COALESCE(d.revision, 0) FROM instances i
+                     LEFT JOIN durable_state d ON d.instance_id = i.id
+                     WHERE i.id = ?1 AND i.created_at = ?2 AND i.updated_at = ?3
+                     AND i.state_fingerprint = ?4 AND i.status != 'running'",
+                    rusqlite::params![
+                        record.id,
+                        record.created_at,
+                        record.updated_at,
+                        record.state_fingerprint,
+                    ],
+                    |row| {
+                        Ok(Self {
+                            created_at: record.created_at,
+                            updated_at: record.updated_at,
+                            revision: row.get(0)?,
+                        })
+                    },
+                )
+            })
+            .ok()
+    }
+
+    fn changed() -> GoofError {
+        GoofError::new(
+            "instance_changed",
+            "The selected instance changed. Reopen it and try again.",
+        )
+    }
+}
+
 /// The lifecycle and control loop of the running instances.
 #[derive(Clone)]
 pub struct InstanceManager {
@@ -563,7 +905,7 @@ pub struct InstanceManager {
     goofs: GoofService,
     bus: OverlayBus,
     assets: Arc<RwLock<AssetCatalog>>,
-    active: Arc<Mutex<HashMap<String, Active>>>,
+    runs: Arc<Mutex<Runs>>,
     media_pins: Arc<RwLock<()>>,
     studio: Arc<Mutex<Option<Arc<setup::StudioBuild>>>>,
     sim: Arc<TestHost>,
@@ -573,7 +915,7 @@ pub struct InstanceManager {
 
 impl std::fmt::Debug for InstanceManager {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let active = self.active.lock().map(|map| map.len()).unwrap_or(0);
+        let active = self.runs.lock().map(|runs| runs.active.len()).unwrap_or(0);
         f.debug_struct("InstanceManager")
             .field("active", &active)
             .field("test_mode", &self.test_mode)
@@ -595,7 +937,7 @@ impl InstanceManager {
             goofs,
             bus,
             assets,
-            active: Arc::new(Mutex::new(HashMap::new())),
+            runs: Default::default(),
             media_pins: Default::default(),
             studio: Default::default(),
             sim: Arc::new(TestHost::new(1)),
@@ -612,8 +954,8 @@ impl InstanceManager {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(live);
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<String, Active>> {
-        self.active
+    fn lock(&self) -> MutexGuard<'_, Runs> {
+        self.runs
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -644,7 +986,7 @@ impl InstanceManager {
 
     /// Returns the boot metadata of one instance.
     pub fn boot_info(&self, instance_id: &str) -> Option<BootInfo> {
-        if let Some(active) = self.lock().get(instance_id) {
+        if let Some(active) = self.lock().active.get(instance_id) {
             return Some(active.boot.clone());
         }
         self.load_boot(instance_id).ok().flatten()
@@ -877,11 +1219,11 @@ impl InstanceManager {
         if let Some(snapshot) = self.bus.preview(instance_id, |p| p.snapshot()) {
             return Some(snapshot);
         }
-        let map = self.lock();
-        let active = map.get(instance_id)?;
+        let runs = self.lock();
+        let active = runs.active.get(instance_id)?;
         Some(json!({
             "type": "state",
-            "rev": active.rev.max(0) as u64,
+            "rev": active.saved.revision.max(0) as u64,
             "state": active.boot.initial_state,
             "controls": active.boot.controls,
             "theme": active.boot.theme,
@@ -892,12 +1234,12 @@ impl InstanceManager {
     fn info(&self, record: &InstanceRecord) -> Value {
         let capability = self.core.known_instance_capability(&record.id);
         let (state, controls, rev, status, boot) = {
-            let map = self.lock();
-            match map.get(&record.id) {
+            let runs = self.lock();
+            match runs.active.get(&record.id) {
                 Some(active) => (
                     active.boot.initial_state.clone(),
                     active.boot.controls.clone(),
-                    active.rev,
+                    active.saved.revision,
                     active.status.clone(),
                     Some(active.boot.clone()),
                 ),
@@ -915,7 +1257,7 @@ impl InstanceManager {
                         .map(|boot| boot.controls.clone())
                         .unwrap_or_else(|| json!({}));
                     let rev = stored.as_ref().map(|(_, _, rev)| *rev).unwrap_or(0);
-                    let status = record.status.clone();
+                    let status = record.inactive_status().to_owned();
                     (state, controls, rev, status, boot)
                 }
             }
@@ -964,15 +1306,23 @@ impl InstanceManager {
 
     /// Arms or disarms the next stream stop of one running instance.
     pub fn set_stream_stop_armed(&self, instance_id: &str, armed: bool) -> GoofResult<()> {
-        let map = self.lock();
-        let active = map
-            .get(instance_id)
+        let mut runs = self.lock();
+        let active = runs
+            .active
+            .get_mut(instance_id)
             .filter(|active| active.status == "running")
             .ok_or_else(|| {
                 GoofError::new("instance_not_running", "the instance is not running")
                     .with_path(instance_id)
             })?;
         if armed && !stream_stop_granted(&active.grants) {
+            let row = active.feedback.push(
+                ActivityKind::Manual,
+                "You".into(),
+                "Arm stream stop".into(),
+                None,
+            );
+            active.feedback.fail(Some(row), "goofs_denied");
             return Err(GoofError::new(
                 "goofs_denied",
                 "obs.stream.stop on obs/stream is not granted",
@@ -980,23 +1330,33 @@ impl InstanceManager {
             .with_path(instance_id));
         }
         active.stream_stop_arm.set_armed(armed);
+        let summary = if armed {
+            "Stream stop armed"
+        } else {
+            "Stream stop disarmed"
+        };
+        active
+            .feedback
+            .push(ActivityKind::Manual, "You".into(), summary.into(), None);
         Ok(())
     }
 
     /// Whether the next stream stop of one running instance is armed.
     pub fn stream_stop_armed(&self, instance_id: &str) -> bool {
-        let map = self.lock();
-        map.get(instance_id)
+        let runs = self.lock();
+        runs.active
+            .get(instance_id)
             .filter(|active| active.status == "running")
             .is_some_and(|active| active.stream_stop_arm.is_armed())
     }
 
-    /// Whether one running instance may expose the streamer arm control.
-    pub fn can_arm_stream_stop(&self, instance_id: &str) -> bool {
-        let map = self.lock();
-        map.get(instance_id)
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn live_access(&self, instance_id: &str) -> Option<Arc<LiveAccess>> {
+        self.lock()
+            .active
+            .get(instance_id)
             .filter(|active| active.status == "running")
-            .is_some_and(|active| stream_stop_granted(&active.grants))
+            .map(|active| active.access.clone())
     }
 
     fn record(&self, instance_id: &str) -> GoofResult<InstanceRecord> {
@@ -1018,18 +1378,20 @@ impl InstanceManager {
             .into_iter()
             .filter(|record| record.status == "running")
         {
-            if let Err(error) = self.start(&record.id) {
+            if let Err(error) = self.open_run(&record.id, None, true) {
                 tracing::warn!(instance = %record.id, error = %error, "running instance could not be recovered");
                 let status = self
                     .goofs
                     .evaluate_instance(&record.id)
                     .map(|readiness| readiness.status)
                     .unwrap_or_else(|_| "stopped".to_string());
-                if status == "ready" {
-                    let mut updated = record.clone();
-                    updated.status = "stopped".to_string();
-                    updated.updated_at = now_ms();
-                    let _ = self.core.storage().upsert_instance(&updated);
+                let paused = if status == "needs_regeneration" {
+                    "needs_regeneration"
+                } else {
+                    "stopped"
+                };
+                if let Err(error) = self.core.storage().set_checked_status(&record, paused) {
+                    tracing::error!(instance = %record.id, error = %error, "could not save the stopped status; recovery may retry on restart");
                 }
             }
         }
@@ -1065,7 +1427,7 @@ impl InstanceManager {
         validate_controls(&defs, &controls)?;
         let name = param_str(params, &["name"]).unwrap_or_else(|| record.authoring.name.clone());
         // Saved runs must keep their checked source when an app update replaces the bundled examples.
-        let record = self.goofs.prepare_edit(&goof_id)?;
+        let (record, _guard) = self.goofs.prepare_edit_locked(&goof_id)?;
         if record.tree_sha256 != build.logic.build_id {
             return Err(GoofError::new(
                 "tree_changed",
@@ -1110,6 +1472,7 @@ impl InstanceManager {
             assets: boot_assets,
             media: BTreeMap::new(),
             setup_tree: None,
+            disabled_triggers: Vec::new(),
             local_voices: BTreeMap::new(),
         };
         self.store_boot(&boot)?;
@@ -1188,11 +1551,53 @@ impl InstanceManager {
 
     /// Starts the runner of an instance.
     pub fn start(&self, instance_id: &str) -> GoofResult<Value> {
-        self.start_with_state(instance_id, false)
+        self.start_with_state(instance_id, None)
     }
 
-    pub(crate) fn start_with_state(&self, instance_id: &str, fresh: bool) -> GoofResult<Value> {
+    pub(crate) fn start_with_state(
+        &self,
+        instance_id: &str,
+        replace: Option<SavedProgress>,
+    ) -> GoofResult<Value> {
+        self.open_run(instance_id, replace, false)
+    }
+
+    fn open_run(
+        &self,
+        instance_id: &str,
+        replace: Option<SavedProgress>,
+        recover: bool,
+    ) -> GoofResult<Value> {
         let record = self.record(instance_id)?;
+        let fresh = replace.is_some();
+        let running = {
+            let runs = self.lock();
+            if runs.unsaved_stops.contains_key(instance_id) {
+                return Err(SavedProgress::changed());
+            }
+            runs.active.contains_key(instance_id)
+        };
+        if running {
+            return if fresh {
+                Err(SavedProgress::changed())
+            } else {
+                self.get(instance_id)
+            };
+        }
+        if recover != (record.status == "running") {
+            return Err(SavedProgress::changed());
+        }
+        // Keep admission and a confirmed progress reset mutually exclusive until the running row commits.
+        let _guard = self.goofs.lock_goof(&record.goof_id)?;
+        let stored = self.core.storage().durable_state(instance_id)?;
+        let progress = SavedProgress {
+            created_at: record.created_at,
+            updated_at: record.updated_at,
+            revision: stored.as_ref().map_or(0, |(_, _, rev)| *rev),
+        };
+        if replace.is_some_and(|expected| expected != progress || record.status == "running") {
+            return Err(SavedProgress::changed());
+        }
         let goof_id = record.goof_id.clone();
         let boot = match self.load_boot(instance_id)? {
             Some(boot) => boot,
@@ -1204,9 +1609,6 @@ impl InstanceManager {
                 .with_path(instance_id));
             }
         };
-        if self.lock().contains_key(instance_id) {
-            return self.get(instance_id);
-        }
         let mut boot = boot;
         let mut readiness = self.goofs.evaluate_instance(instance_id)?;
         if fresh
@@ -1254,7 +1656,6 @@ impl InstanceManager {
         }
         let mut config = RunnerConfig::new(instance_id, &goof_id, &build_id);
         config.test_mode = self.test_mode;
-        config.pinned_arguments = pinned_arguments(&boot.control_defs);
         config.concurrency = if self.test_mode { 1 } else { 4 };
         // Live instances run on the wall clock so startup timers are epoch deadlines.
         // Test instances keep the zero seed and drive the clock with explicit atMs.
@@ -1263,10 +1664,6 @@ impl InstanceManager {
         } else {
             now_ms().max(0) as u64
         };
-        let mut runner = PsychoRunner::new();
-        runner
-            .load(&logic, &config, &grants)
-            .map_err(runner_error)?;
         let accepted = crate::goofs::candidate::accepted_contract(self.core.storage(), &goof_id)?;
         let approved_view = accepted
             .as_ref()
@@ -1278,23 +1675,24 @@ impl InstanceManager {
             .as_ref()
             .map(|accepted| accepted.contract.schema.clone())
             .unwrap_or_else(|| json!({ "type": "object", "additionalProperties": true }));
-        let stored = self.core.storage().durable_state(instance_id)?;
-        let rev = stored
-            .as_ref()
-            .map(|(_, _, rev)| rev.saturating_add(i64::from(fresh)))
-            .unwrap_or(1)
-            .max(1);
         let first_start = stored.is_none();
-        let state = if fresh {
-            accepted
-                .filter(|a| a.tree_sha256 == build_id)
-                .ok_or_else(|| {
-                    GoofError::new(
-                        "instance_not_ready",
-                        "Validate the installed version before starting fresh.",
-                    )
-                })?
-                .initial_state
+        let fresh_pin = if fresh {
+            Some(
+                accepted
+                    .as_ref()
+                    .filter(|a| a.tree_sha256 == build_id)
+                    .ok_or_else(|| {
+                        GoofError::new(
+                            "instance_not_ready",
+                            "Validate the installed version before starting fresh.",
+                        )
+                    })?,
+            )
+        } else {
+            None
+        };
+        let state = if let Some(contract) = fresh_pin {
+            contract.initial_state.clone()
         } else {
             stored
                 .map(|(state, _, _)| state)
@@ -1347,54 +1745,93 @@ impl InstanceManager {
             media::read(&self.core, asset)?;
         }
         validate_controls(&boot.control_defs, &controls)?;
+        let mut studio_values = controls.clone();
+        setup::triggers::project(&mut studio_values, &boot.disabled_triggers);
+        config.pin_studio(&boot.control_defs, &studio_values);
+        let mut runner = PsychoRunner::new();
+        runner
+            .load(&logic, &config, &grants)
+            .map_err(runner_error)?;
         runner.preset_host_state(state.clone(), controls.clone());
         runner.start().map_err(runner_error)?;
         boot.initial_state = state.clone();
         boot.controls = controls.clone();
         boot.scene_spec = None;
-        self.store_boot(&boot)?;
-        drop(pins);
-        self.prune_staged_assets(instance_id, &boot);
         let clock_ms = config.clock_seed as i64;
         let timer_wake = TimerWake::new();
-        let active = Active {
+        #[cfg(feature = "rune-ui")]
+        let examples = rehearsal::practice_examples(&goof_record);
+        let mut active = Active {
             runner: Box::new(runner),
             config,
+            // The Library can change while an older instance keeps running.
+            #[cfg(feature = "rune-ui")]
+            access: Arc::new(LiveAccess {
+                triggers: setup::triggers::viewer_triggers(
+                    &boot.control_defs,
+                    &studio_values,
+                    goof_record.bundled_content(),
+                ),
+                bundled: goof_record.bundled_content(),
+                manual_controls: setup::manual_controls(&boot.control_defs),
+                grants: grants.grants.clone(),
+                integrations: goof_record.authoring.integrations.clone(),
+                visual: boot.view_hash.is_some() && goof_record.visual() != Some(false),
+                can_arm_stream_stop: stream_stop_granted(&grants),
+                tree_sha256: goof_record.tree_sha256.clone(),
+                panel: build
+                    .manifest
+                    .fingerprints
+                    .panel_tree_sha256
+                    .as_deref()
+                    .map(|tree| crate::goofs::panel::PanelBuild::new(&goof_record, tree)),
+                uses_chat: examples.uses_chat,
+                event_grant: can_receive_twitch_activity(&grants),
+                example: examples.chat,
+            }),
             grants,
             bundle: logic,
+            #[cfg(feature = "rune-ui")]
+            example_panel: build.session_panel(&self.core, &boot),
             boot: boot.clone(),
-            rev,
+            unsaved: false,
+            saved: progress,
             state_schema,
             status: "running".to_string(),
-            in_flight: HashSet::new(),
-            feedback: LiveFeedback::default(),
+            in_flight: HashMap::new(),
+            feedback: LiveFeedback::started(goof_record.bundled_content()),
             stream_stop_arm: StreamStopArm::new(),
             clock_ms,
             timer_wake: timer_wake.clone(),
         };
+        let rev;
         {
-            let mut map = self.lock();
-            map.insert(instance_id.to_string(), active);
+            let mut runs = self.lock();
+            if runs.active.contains_key(instance_id) || runs.unsaved_stops.contains_key(instance_id)
+            {
+                return Err(SavedProgress::changed());
+            }
+            self.spawn_timer(instance_id, &timer_wake)?;
+            active.saved = self.persist_state(
+                instance_id,
+                &boot,
+                progress,
+                RunWrite::Start {
+                    was_running: record.status == "running",
+                    pin: fresh_pin,
+                },
+            )?;
+            rev = active.saved.revision;
+            runs.active.insert(instance_id.to_string(), active);
         }
+        drop(pins);
+        self.prune_staged_assets(instance_id, &boot);
         self.bus.clear_scenes(instance_id);
-        self.persist_state(instance_id, &goof_id, &state)?;
-        let mut updated = record;
-        updated.status = "running".to_string();
-        updated.state_json = serde_json::to_string(&state)?;
-        updated.state_fingerprint = fingerprint(&state);
-        updated.updated_at = now_ms();
-        self.core.storage().upsert_instance(&updated)?;
-        if fresh {
-            self.goofs.pin_instance(instance_id)?;
-        }
         self.broadcast_state(instance_id, rev, &state, &controls, &boot.theme);
         self.broadcast_controls(instance_id, rev, &controls);
         let _ = self.drain_panel_actions(&goof_id);
         let started = self.get(instance_id);
-        if let Err(error) = self.spawn_timer(instance_id, &timer_wake) {
-            let _ = self.stop(instance_id);
-            return Err(error);
-        }
+        timer_wake.notify();
         started
     }
 
@@ -1405,49 +1842,71 @@ impl InstanceManager {
         }
     }
 
+    // The failed save belongs to the stopped run, even if a different installation is now in the Library.
+    fn finish_stop(&self, runs: &mut Runs, record: &InstanceRecord) -> GoofResult<()> {
+        let id = &record.id;
+        if let Some((progress, boot)) = runs.unsaved_stops.get(id) {
+            self.persist_state(id, boot, *progress, RunWrite::Stop)?;
+            runs.unsaved_stops.remove(id);
+        } else if !self.core.storage().set_checked_status(record, "stopped")? {
+            return Err(SavedProgress::changed());
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn save_stopped(&self, id: &str, updated_at: i64) -> GoofResult<()> {
+        let mut runs = self.lock();
+        let record = self.record(id)?;
+        if runs.active.contains_key(id)
+            || record.status != "running"
+            || record.updated_at != updated_at
+        {
+            return Err(SavedProgress::changed());
+        }
+        self.finish_stop(&mut runs, &record)
+    }
+
     /// Stops the runner of an instance.
     pub fn stop(&self, instance_id: &str) -> GoofResult<Value> {
-        let mut record = self.record(instance_id)?;
         #[cfg(feature = "rune-ui")]
         self.stop_placement(instance_id);
-        let (active, wake) = {
-            let mut map = self.lock();
-            let active = map.remove(instance_id);
-            if let Some(active) = &active {
+        let (active, saved) = {
+            let mut runs = self.lock();
+            let active = runs.active.remove(instance_id);
+            self.bus.clear_scenes(instance_id);
+            let saved = if let Some(active) = &active {
                 active.stream_stop_arm.revoke();
-            }
-            let wake = active.as_ref().map(|active| active.timer_wake.clone());
-            (active, wake)
+                active.timer_wake.stop();
+                let result =
+                    self.persist_state(instance_id, &active.boot, active.saved, RunWrite::Stop);
+                if result.is_err() && active.unsaved {
+                    // Hold only the last validated projection. Retrying Stop must not restart the VM or its effects.
+                    runs.unsaved_stops
+                        .insert(instance_id.to_owned(), (active.saved, active.boot.clone()));
+                }
+                result.map(|_| ())
+            } else {
+                self.finish_stop(&mut runs, &self.record(instance_id)?)
+            };
+            (active, saved)
         };
-        if let Some(wake) = wake {
-            wake.stop();
-        }
-        self.bus.clear_scenes(instance_id);
         if let Some(mut active) = active {
             let _ = active.runner.stop();
-            if let Ok(()) = self.persist_state(
-                instance_id,
-                &active.bundle.goof_id,
-                &active.boot.initial_state,
-            ) {
-                record.state_json = serde_json::to_string(&active.boot.initial_state)?;
-                record.state_fingerprint = fingerprint(&active.boot.initial_state);
-            }
         }
-        record.status = "stopped".to_string();
-        record.updated_at = now_ms();
-        self.core.storage().upsert_instance(&record)?;
+        saved?;
         self.get(instance_id)
     }
 
     /// Deletes an instance and its private state.
     pub fn delete(&self, instance_id: &str) -> GoofResult<Value> {
-        let _ = self.record(instance_id)?;
+        let record = self.record(instance_id)?;
+        let _guard = self.goofs.lock_goof(&record.goof_id)?;
         #[cfg(feature = "rune-ui")]
         self.stop_placement(instance_id);
         let (removed, wake) = {
-            let mut map = self.lock();
-            let active = map.remove(instance_id);
+            let mut runs = self.lock();
+            let active = runs.active.remove(instance_id);
             if let Some(active) = &active {
                 active.stream_stop_arm.revoke();
             }
@@ -1462,6 +1921,7 @@ impl InstanceManager {
         }
         self.bus.clear_scenes(instance_id);
         self.core.storage().delete_instance(instance_id)?;
+        self.lock().unsaved_stops.remove(instance_id);
         let boot_key = Self::boot_key(instance_id);
         self.core.storage().with_writer(|conn| {
             conn.execute(
@@ -1505,16 +1965,32 @@ impl InstanceManager {
     }
 
     #[cfg(feature = "rune-ui")]
-    pub(crate) fn studio_controls(&self, id: &str) -> (Value, Value) {
+    pub(crate) fn studio_controls(
+        &self,
+        id: &str,
+        focused: bool,
+    ) -> (Value, Value, Option<Arc<setup::ExamplePanel>>) {
         self.lock()
+            .active
             .get(id)
-            .map(|a| (a.boot.control_defs.clone(), a.boot.controls.clone()))
+            .map(|a| {
+                if !focused {
+                    let mut fields = setup::trigger_fields(&a.boot.controls);
+                    setup::triggers::project(&mut fields, &a.boot.disabled_triggers);
+                    return (Value::Null, fields, None);
+                }
+                (
+                    a.boot.control_defs.clone(),
+                    a.boot.studio_values(),
+                    a.example_panel.clone(),
+                )
+            })
             .unwrap_or_default()
     }
 
     #[cfg(feature = "rune-ui")]
     pub(crate) fn accepts_control(&self, id: &str, goof: Option<&str>, key: &str) -> bool {
-        self.lock().get(id).is_some_and(|a| {
+        self.lock().active.get(id).is_some_and(|a| {
             Some(a.bundle.goof_id.as_str()) == goof
                 && a.status == "running"
                 && a.boot.control_defs["controls"]
@@ -1534,18 +2010,32 @@ impl InstanceManager {
         action_id: &str,
         payload: Option<Value>,
     ) -> GoofResult<Value> {
-        let action =
-            crate::goofs::panel::checked_action(self.core.storage(), panel_id, action_id, payload)?;
-        if !self
-            .lock()
-            .get(instance_id)
-            .is_some_and(|active| active.bundle.goof_id == panel_id && active.status == "running")
-        {
-            return Err(GoofError::new(
-                "instance_not_running",
-                "The selected goof is no longer running.",
-            ));
-        }
+        let (example, access) = {
+            let runs = self.lock();
+            let active = runs
+                .active
+                .get(instance_id)
+                .filter(|a| a.bundle.goof_id == panel_id && a.status == "running")
+                .ok_or_else(|| {
+                    GoofError::new(
+                        "instance_not_running",
+                        "The selected goof is no longer running.",
+                    )
+                })?;
+            (active.example_panel.clone(), active.access.clone())
+        };
+        let action = if let Some(example) = example {
+            setup::panel_action(
+                self.core.storage(),
+                panel_id,
+                action_id,
+                payload,
+                Some(&example),
+            )?
+        } else {
+            let panel = self.goofs.live_panel(panel_id, access.panel.as_ref())?;
+            crate::goofs::panel::check_declared_action(&panel, action_id, payload)?
+        };
         self.apply_panel_control(instance_id, action)
     }
 
@@ -1561,8 +2051,9 @@ impl InstanceManager {
     /// Drains the queued panel actions of one panel into its running instance controls.
     pub fn drain_panel_actions(&self, panel_id: &str) -> GoofResult<Value> {
         let instance_id = {
-            let map = self.lock();
-            let mut ids: Vec<&String> = map
+            let runs = self.lock();
+            let mut ids: Vec<&String> = runs
+                .active
                 .iter()
                 .filter(|(_, active)| {
                     active.bundle.goof_id == panel_id && active.status == "running"
@@ -1646,8 +2137,8 @@ impl InstanceManager {
         instance_id: &str,
         slot: &Arc<TimerWake>,
     ) -> Option<(Option<i64>, i64, u64)> {
-        let map = self.lock();
-        let active = map.get(instance_id)?;
+        let runs = self.lock();
+        let active = runs.active.get(instance_id)?;
         if !Arc::ptr_eq(&active.timer_wake, slot) || slot.is_stopped() {
             return None;
         }
@@ -1662,8 +2153,8 @@ impl InstanceManager {
         let Ok(_) = self.record(instance_id) else {
             return TimerOutcome::Stale;
         };
-        let mut map = self.lock();
-        let Some(active) = map.get_mut(instance_id) else {
+        let mut runs = self.lock();
+        let Some(active) = runs.active.get_mut(instance_id) else {
             return TimerOutcome::Stale;
         };
         if !Arc::ptr_eq(&active.timer_wake, slot) || slot.is_stopped() {
@@ -1676,22 +2167,12 @@ impl InstanceManager {
             Some(next) if next > at_ms => return TimerOutcome::Fired,
             _ => {}
         }
-        active.clock_ms = active.clock_ms.max(at_ms);
-        if let Err(error) = active.runner.tick(at_ms) {
+        if let Err(error) = self.advance(instance_id, active, at_ms) {
             tracing::warn!(instance = %instance_id, error = %error, "timer wake failed");
             return TimerOutcome::Failed;
         }
-        if let Err(error) = self.drain_effects(instance_id, active, at_ms) {
-            tracing::warn!(instance = %instance_id, error = %error, "timer effects failed");
-            return TimerOutcome::Failed;
-        }
-        active.runner.drain_emitted();
         let progressed = active.clock_ms != before_clock || active.runner.next_timer_ms() != before;
-        if let Err(error) = self.publish_runner(instance_id, active, None) {
-            tracing::warn!(instance = %instance_id, error = %error, "timer state could not be published");
-            return TimerOutcome::Failed;
-        }
-        drop(map);
+        drop(runs);
         if progressed {
             TimerOutcome::Fired
         } else {
@@ -1718,11 +2199,12 @@ impl InstanceManager {
 
     pub fn feedback(&self, id: &str) -> LiveFeedback {
         self.lock()
+            .active
             .get(id)
             .map(|a| LiveFeedback {
                 input: a.feedback.input,
                 action: a.feedback.action,
-                feed: a.feedback.feed.clone(),
+                feed: a.feedback.feed.iter().map(LiveEntry::snapshot).collect(),
                 ..Default::default()
             })
             .unwrap_or_default()
@@ -1733,11 +2215,15 @@ impl InstanceManager {
         &self,
         instance: &str,
         id: uuid::Uuid,
-    ) -> Option<(String, HostEvent)> {
-        let map = self.lock();
-        let active = map.get(instance)?;
+    ) -> Option<(String, String, HostEvent)> {
+        let runs = self.lock();
+        let active = runs.active.get(instance)?;
         let original = active.feedback.originals.get(&id)?;
-        Some((active.bundle.goof_id.clone(), original.clone()))
+        Some((
+            active.bundle.goof_id.clone(),
+            active.bundle.build_id.clone(),
+            original.clone(),
+        ))
     }
 
     fn apply_events(
@@ -1749,50 +2235,102 @@ impl InstanceManager {
         self.with_running(instance_id, |active| {
             // Validate the batch before delivering any input, on the same running instance.
             for event in events {
-                if let HostEvent::Control { id, value } = event {
-                    validate_runtime_update(&active.boot.control_defs, id, value)?;
+                if let HostEvent::Control { id, value } = event
+                    && let Err(error) =
+                        validate_runtime_update(&active.boot.control_defs, id, value)
+                {
+                    let label = live_feed::control_label(
+                        active.feedback.bundled,
+                        &active.boot.control_defs,
+                        id,
+                    );
+                    let row = active
+                        .feedback
+                        .push(ActivityKind::Manual, "You".into(), label, None);
+                    active.feedback.fail(Some(row), &error.tag);
+                    return Err(error);
                 }
             }
             let mut last = Value::Null;
             for event in events {
-                active.runner.tick(at_ms).map_err(runner_error)?;
-                active.clock_ms = active.clock_ms.max(at_ms);
-                let input = match event {
+                // Due timers lead the next input in the feed and still belong in the RPC result.
+                let mut delivery = self.advance(instance_id, active, at_ms)?;
+                let row =
+                    live_feed::describe(event, active.feedback.bundled, &active.boot.control_defs)
+                        .map(|(kind, actor, summary)| {
+                            active.feedback.push(kind, actor, summary, Some(event))
+                        });
+                // Due timers and this input have separate tick budgets. Inputs already waiting share their turn's limits.
+                active.begin_tick(at_ms)?;
+                let first = active.runner.input_queue().end;
+                let status = active
+                    .runner
+                    .push_event(event.clone())
+                    .map_err(runner_error)
+                    .inspect_err(|err| active.feedback.fail(row, &err.tag))?;
+                let end = active.runner.input_queue().end;
+                if let Some(entry) = row.and_then(|id| active.feedback.row(id)) {
+                    if status == InputStatus::TriggerOff {
+                        entry.hide_chat();
+                        entry.outcome.push("Ignored · Trigger is off".into());
+                    } else {
+                        entry.waiting = Some(first..end);
+                    }
+                }
+                active.feedback.input = match event {
                     HostEvent::Chat { .. } => Some("Chat message"),
                     HostEvent::Command { .. } => Some("Viewer command"),
                     HostEvent::Control { .. } => Some("Panel control"),
                     HostEvent::Twitch { .. } => Some("Twitch event"),
                     HostEvent::Obs { .. } => Some("OBS event"),
-                    _ => None,
+                    _ => active.feedback.input,
                 };
-                let pending_feed = live_feed::pending_entry(event, &active.boot.control_defs);
-                active
-                    .runner
-                    .push_event(event.clone())
-                    .map_err(runner_error)?;
-                if input.is_some() {
-                    active.feedback.input = input;
+                if matches!(event, HostEvent::Cancelled { .. }) {
+                    active.interrupt_cancelled();
+                    delivery.effects.extend(self.drain_effects(
+                        instance_id,
+                        active,
+                        active.clock_ms,
+                        row,
+                    ));
+                    delivery.emitted.extend(active.runner.drain_emitted());
+                    self.publish_runner(instance_id, active)
+                        .inspect_err(|err| active.feedback.fail(row, &err.tag))?;
                 }
-                let row =
-                    pending_feed.and_then(|pending| active.feedback.record_input(pending, event));
-                active.runner.tick(at_ms).map_err(runner_error)?;
-                let effects = self.drain_effects(instance_id, active, at_ms)?;
-                let emitted = active.runner.drain_emitted();
-                let input = row.map(|id| (id, !effects.is_empty(), emitted.as_slice()));
-                self.publish_runner(instance_id, active, input)?;
+                self.dispatch_inputs(instance_id, active, &mut delivery, Some(first..end))?;
+                // The runner admits a control's value even when its handler has to wait.
+                if active.runner.input_queue().start <= first
+                    && matches!(event, HostEvent::Control { .. })
+                {
+                    self.publish_runner(instance_id, active)
+                        .inspect_err(|err| active.feedback.fail(row, &err.tag))?;
+                }
                 last = json!({
                     "instanceId": instance_id,
                     "goofId": active.bundle.goof_id,
                     "state": active.boot.initial_state,
                     "controls": active.boot.controls,
-                    "rev": active.rev,
-                    "effects": effects,
-                    "emitted": emitted,
+                    "rev": active.saved.revision,
+                    "effects": delivery.effects,
+                    "emitted": delivery.emitted,
                     "status": "running",
                 });
             }
             Ok(last)
         })
+    }
+
+    fn advance(&self, instance_id: &str, active: &mut Active, at_ms: i64) -> GoofResult<Delivery> {
+        active.begin_tick(at_ms)?;
+        let mut delivery = Delivery {
+            effects: self.drain_effects(instance_id, active, at_ms, None),
+            emitted: active.runner.drain_emitted(),
+        };
+        if !delivery.effects.is_empty() || !delivery.emitted.is_empty() {
+            self.publish_runner(instance_id, active)?;
+        }
+        self.dispatch_inputs(instance_id, active, &mut delivery, None)?;
+        Ok(delivery)
     }
 
     fn with_running(
@@ -1801,52 +2339,36 @@ impl InstanceManager {
         apply: impl FnOnce(&mut Active) -> GoofResult<Value>,
     ) -> GoofResult<Value> {
         self.record(id)?;
-        let mut map = self.lock();
-        let active = map.get_mut(id).ok_or_else(|| {
+        let mut runs = self.lock();
+        let active = runs.active.get_mut(id).ok_or_else(|| {
             GoofError::new("instance_not_running", "the instance is not running").with_path(id)
         })?;
         let wake = active.timer_wake.clone();
         let result = apply(active);
-        drop(map);
+        drop(runs);
         wake.notify();
         result
     }
 
     // Commit one validated projection while holding the instance lock, before a timer or stop can overtake it.
-    fn publish_runner(
-        &self,
-        instance_id: &str,
-        active: &mut Active,
-        input: Option<(uuid::Uuid, bool, &[HostEvent])>,
-    ) -> GoofResult<()> {
-        let boot = &mut active.boot;
-        let state = active.runner.state();
-        let controls = active.runner.controls();
-        if let Err(error) =
-            validate_runtime(&active.state_schema, &boot.control_defs, &state, &controls)
-        {
-            active
-                .runner
-                .preset_host_state(boot.initial_state.clone(), boot.controls.clone());
-            return Err(error);
-        }
-        if let Some((id, has_effects, emitted)) = input {
-            let changed = has_effects || state != boot.initial_state || controls != boot.controls;
-            active.feedback.finish_input(id, changed, emitted);
-        }
-        boot.initial_state = state;
-        boot.controls = controls;
-        active.rev = active.rev.saturating_add(1);
-        self.persist_state(instance_id, &active.bundle.goof_id, &boot.initial_state)?;
-        self.store_boot(boot)?;
+    fn publish_runner(&self, instance_id: &str, active: &mut Active) -> GoofResult<()> {
+        active.project()?;
+        self.save_projection(instance_id, active)
+    }
+
+    fn save_projection(&self, instance_id: &str, active: &mut Active) -> GoofResult<()> {
+        active.saved =
+            self.persist_state(instance_id, &active.boot, active.saved, RunWrite::Update)?;
+        active.unsaved = false;
+        let boot = &active.boot;
         self.broadcast_state(
             instance_id,
-            active.rev,
+            active.saved.revision,
             &boot.initial_state,
             &boot.controls,
             &boot.theme,
         );
-        self.broadcast_controls(instance_id, active.rev, &boot.controls);
+        self.broadcast_controls(instance_id, active.saved.revision, &boot.controls);
         Ok(())
     }
 
@@ -1876,34 +2398,142 @@ impl InstanceManager {
         let Ok(_) = self.record(instance_id) else {
             return;
         };
-        let now = now_ms();
-        let mut map = self.lock();
-        let Some(active) = map.get_mut(instance_id) else {
+        let mut runs = self.lock();
+        let Some(active) = runs.active.get_mut(instance_id) else {
             return;
         };
         // The slot identity names the running lifetime; an effect from a stopped
         // or restarted lifetime is not this runner's to settle.
-        if !Arc::ptr_eq(&active.timer_wake, lifetime) || !active.in_flight.contains(effect_id) {
+        if !Arc::ptr_eq(&active.timer_wake, lifetime) {
             return;
         }
-        active.in_flight.remove(effect_id);
-        active.feedback.observe(effect, Some(&outcome));
+        let Some(InFlight::Waiting(row)) = active.in_flight.remove(effect_id) else {
+            return;
+        };
+        let row = active
+            .feedback
+            .observe(row, effect_id, effect, Some(&outcome));
+        let now = if active.clock_ms >= EPOCH_FLOOR_MS {
+            now_ms().max(active.clock_ms)
+        } else {
+            active.clock_ms
+        };
+        if let Err(error) = active.begin_tick(now) {
+            active.feedback.fail(row, &error.tag);
+        }
         if let Some(message) = overlay {
             if message.get("type").and_then(Value::as_str) == Some("scene.spec") {
                 active.boot.scene_spec = message.get("spec").cloned();
-                let _ = self.store_boot(&active.boot);
+                active.unsaved = true;
             }
             self.bus.publish_value(instance_id, message);
         }
-        let _ = active.runner.settle_effect(effect_id, outcome);
-        let _ = active.runner.tick(now);
-        active.clock_ms = active.clock_ms.max(now);
-        let _ = self.drain_effects(instance_id, active, now);
-        active.runner.drain_emitted();
+        let errors = active.runner.task_errors();
+        if let Err(error) = active.runner.settle_effect(effect_id, outcome) {
+            active.feedback.fail(row, error.tag());
+        }
+        // A continuation can finish synchronously or start another effect before accepting any new input.
+        self.drain_effects(instance_id, active, now, row);
+        let emitted = active.runner.drain_emitted();
+        let example = active
+            .feedback
+            .bundled
+            .then_some(active.boot.goof_id.as_str());
+        if let Some(entry) = row.and_then(|id| active.feedback.row(id)) {
+            if let Some(reason) = live_feed::task_failure(&errors, &active.runner.task_errors()) {
+                entry.fail(reason);
+            } else if let Some(reason) = live_feed::ignored(&emitted) {
+                entry.outcome = vec![reason.into()];
+            } else if !entry.failed
+                && !matches!(entry.outcome.first(), Some(FeedText::Label(label)) if label.starts_with("Ignored"))
+            {
+                let results = live_feed::outcomes(
+                    example,
+                    &active.boot.initial_state,
+                    &active.runner.state(),
+                );
+                if !results.is_empty() {
+                    entry.outcome = results;
+                }
+            }
+        }
         let wake = active.timer_wake.clone();
-        let _ = self.publish_runner(instance_id, active, None);
-        drop(map);
+        if let Err(error) = self.publish_runner(instance_id, active) {
+            active.feedback.fail(row, &error.tag);
+        }
+        // A completion settles its own effects. The waiting inputs share the next tick's full budget.
+        if let Err(error) = self.advance(instance_id, active, now) {
+            tracing::warn!(instance = %instance_id, error = %error, "queued input failed");
+        }
+        drop(runs);
         wake.notify();
+    }
+
+    fn dispatch_inputs(
+        &self,
+        instance_id: &str,
+        active: &mut Active,
+        output: &mut Delivery,
+        requested: Option<std::ops::Range<u64>>,
+    ) -> GoofResult<()> {
+        // A synchronous effect can release the only worker. Drain its continuations before attributing the next input.
+        for seq in active
+            .runner
+            .input_queue()
+            .take(active.config.limits.max_slice_len)
+        {
+            let trace = InputTrace::begin(active, seq);
+            let Some(kind) = active
+                .runner
+                .dispatch_one()
+                .map_err(runner_error)
+                .inspect_err(|err| active.feedback.fail(trace.as_ref().map(|t| t.id), &err.tag))?
+            else {
+                break;
+            };
+            let direct = requested.as_ref().is_some_and(|range| range.contains(&seq));
+            let item =
+                self.finish_input(instance_id, active, trace, active.clock_ms, direct, kind)?;
+            output.effects.extend(item.effects);
+            output.emitted.extend(item.emitted);
+        }
+        Ok(())
+    }
+
+    fn finish_input(
+        &self,
+        instance_id: &str,
+        active: &mut Active,
+        trace: Option<InputTrace>,
+        at_ms: i64,
+        direct: bool,
+        kind: &'static str,
+    ) -> GoofResult<Delivery> {
+        let row = trace.as_ref().map(|t| t.id);
+        let delivery = Delivery {
+            effects: self.drain_effects(instance_id, active, at_ms, row),
+            emitted: active.runner.drain_emitted(),
+        };
+        if let Err(error) = active.project() {
+            // A failed timer belongs to the goof, not to the unrelated input that advanced its clock.
+            let id = row.unwrap_or_else(|| {
+                let label = if kind == "timer" { "Timer" } else { "Event" };
+                active
+                    .feedback
+                    .push(ActivityKind::Event, "Goof".into(), label.into(), None)
+            });
+            active.feedback.fail(Some(id), &error.tag);
+            return if direct { Err(error) } else { Ok(delivery) };
+        }
+        // Skip unchanged backlog entries, but retry the latest valid projection if its previous save failed.
+        if direct || active.unsaved {
+            self.save_projection(instance_id, active)
+                .inspect_err(|error| active.feedback.fail(row, &error.tag))?;
+        }
+        if let Some(before) = trace {
+            before.finish(active, &delivery);
+        }
+        Ok(delivery)
     }
 
     fn drain_effects(
@@ -1911,20 +2541,19 @@ impl InstanceManager {
         instance_id: &str,
         active: &mut Active,
         at_ms: i64,
-    ) -> GoofResult<Vec<Value>> {
+        row: Option<uuid::Uuid>,
+    ) -> Vec<Value> {
         let mut seen: Vec<Value> = Vec::new();
-        for _ in 0..32 {
+        for _ in 0..active.config.limits.max_effects_per_tick {
             let pending = active.runner.pending_effects();
-            if pending.is_empty() {
-                break;
-            }
+            let previous = seen.len();
             for PendingEffect { id, effect } in pending {
-                if active.in_flight.contains(&id) {
+                if active.in_flight.contains_key(&id) {
                     continue;
                 }
                 if self.should_resolve_async(&effect) {
-                    active.in_flight.insert(id.clone());
-                    active.feedback.observe(&effect, None);
+                    let row = active.feedback.observe(row, &id, &effect, None);
+                    active.in_flight.insert(id.clone(), InFlight::Waiting(row));
                     let manager = self.clone();
                     let instance = instance_id.to_string();
                     let effect_id = id.clone();
@@ -1966,8 +2595,10 @@ impl InstanceManager {
                             "goofs_internal",
                             "the effect worker could not be started",
                         );
-                        active.feedback.observe(&effect, Some(&outcome));
-                        let _ = active.runner.settle_effect(&id, outcome);
+                        active.feedback.observe(row, &id, &effect, Some(&outcome));
+                        if let Err(error) = active.runner.settle_effect(&id, outcome) {
+                            active.feedback.fail(row, error.tag());
+                        }
                     }
                     seen.push(json!({ "id": id, "effect": effect, "pending": true }));
                     continue;
@@ -1976,26 +2607,25 @@ impl InstanceManager {
                 if let Some(message) = overlay {
                     if message.get("type").and_then(Value::as_str) == Some("scene.spec") {
                         active.boot.scene_spec = message.get("spec").cloned();
-                        let _ = self.store_boot(&active.boot);
+                        active.unsaved = true;
                     }
                     self.bus.publish_value(instance_id, message);
                 }
-                active.feedback.observe(&effect, Some(&outcome));
+                active.feedback.observe(row, &id, &effect, Some(&outcome));
                 seen.push(json!({ "id": id, "effect": effect }));
-                let _ = active.runner.settle_effect(&id, outcome);
+                if let Err(error) = active.runner.settle_effect(&id, outcome) {
+                    active.feedback.fail(row, error.tag());
+                }
+            }
+            if seen.len() == previous {
+                break;
             }
         }
-        Ok(seen)
+        seen
     }
 
-    fn resolve_effect(
-        &self,
-        instance_id: &str,
-        effect: &HostEffect,
-        at_ms: i64,
-        local_voice: Option<&str>,
-    ) -> (EffectOutcome, Option<Value>) {
-        match effect {
+    fn scene_effect(effect: &HostEffect) -> Option<(EffectOutcome, Option<Value>)> {
+        let resolved = match effect {
             HostEffect::SceneDraw {
                 scene_id,
                 spec,
@@ -2040,10 +2670,10 @@ impl InstanceManager {
             HostEffect::SceneCommand { scene_id, command } => {
                 // Older checkpoints did not preserve the authorized target.
                 if scene_id.is_empty() {
-                    return (
+                    return Some((
                         EffectOutcome::failed("goofs_invalid_scene", "scene command has no target"),
                         None,
-                    );
+                    ));
                 }
                 (
                     EffectOutcome::ok(json!({ "accepted": true })),
@@ -2054,6 +2684,22 @@ impl InstanceManager {
                     })),
                 )
             }
+            _ => return None,
+        };
+        Some(resolved)
+    }
+
+    fn resolve_effect(
+        &self,
+        instance_id: &str,
+        effect: &HostEffect,
+        at_ms: i64,
+        local_voice: Option<&str>,
+    ) -> (EffectOutcome, Option<Value>) {
+        if let Some(resolved) = Self::scene_effect(effect) {
+            return resolved;
+        }
+        match effect {
             HostEffect::AudioPlay {
                 asset,
                 volume,
@@ -2106,8 +2752,9 @@ impl InstanceManager {
 
     fn resolve_live_stream_stop(&self, instance_id: &str) -> GoofResult<Value> {
         let arm = {
-            let map = self.lock();
-            let active = map
+            let runs = self.lock();
+            let active = runs
+                .active
                 .get(instance_id)
                 .filter(|active| active.status == "running")
                 .ok_or_else(|| {
@@ -2303,17 +2950,53 @@ impl InstanceManager {
         }
     }
 
-    fn persist_state(&self, instance_id: &str, goof_id: &str, state: &Value) -> GoofResult<()> {
-        let fp = fingerprint(state);
-        self.core
-            .storage()
-            .save_durable_state(instance_id, goof_id, state, &fp)?;
-        let mut record = self.record(instance_id)?;
-        record.state_json = serde_json::to_string(state)?;
-        record.state_fingerprint = fp;
-        record.updated_at = now_ms();
-        self.core.storage().upsert_instance(&record)?;
-        Ok(())
+    // Resume needs the state, controls and contract from the same commit, even if the last write fails.
+    fn persist_state(
+        &self,
+        id: &str,
+        boot: &BootInfo,
+        previous: SavedProgress,
+        write: RunWrite<'_>,
+    ) -> GoofResult<SavedProgress> {
+        let state = serde_json::to_string(&boot.initial_state)?;
+        let fp = fingerprint(&boot.initial_state);
+        let metadata = serde_json::to_string(boot)?;
+        let (was_running, status, pin) = match write {
+            RunWrite::Start { was_running, pin } => (was_running, "running", pin),
+            RunWrite::Update => (true, "running", None),
+            RunWrite::Stop => (true, "stopped", None),
+        };
+        let pin = pin.map(serde_json::to_string).transpose()?;
+        let now = now_ms();
+        let saved = self.core.storage().with_transaction(|conn| {
+            // Readiness can refresh the row timestamp before Start. The durable revision also catches same-ms saves.
+            let changed = conn.execute(
+                "UPDATE instances SET status = ?1, state_json = ?2, state_fingerprint = ?3, updated_at = ?4
+                 WHERE id = ?5 AND goof_id = ?6 AND created_at = ?7 AND (status = 'running') = ?8
+                 AND (?9 OR updated_at = ?10)
+                 AND COALESCE((SELECT revision FROM durable_state WHERE instance_id = ?5), 0) = ?11",
+                rusqlite::params![status, state, fp, now, id, boot.goof_id, previous.created_at,
+                    was_running, matches!(write, RunWrite::Start { .. }), previous.updated_at, previous.revision],
+            )?;
+            if changed == 0 {
+                return Ok(false);
+            }
+            crate::storage::upsert_durable_state(conn, id, &boot.goof_id, &state, &fp)?;
+            crate::storage::upsert_setting(conn, &Self::boot_key(id), &metadata)?;
+            if let Some(value) = &pin {
+                let key = format!("{}{}", crate::goofs::records::INSTANCE_CONTRACT_PREFIX, id);
+                crate::storage::upsert_setting(conn, &key, value)?;
+            }
+            Ok(true)
+        })?;
+        if !saved {
+            return Err(SavedProgress::changed());
+        }
+        Ok(SavedProgress {
+            updated_at: now,
+            revision: previous.revision.saturating_add(1),
+            ..previous
+        })
     }
 
     fn broadcast_state(
@@ -2384,8 +3067,9 @@ impl InstanceManager {
     pub fn deliver_twitch_event(&self, kind: TwitchEventKind, payload: Value) -> Value {
         let chat_kind = kind == TwitchEventKind::ChatMessage;
         let ids: Vec<String> = {
-            let map = self.lock();
-            map.iter()
+            let runs = self.lock();
+            runs.active
+                .iter()
                 .filter(|(_, active)| {
                     active.status == "running"
                         && (chat_kind || can_receive_twitch_activity(&active.grants))
@@ -2413,8 +3097,9 @@ impl InstanceManager {
     /// Pushes an OBS change event into every granted running instance.
     pub fn deliver_obs_event(&self, kind: &str, payload: Value) -> Value {
         let ids: Vec<String> = {
-            let map = self.lock();
-            map.iter()
+            let runs = self.lock();
+            runs.active
+                .iter()
                 .filter(|(_, active)| {
                     active.status == "running" && active.grants.covers("obs.state.read", "obs")
                 })
@@ -2495,8 +3180,8 @@ impl InstanceManager {
             param_str(params, &["instanceId", "instance_id", "id"]).ok_or_else(|| {
                 GoofError::new("invalid_request", "instanceId is required").with_path("instanceId")
             })?;
-        let map = self.lock();
-        let active = map.get(&instance_id).ok_or_else(|| {
+        let runs = self.lock();
+        let active = runs.active.get(&instance_id).ok_or_else(|| {
             GoofError::new("instance_not_running", "the instance is not running")
                 .with_path(instance_id.clone())
         })?;
@@ -2566,14 +3251,26 @@ impl InstanceManager {
                     "The checkpoint has different setup values.",
                 ));
             }
+            // External calls belong to the running lifetime; a checkpoint cannot safely replay their side effects.
+            if !active.in_flight.is_empty() || envelope.effects.iter().any(|e| e.status == "pending" && e.effect.is_outward()) {
+                return Err(GoofError::new("checkpoint_busy", "Wait for pending actions to finish and use a checkpoint taken between actions."));
+            }
             active.runner.restore(&bytes).map_err(runner_error)?;
+            for entry in active
+                .feedback
+                .feed
+                .iter_mut()
+                .filter(|r| r.waiting.is_some())
+            {
+                entry.fail("Interrupted");
+            }
             active.clock_ms = envelope.clock_ms;
-            self.publish_runner(&instance_id, active, None)?;
+            self.publish_runner(&instance_id, active)?;
             Ok(json!({
                 "instanceId": instance_id,
                 "state": active.boot.initial_state,
                 "controls": active.boot.controls,
-                "rev": active.rev,
+                "rev": active.saved.revision,
             }))
         })
     }
@@ -2586,19 +3283,31 @@ impl InstanceManager {
             })?;
         let at = param_i64(params, &["atMs", "at_ms", "nowMs", "now_ms"]).unwrap_or_else(now_ms);
         self.with_running(&instance_id, |active| {
-            let result: StepResult = active.runner.step().map_err(runner_error)?;
-            let effects = self.drain_effects(&instance_id, active, at)?;
-            self.publish_runner(&instance_id, active, None)?;
+            let trace = InputTrace::begin(active, active.runner.input_queue().start);
+            let result: StepResult = active
+                .runner
+                .step()
+                .map_err(runner_error)
+                .inspect_err(|err| active.feedback.fail(trace.as_ref().map(|t| t.id), &err.tag))?;
+            let delivery = self.finish_input(
+                &instance_id,
+                active,
+                trace.filter(|_| result.delivered != 0),
+                at,
+                true,
+                "step",
+            )?;
             Ok(json!({
                 "instanceId": instance_id,
                 "state": active.boot.initial_state,
                 "controls": active.boot.controls,
-                "rev": active.rev,
+                "rev": active.saved.revision,
                 "done": result.done,
                 "delivered": result.delivered,
                 "quiescent": result.quiescent,
                 "taskErrors": result.task_errors,
-                "effects": effects,
+                "effects": delivery.effects,
+                "emitted": delivery.emitted,
             }))
         })
     }
@@ -2610,8 +3319,8 @@ impl InstanceManager {
                 GoofError::new("invalid_request", "instanceId is required").with_path("instanceId")
             })?;
         let label = param_str(params, &["label", "name"]).unwrap_or_else(|| "fork".to_string());
-        let map = self.lock();
-        let active = map.get(&instance_id).ok_or_else(|| {
+        let runs = self.lock();
+        let active = runs.active.get(&instance_id).ok_or_else(|| {
             GoofError::new("instance_not_running", "the instance is not running")
                 .with_path(instance_id.clone())
         })?;
@@ -2951,6 +3660,7 @@ fn active_boot_placeholder(instance_id: &str, goof_id: &str, name: &str) -> Boot
         audio_cues: Vec::new(),
         media: BTreeMap::new(),
         setup_tree: None,
+        disabled_triggers: Vec::new(),
         local_voices: BTreeMap::new(),
         assets: BTreeMap::new(),
     }

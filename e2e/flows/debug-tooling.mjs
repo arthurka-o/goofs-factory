@@ -120,7 +120,7 @@ async function caseUiScenarios() {
   const selectors = runDebug(["ui", "--script", "ui-selectors"]);
   assert(selectors.status === 0, "debug ui runs the selector scenario: " + selectors.stderr);
   const selectorReport = parseJson(selectors.stdout, "debug ui selectors");
-  assert(selectorReport.ok === true && selectorReport.reads.screen === "Library", "debug ui targets buttons by role and waits on element predicates");
+  assert(selectorReport.ok === true && selectorReport.reads.screen === "Library", "debug ui follows the main navigation through Workbench and opens the Library import dialog by role");
 
   const creation = runDebug(["ui", "--script", "ui-creation-review"], { timeout: 180000 });
   assert(creation.status === 0, "debug ui runs the creation review scenario: " + creation.stderr);
@@ -258,13 +258,17 @@ async function caseNetworkAndShot() {
 
   const outDir = tempDir("goofs-debug-shot-out-");
   try {
-    const shot = runDebug(["shot", "--preset", "dashboard,settings-tts", "--profile", "new", "--out", outDir, "--size", "1024x700"], { timeout: 300000 });
+    const presets = "dashboard,workbench,studio,settings-tts";
+    const shot = runDebug(["shot", "--preset", presets, "--profile", "new", "--out", outDir, "--size", "1024x700"], { timeout: 300000 });
     assert(shot.status === 0, "debug shot captures presets on a fresh profile: " + shot.stderr + shot.stdout.slice(-800));
     const report = parseJson(shot.stdout, "debug shot");
-    assert(report.ok === true && report.mode === "new" && report.shots.length === 2, "debug shot reports each captured preset");
+    assert(report.ok === true && report.mode === "new" && report.shots.map(entry => entry.preset).join(",") === presets, "debug shot reports each captured preset");
+    const captures = new Set();
     for (const entry of report.shots) {
       assert(existsSync(entry.path) && statSync(entry.path).size > 1000, "debug shot wrote " + entry.preset);
+      captures.add(sha256Hex(readFileSync(entry.path)));
     }
+    assert(captures.size === report.shots.length, "Home, Workbench, Studio and TTS settings produce distinct screenshots");
     assert(!existsSync(report.profile), "debug shot removes its temp profile without --keep");
   } finally {
     rmSync(outDir, { recursive: true, force: true });

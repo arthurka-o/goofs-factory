@@ -5,12 +5,13 @@ use crate::rune_ui::i18n::message;
 use crate::rune_ui::widgets::text;
 use rune::{El, col, el, row};
 
-use crate::rune_ui::app::page_header;
+use crate::rune_ui::app::connections;
 use crate::rune_ui::i18n::{self, Language, tr};
 use crate::rune_ui::model::{
     KEY_LLM_MODE, KEY_SERVER_MODE, KEY_SERVER_URL, KEY_TTS_MODE, KEY_TTS_VENDOR, TtsModelRow,
     TtsSort,
 };
+use crate::rune_ui::surface;
 use crate::rune_ui::theme::{Pal, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
     Clickable, badge, button_state, divider, field, key_value, nav_row, neutral_button,
@@ -54,14 +55,13 @@ pub enum SettingsPage {
 }
 
 /// The settings and the integrations.
-pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
+pub fn view(state: &Ui, pal: &Pal, layout: Layout, feedback_in_settings: bool) -> El {
     let page = state.settings_page;
-    let header = page_header(
-        pal,
-        tr("Settings"),
-        &format!("{} · {}", page.label(), state.snapshot.profile.url),
-        vec![],
-    );
+    let mut actions = row().gap(6.).child(connections(state, pal));
+    if feedback_in_settings && crate::integrations::server::beta_url().is_some() {
+        actions = actions.child(crate::rune_ui::feedback::icon(state, pal));
+    }
+    let header = surface::header(pal, layout, tr("Settings"), actions);
     let mut cards = col().h_full().gap(8.0).min_w(0.0).min_h(0.0);
     match page {
         SettingsPage::Twitch | SettingsPage::Models
@@ -127,12 +127,9 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
             .child(settings_tabs(state, pal).shrink())
             .child(cards.w_full())
     };
-    col()
-        .w_full()
-        .h_full()
-        .min_w(0.0)
-        .min_h(0.0)
-        .gap(8.0)
+    surface::page(layout)
+        .pb(12.)
+        .gap(12.)
         .child(header)
         .child(body)
 }

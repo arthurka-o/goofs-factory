@@ -1,14 +1,20 @@
 //! The pages of the window.
 
+mod activity;
 mod customize;
 mod dashboard;
 mod library;
+mod live;
 mod obs;
 mod rehearsal;
 mod settings;
 mod setup;
 mod studio;
-mod workbench;
+mod studio_dialogs;
+pub(super) use library::LibraryMenu;
+pub(super) use setup::setup_preview;
+pub(super) use studio_dialogs::Sheet;
+pub(super) mod workbench;
 
 use crate::rune_ui::i18n::{message, tr};
 use crate::rune_ui::widgets::text;
@@ -31,7 +37,7 @@ pub enum Screen {
 }
 
 impl Screen {
-    /// The name of the page in the sidebar.
+    /// Stable route names for telemetry and debug clients.
     pub fn label(self) -> &'static str {
         match self {
             Screen::Dashboard => "Dashboard",
@@ -55,16 +61,58 @@ impl Screen {
 }
 
 /// The page under the current route.
-pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
+pub fn view(state: &Ui, pal: &Pal, layout: Layout, feedback_in_settings: bool) -> El {
     crate::telemetry::screen(state.screen.label());
     let page = match state.screen {
         Screen::Dashboard => dashboard::view(state, pal, layout),
         Screen::Workbench => workbench::view(state, pal, layout),
         Screen::Library => library::view(state, pal, layout),
         Screen::Studio => studio::view(state, pal, layout),
-        Screen::Settings => settings::view(state, pal, layout),
+        Screen::Settings => settings::view(state, pal, layout, feedback_in_settings),
     };
     page.key(state.screen.label())
+}
+
+pub(super) fn overlay(root: El, state: &Ui, p: &Pal, layout: Layout) -> El {
+    match state.screen {
+        Screen::Studio => {
+            let root = setup::overlay(root, state, p, layout);
+            studio_dialogs::overlay(root, state, p, layout)
+        }
+        Screen::Library => library::overlay(root, state, p, layout),
+        Screen::Workbench => workbench::overlay(root, state, p, layout),
+        _ => root,
+    }
+}
+
+pub(super) fn setup_menu_open(s: &Ui) -> bool {
+    s.screen == Screen::Studio && s.workspace == super::Workspace::Configure && setup::menu_open(s)
+}
+
+pub(super) fn run_status(state: &Ui, i: &super::model::InstanceRow) -> (&'static str, bool) {
+    let Some(goof) = i
+        .live_only
+        .as_deref()
+        .or_else(|| state.snapshot.library_goof(&i.goof_id))
+    else {
+        return (tr("Running"), false);
+    };
+    let requirements = live::Requirements::new(goof, Some(i));
+    let check = requirements.twitch_check(state);
+    if check.manual_only {
+        return (tr("Manual only"), true);
+    }
+    if let Some(warning) = check.warning {
+        return (warning.title(), true);
+    }
+    if requirements.visual() && !i.placement.following {
+        return (tr("Check OBS placement"), true);
+    }
+    if check.required {
+        (tr("Twitch connected"), false)
+    } else {
+        (tr("Controls ready"), false)
+    }
 }
 
 /// The preview status, captures, console and errors of one staged candidate.

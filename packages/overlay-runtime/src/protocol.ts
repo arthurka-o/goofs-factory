@@ -24,6 +24,7 @@ export const LIMITS = {
   rect: 100000,
   z: 1024,
   capacity: 500000,
+  protocolCapacity: 1_000_000,
   opCount: 64,
 } as const;
 
@@ -572,7 +573,7 @@ function parseProtocolSceneSpec(value: Record<string, unknown>): Valid<ProtocolS
   if (!sceneId.ok) return sceneId;
   const fingerprint = parseNonEmptyString(value["fingerprint"], 64);
   if (!fingerprint.ok) return fingerprint;
-  const capacity = parseBoundedNumber(value["capacity"], 1, 1_000_000);
+  const capacity = parseBoundedNumber(value["capacity"], 1, LIMITS.protocolCapacity);
   if (!capacity.ok) return capacity;
   if (!Number.isInteger(capacity.value)) return fail("capacity must be an integer");
   const tiersRaw = value["qualityTiers"];

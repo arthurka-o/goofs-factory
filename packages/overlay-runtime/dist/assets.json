@@ -2,9 +2,9 @@
   "version": 1,
   "shell": {
     "path": "shell.js",
-    "bytes": 74466,
-    "sha256": "d56e2ad1d01a7ce278607f23059284c2ce541b669c557331773dd4347ece24a5",
-    "id": "d56e2ad1d01a7ce278607f23059284c2ce541b669c557331773dd4347ece24a5"
+    "bytes": 79274,
+    "sha256": "af37cbde4a037196431043125464348d4ed02814536a78299c2d30695abd3702",
+    "id": "af37cbde4a037196431043125464348d4ed02814536a78299c2d30695abd3702"
   },
   "pixi": {
     "path": "pixi.backend.js",
@@ -15,9 +15,9 @@
   "files": [
     {
       "path": "shell.js",
-      "bytes": 74466,
-      "sha256": "d56e2ad1d01a7ce278607f23059284c2ce541b669c557331773dd4347ece24a5",
-      "id": "d56e2ad1d01a7ce278607f23059284c2ce541b669c557331773dd4347ece24a5"
+      "bytes": 79274,
+      "sha256": "af37cbde4a037196431043125464348d4ed02814536a78299c2d30695abd3702",
+      "id": "af37cbde4a037196431043125464348d4ed02814536a78299c2d30695abd3702"
     },
     {
       "path": "pixi.backend.js",

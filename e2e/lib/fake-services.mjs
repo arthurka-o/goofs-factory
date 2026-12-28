@@ -427,7 +427,7 @@ export async function startFakeTwitch(options = {}) {
   const server = createServer((req, res) => {
     let raw = "";
     req.on("data", (chunk) => { raw += chunk; });
-    req.on("end", () => {
+    req.on("end", async () => {
       const url = new URL(req.url || "/", "http://127.0.0.1");
       const path = url.pathname;
       let body = null;
@@ -512,6 +512,9 @@ export async function startFakeTwitch(options = {}) {
       }
       if (path === "/helix/eventsub/subscriptions" && req.method === "POST") {
         const subscription = body || {};
+        if (options.allowSubscription && !await options.allowSubscription(subscription.type)) {
+          return json(403, { message: "subscription unavailable" });
+        }
         subscriptions.push(subscription);
         notify(subscription, eventFor(subscription.type));
         return json(202, { data: [{ id: "sub-" + subscriptions.length, status: "enabled", type: subscription.type, version: subscription.version, condition: subscription.condition, transport: subscription.transport }] });

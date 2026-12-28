@@ -17,6 +17,7 @@ export interface SandboxOptions {
   readonly nonce: string;
   readonly theme: ThemeTokens;
   readonly viewport: { readonly width: number; readonly height: number; readonly dpr: number };
+  readonly onViewport?: (viewport: SandboxOptions["viewport"]) => void;
   readonly handshakeTimeoutMs?: number;
   readonly onMessage: (message: ViewToHost) => void;
   readonly onStatus?: (status: SandboxStatus, detail?: string) => void;
@@ -93,6 +94,25 @@ export async function mountSandboxedView(options: SandboxOptions): Promise<Sandb
   window.addEventListener("message", onWindowMessage);
   listeners.push(() => window.removeEventListener("message", onWindowMessage));
 
+  const post = (message: HostToView): void => {
+    if (disposed) return;
+    for (const port of ports) port.postMessage(message);
+  };
+
+  let viewport = options.viewport;
+  const updateViewport = (): void => {
+    if (disposed) return;
+    // The iframe lays out in CSS pixels, before any preview transform or renderer resolution.
+    const width = iframe.clientWidth;
+    const height = iframe.clientHeight;
+    const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 3);
+    if (!width || !height) return;
+    if (viewport.width === width && viewport.height === height && viewport.dpr === dpr) return;
+    viewport = { width, height, dpr };
+    options.onViewport?.(viewport);
+    post({ tag: "resize", ...viewport });
+  };
+
   const sendHello = (): void => {
     if (disposed || settled) return;
     const channel = new MessageChannel();
@@ -116,7 +136,7 @@ export async function mountSandboxedView(options: SandboxOptions): Promise<Sandb
         protocol: 1,
         nonce: options.nonce,
         theme: options.theme,
-        viewport: options.viewport,
+        viewport,
       },
       "*",
       [channel.port2],
@@ -132,6 +152,21 @@ export async function mountSandboxedView(options: SandboxOptions): Promise<Sandb
     setTimeout(resolve, timeout);
   });
 
+  const observer = new ResizeObserver(updateViewport);
+  observer.observe(iframe);
+  listeners.push(() => observer.disconnect());
+
+  // Moving between screens can change the pixel ratio without resizing the CSS box.
+  let resolution: MediaQueryList;
+  const watchResolution = (): void => {
+    if (disposed) return;
+    resolution = window.matchMedia("(resolution: " + window.devicePixelRatio + "dppx)");
+    resolution.addEventListener("change", watchResolution, { once: true });
+    updateViewport();
+  };
+  watchResolution();
+  listeners.push(() => resolution.removeEventListener("change", watchResolution));
+
   sendHello();
   const retry = setInterval(() => {
     if (settled || disposed) {
@@ -140,22 +175,6 @@ export async function mountSandboxedView(options: SandboxOptions): Promise<Sandb
     }
     sendHello();
   }, 150);
-
-  const observer = new ResizeObserver(() => {
-    if (settled || disposed) return;
-    const box = iframe.getBoundingClientRect();
-    const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 3);
-    for (const port of ports) {
-      port.postMessage({
-        tag: "resize",
-        width: Math.round(box.width),
-        height: Math.round(box.height),
-        dpr,
-      });
-    }
-  });
-  observer.observe(iframe);
-  listeners.push(() => observer.disconnect());
 
   const timer = setTimeout(() => {
     if (settled || disposed) return;
@@ -166,10 +185,7 @@ export async function mountSandboxedView(options: SandboxOptions): Promise<Sandb
   return {
     iframe,
     ready,
-    post(message: HostToView): void {
-      if (disposed) return;
-      for (const port of ports) port.postMessage(message);
-    },
+    post,
     dispose(): void {
       if (disposed) return;
       disposed = true;

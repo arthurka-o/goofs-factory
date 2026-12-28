@@ -7,8 +7,7 @@ use rune::{El, ScrollSpec, col, el, row};
 use super::model::{self, CoreCtx, GoofRow, Probe};
 use super::theme::{H3, Pal, ROW_RADIUS, Tone, UI_MED, UI_SMALL};
 use super::widgets::{
-    Clickable, IconName, badge, button_state, divider, icon_color, neutral_button,
-    neutral_button_state,
+    Clickable, Glyph, badge, button_state, divider, glyph, neutral_button, neutral_button_state,
 };
 use super::{Command, Ui};
 
@@ -375,7 +374,7 @@ pub fn view(state: &Ui, pal: &Pal, win_w: f32, win_h: f32, top: f32) -> El {
             .hover(pal.hover)
             .press(pal.pressed)
             .clickable(pal, tr("Close alerts"))
-            .child(icon_color(IconName::Close, 16.0, pal.icon_muted))
+            .child(glyph(Glyph::Close, 16.0, pal.icon_muted))
             .on_press(|s: &mut Ui| s.alerts_open = false),
     );
 

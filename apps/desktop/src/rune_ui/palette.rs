@@ -9,7 +9,7 @@ use crate::desktop::placement::PlacementAction;
 use super::screens::{Screen, SettingsPage};
 use super::shortcuts::{KEY_SHORTCUT_NEW_GOOF, KEY_SHORTCUT_QUIT, KEY_SHORTCUT_SETTINGS};
 use super::theme::{GROUP, PALETTE_H, PALETTE_W, Pal, ROW_RADIUS, UI, UI_SMALL};
-use super::widgets::{Clickable, IconName, divider, empty, icon_color, keycap};
+use super::widgets::{Clickable, Glyph, divider, empty, glyph, keycap};
 use super::{Command, Ui, Workspace};
 
 /// The group order of the palette when a query is empty.
@@ -39,7 +39,7 @@ enum Action {
         instance_id: String,
         action: PlacementAction,
     },
-    SetChatVisible(bool),
+    SetChatVisible(String, bool),
     OpenAlerts,
     Command(Command),
 }
@@ -101,8 +101,19 @@ fn settings_pages() -> [SettingsPage; 11] {
 
 fn all_entries(state: &Ui) -> Vec<Entry> {
     let mut entries = Vec::new();
+    let missing = |id: &str| state.snapshot.library_goof(id).is_none();
+    let has_goof = state
+        .focus
+        .goof_id
+        .as_deref()
+        .is_some_and(|id| !missing(id));
+    let live_only = state.focus.goof_id.as_deref().is_some_and(|id| {
+        state
+            .focused_instance(id)
+            .is_some_and(|i| i.status == "running" || i.retry_on_restart)
+    });
     for (label, shortcut, action) in [
-        (tr("Go to Dashboard"), None, Action::Goto(Screen::Dashboard)),
+        (tr("Go to Home"), None, Action::Goto(Screen::Dashboard)),
         (tr("Go to Workbench"), None, Action::Goto(Screen::Workbench)),
         (tr("Go to Library"), None, Action::Goto(Screen::Library)),
         (tr("Go to Goof Studio"), None, Action::Goto(Screen::Studio)),
@@ -129,6 +140,12 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
             Action::Quit,
         ),
     ] {
+        if matches!(action, Action::Goto(Screen::Studio))
+            && !has_goof
+            && !(live_only && state.workspace == Workspace::Live)
+        {
+            continue;
+        }
         let mut entry = Entry::new("Commands", label, action).keywords("command action");
         if let Some(shortcut) = shortcut {
             entry = entry.hint(shortcut);
@@ -152,28 +169,43 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
             tr("Studio · operate the focused goof"),
         ),
     ] {
+        if !has_goof && !(workspace == Workspace::Live && live_only) {
+            continue;
+        }
         entries.push(
             Entry::new("Commands", label, Action::Workspace(workspace))
                 .detail(detail)
                 .keywords("studio workspace tab ready rehearse live"),
         );
     }
-    let any_running = state
+    let runs = state
         .snapshot
         .instances
         .iter()
-        .any(|instance| instance.status == "running");
-    if any_running {
-        let visible = state.show_live_chat;
+        .filter(|i| i.status == "running");
+    let multiple = runs.clone().nth(1).is_some();
+    for run in runs {
+        let visible = state.screen == Screen::Studio
+            && state.workspace == Workspace::Live
+            && state
+                .focused_instance(&run.goof_id)
+                .is_some_and(|i| i.id == run.id)
+            && state.focus.goof_id.as_ref() == Some(&run.goof_id)
+            && state.show_live_chat;
+        let label = if visible {
+            tr("Show events only")
+        } else {
+            tr("Show all live chat")
+        };
         entries.push(
             Entry::new(
                 "Commands",
-                if visible {
-                    tr("Show events only")
+                if multiple {
+                    format!("{label} · {}", run.name)
                 } else {
-                    tr("Show all live chat")
+                    label.to_owned()
                 },
-                Action::SetChatVisible(!visible),
+                Action::SetChatVisible(run.id.clone(), !visible),
             )
             .detail(tr("Live · Chat & activity"))
             .keywords("chat twitch live optional hide show"),
@@ -209,6 +241,23 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
         } else {
             instance.name.clone()
         };
+        if instance.retry_on_restart {
+            entries.push(
+                Entry::new(
+                    "Instances",
+                    message("Retry saving Stop for {name}", &[&name]),
+                    Action::Command(Command::SaveStopped {
+                        instance_id: instance.id.clone(),
+                        updated_at: instance.updated_at,
+                    }),
+                )
+                .keywords("instance stop save retry"),
+            );
+        }
+        if instance.status != "running" && !instance.retry_on_restart && missing(&instance.goof_id)
+        {
+            continue;
+        }
         entries.push(
             Entry::new(
                 "Instances",
@@ -231,7 +280,7 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
                 .detail(message("Instance · {}", &[&tr(&instance.status)]))
                 .keywords("instance stop live"),
             );
-        } else {
+        } else if !instance.retry_on_restart {
             entries.push(
                 Entry::new(
                     "Instances",
@@ -242,18 +291,13 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
                 .keywords("instance start live"),
             );
         }
-        let visual = state
-            .snapshot
-            .goofs
-            .iter()
-            .find(|goof| goof.id == instance.goof_id)
-            .is_none_or(|goof| goof.visual != Some(false));
+        let visual = instance.access.as_ref().is_none_or(|a| a.visual);
         if instance.status == "running" {
             if visual {
                 entries.push(
                     Entry::new(
                         "Instances",
-                        message("Open overlay {name}", &[&name]),
+                        message("Open {name} overlay in browser", &[&name]),
                         Action::OpenOverlay(instance.id.clone()),
                     )
                     .detail(tr("Instance · open the overlay URL"))
@@ -488,7 +532,7 @@ fn score(query: &str, entry: &Entry) -> Option<i32> {
         entry.keywords.to_lowercase(),
         entry.hint.clone().unwrap_or_default().to_lowercase(),
     );
-    subsequence_score(query, &combined).map(|score| score - 50)
+    subsequence_score(query, &combined).map(|score| (score - 50).min(700))
 }
 
 fn filtered(state: &Ui) -> Vec<Entry> {
@@ -498,17 +542,22 @@ fn filtered(state: &Ui) -> Vec<Entry> {
 fn localized_results(state: &Ui) -> Vec<Entry> {
     let query = state.palette_query.text.trim().to_lowercase();
     let entries = all_entries(state);
-    let mut out = Vec::new();
-    for group in GROUPS {
-        let mut rows: Vec<(i32, Entry)> = entries
+    let mut groups = GROUPS.map(|group| {
+        let mut rows: Vec<_> = entries
             .iter()
             .filter(|entry| entry.group == group)
-            .filter_map(|entry| score(&query, entry).map(|value| (value, entry.clone())))
+            .filter_map(|entry| score(&query, entry).map(|value| (value, entry)))
             .collect();
-        rows.sort_by_key(|left| std::cmp::Reverse(left.0));
-        out.extend(rows.into_iter().map(|(_, entry)| entry));
-    }
-    out
+        rows.sort_by_key(|row| std::cmp::Reverse(row.0));
+        rows
+    });
+    // Exact labels in later groups must beat incidental matches in command descriptions.
+    groups.sort_by_key(|rows| std::cmp::Reverse(rows.first().map(|row| row.0)));
+    groups
+        .into_iter()
+        .flatten()
+        .map(|(_, entry)| entry.clone())
+        .collect()
 }
 
 /// The selected row of the palette after clamping it to the current results.
@@ -545,14 +594,17 @@ fn run(state: &mut Ui, entry: &Entry, tx: &mut Tx) {
         } => state.open_instance(instance_id, goof_id),
         Action::StartInstance(goof_id, instance_id) => {
             let key = format!("start:{goof_id}");
-            state.dispatch(
+            if state.dispatch(
                 key,
                 Command::StartSaved {
                     instance_id: instance_id.clone(),
-                    fresh: false,
+                    replace: None,
                     goof_id: goof_id.clone(),
                 },
-            );
+            ) {
+                tx.instant();
+                state.open_instance(instance_id, goof_id);
+            }
         }
         Action::StopInstance(instance_id) => {
             let key = format!("stop:{instance_id}");
@@ -617,10 +669,26 @@ fn run(state: &mut Ui, entry: &Entry, tx: &mut Tx) {
             if matches!(action, PlacementAction::Stop) {
                 super::placement::stop(state, instance_id.clone());
             } else {
-                super::placement::open(state, Some(instance_id.clone()));
+                super::placement::open(state, instance_id.clone());
             }
         }
-        Action::SetChatVisible(visible) => {
+        Action::SetChatVisible(id, visible) => {
+            let Some(run) = state
+                .snapshot
+                .instances
+                .iter()
+                .find(|i| i.id == *id && i.status == "running")
+            else {
+                return;
+            };
+            let goof = run.goof_id.clone();
+            if state.screen != Screen::Studio
+                || state.workspace != Workspace::Live
+                || state.focus.instance_id.as_ref() != Some(id)
+            {
+                tx.instant();
+                state.open_instance(id, &goof);
+            }
             state.show_live_chat = *visible;
         }
         Action::OpenAlerts => {
@@ -721,8 +789,8 @@ pub fn view(state: &Ui, pal: &Pal, win_w: f32, win_h: f32) -> (El, El) {
             .press(pal.pressed)
             .checked(active)
             .clickable(pal, accessible);
-        if let Some(icon) = IconName::for_label(&entry.label) {
-            line = line.child(icon_color(
+        if let Some(icon) = Glyph::for_label(&entry.label) {
+            line = line.child(glyph(
                 icon,
                 16.0,
                 if active { pal.text } else { pal.icon_muted },

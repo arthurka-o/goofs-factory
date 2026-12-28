@@ -18,17 +18,32 @@ const PREVIEW_NONCE: &str = "goofs-preview-nonce";
 
 /// Finds a Chromium browser for headless preview capture.
 pub fn find_browser() -> Option<PathBuf> {
+    browser_candidates(1).into_iter().next()
+}
+
+pub(crate) fn browser_candidates(limit: usize) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
     for name in ["GOOFS_CHROMIUM", "GOOFS_BROWSER"] {
         if let Some(value) = std::env::var_os(name)
             .map(PathBuf::from)
             .filter(|path| !path.as_os_str().is_empty())
         {
             if value.is_file() {
-                return Some(value);
+                candidates.push(value);
             }
-            return None;
+            return candidates;
         }
     }
+    let mut seen = std::collections::HashSet::new();
+    let mut full = |path: PathBuf| {
+        // Compare aliases by target, but launch the original path so wrappers keep their name.
+        if path.is_file()
+            && (limit == 1 || seen.insert(path.canonicalize().unwrap_or_else(|_| path.clone())))
+        {
+            candidates.push(path);
+        }
+        candidates.len() >= limit
+    };
     #[cfg(windows)]
     for base in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"]
         .into_iter()
@@ -38,15 +53,20 @@ pub fn find_browser() -> Option<PathBuf> {
             "Microsoft/Edge/Application/msedge.exe",
             "Google/Chrome/Application/chrome.exe",
         ] {
-            let path = PathBuf::from(&base).join(relative);
-            if path.is_file() {
-                return Some(path);
+            if full(PathBuf::from(&base).join(relative)) {
+                return candidates;
             }
         }
     }
     let mut roots: Vec<PathBuf> = Vec::new();
     if let Some(root) = std::env::var_os("PLAYWRIGHT_BROWSERS_PATH") {
         roots.push(PathBuf::from(root));
+    }
+    #[cfg(windows)]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+        && local.is_absolute()
+    {
+        roots.push(local.join("ms-playwright"));
     }
     roots.push(PathBuf::from("/target/audit/pw-browsers"));
     if let Some(home) = std::env::var_os("HOME") {
@@ -79,14 +99,16 @@ pub fn find_browser() -> Option<PathBuf> {
                     "chrome-mac/Chromium.app/Contents/MacOS/Chromium",
                     "chrome-win/chrome.exe",
                 ] {
-                    let candidate = dir.join(relative);
-                    if candidate.is_file() {
-                        return Some(candidate);
+                    if full(dir.join(relative)) {
+                        return candidates;
                     }
                 }
             }
         }
     }
+    let Some(path) = std::env::var_os("PATH") else {
+        return candidates;
+    };
     for name in [
         "chromium",
         "chromium-browser",
@@ -94,18 +116,13 @@ pub fn find_browser() -> Option<PathBuf> {
         "google-chrome-stable",
         "chrome-headless-shell",
     ] {
-        if let Some(path) = find_in_path(name) {
-            return Some(path);
+        for dir in std::env::split_paths(&path) {
+            if full(dir.join(name)) {
+                return candidates;
+            }
         }
     }
-    None
-}
-
-fn find_in_path(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
+    candidates
 }
 
 fn escape_script(text: &str) -> String {

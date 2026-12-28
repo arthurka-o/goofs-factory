@@ -104,6 +104,18 @@ export default async function run() {
       return state.freshFired === 1 ? state : null;
     }, { timeout: 8000, label: "a timer scheduled after restart to fire" });
     await assertStable(desktop, "freshFired", 1, 250, "a timer after restart is still one-shot");
+
+    let at = Date.now();
+    const drive = text => desktop.rpc("instances.event", {
+      instanceId: "timers", atMs: at, event: { type: "chat", user: "Viewer", text },
+    });
+    for (const name of ["bad-state", "full-budget"]) {
+      const { state: armed } = await drive(name);
+      at += 60000;
+      const { state } = await drive("after");
+      assertEqual([state.command, state.chatCount], ["after", armed.chatCount + 1], name + " leaves the next chat its own turn");
+      assertEqual(state.lastTimerId, name === "bad-state" ? armed.lastTimerId : name, "only valid timer output is published");
+    }
   } finally {
     await desktop.close();
   }

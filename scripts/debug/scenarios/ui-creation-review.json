@@ -14,7 +14,7 @@
     },
     {
       "op": "click",
-      "target": "Send idea"
+      "target": "key:dashboard-build"
     },
     {
       "op": "waitFor",
@@ -28,7 +28,9 @@
           }
         ],
         "texts": [
-          "Check what your goof will do"
+          "Review the plan",
+          "Chat Score",
+          "Approve & build"
         ]
       }
     },
@@ -47,12 +49,49 @@
       "value": "also count cheer five points"
     },
     {
+      "op": "waitFor",
+      "label": "editing locks the saved plan",
+      "element": [
+        { "key": "creation-feedback:${jobId}", "name": "Update plan", "disabled": false },
+        { "key": "creation-discard:${jobId}", "name": "Discard edit" }
+      ],
+      "elementsAbsent": { "key": "creation-approve:${jobId}" }
+    },
+    {
       "op": "click",
-      "target": "Update goof"
+      "target": "key:workbench-recent"
+    },
+    {
+      "op": "waitFor",
+      "label": "recent work identifies the unsent edit",
+      "element": [
+        { "key": "workbench-dialog", "role": "dialog", "name": "Recent work" },
+        { "key": "workbench-job:${jobId}" }
+      ],
+      "expect": { "texts": ["Editing the plan"] }
+    },
+    {
+      "op": "click",
+      "target": "key:workbench-job:${jobId}"
+    },
+    {
+      "op": "waitFor",
+      "label": "returning keeps the edit",
+      "element": { "key": "creation-feedback:${jobId}", "name": "Update plan", "disabled": false },
+      "elementsAbsent": [
+        { "key": "workbench-dialog" },
+        { "key": "creation-approve:${jobId}" }
+      ]
+    },
+    {
+      "op": "click",
+      "target": "key:creation-feedback:${jobId}"
     },
     {
       "op": "waitFor",
       "label": "review contract updated",
+      "element": { "key": "creation-approve:${jobId}", "name": "Approve & build", "disabled": false },
+      "elementsAbsent": { "key": "creation-feedback:${jobId}" },
       "expect": {
         "creation": [
           {
@@ -68,7 +107,7 @@
     },
     {
       "op": "click",
-      "target": "Approve & build"
+      "target": "key:creation-approve:${jobId}"
     },
     {
       "op": "waitFor",
@@ -88,7 +127,7 @@
     },
     {
       "op": "click",
-      "target": "Open goof"
+      "target": "role:button:Open goof"
     },
     {
       "op": "waitFor",
@@ -98,14 +137,20 @@
         "focus": {
           "goofId": "chats-raise-the-score"
         },
-        "texts": [
-          "Configure"
-        ]
+        "elements": [{ "key": "studio-options", "disabled": false }]
       }
     },
     {
       "op": "click",
-      "target": "role:button:Configure"
+      "target": "key:studio-options"
+    },
+    {
+      "op": "waitFor",
+      "label": "studio offers a revision",
+      "element": [
+        { "key": "studio-options-list", "role": "dialog" },
+        { "role": "button", "name": "Ask for a change", "disabled": false }
+      ]
     },
     {
       "op": "click",
@@ -126,7 +171,7 @@
     },
     {
       "op": "click",
-      "target": "Send"
+      "target": "role:button:Send"
     },
     {
       "op": "waitFor",
@@ -139,7 +184,9 @@
           }
         ],
         "texts": [
-          "Check the change"
+          "Review the plan",
+          "When a viewer chats, the goof raises its score by two.",
+          "Approve change"
         ]
       }
     },
@@ -155,7 +202,7 @@
     },
     {
       "op": "click",
-      "target": "Approve change"
+      "target": "key:creation-approve:${revisionJobId}"
     },
     {
       "op": "waitFor",
@@ -190,11 +237,12 @@
     },
     {
       "op": "click",
-      "target": "Send"
+      "target": "role:button:Send"
     },
     {
       "op": "waitFor",
       "label": "answer-only revision",
+      "elementsAbsent": [{ "name": "Approve change" }, { "name": "Approve & build" }],
       "expect": {
         "creation": [
           {

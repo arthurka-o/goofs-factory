@@ -3,6 +3,28 @@
   "profile": "new",
   "actions": [
     {
+      "op": "waitFor",
+      "label": "Home exposes the main navigation",
+      "expect": { "screen": "Dashboard" },
+      "element": [
+        { "role": "navigation", "name": "Main navigation" },
+        { "role": "button", "name": "Home" },
+        { "role": "button", "name": "Library" },
+        { "role": "button", "name": "Workbench" },
+        { "role": "button", "name": "Settings" }
+      ]
+    },
+    {
+      "op": "click",
+      "target": "role:button:Workbench"
+    },
+    {
+      "op": "waitFor",
+      "label": "Workbench opens from Home",
+      "expect": { "screen": "Workbench" },
+      "element": { "role": "heading", "name": "Workbench" }
+    },
+    {
       "op": "click",
       "target": "role:button:Library"
     },
@@ -35,7 +57,11 @@
           "name": "Import goof"
         },
         {
-          "role": "text",
+          "role": "dialog",
+          "name": "Import a goof"
+        },
+        {
+          "role": "heading",
           "text": "Import a goof"
         }
       ]

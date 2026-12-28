@@ -1,20 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { isValidSceneMount, type SceneRect } from "@goofs/goof-sdk/scene";
+import { useContext, useEffectEvent, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { isValidSceneMount, type SceneMountMessage } from "@goofs/goof-sdk/scene";
 import type { ConfettiProps, SceneCanvasProps, SpriteLayerProps } from "@goofs/goof-sdk/props";
 import { clamp, seededRandom, styleVars } from "../utils.js";
+import { StageScale } from "./stage-scale.js";
 
 /** Event the standalone preview harness listens on when no shell is present. */
 export const SCENE_MOUNT_EVENT = "gf:scene-mount";
 
 /** Sends a validated mount envelope to the shell that owns the privileged canvas. */
-export function postSceneMount(message: {
-  readonly tag: "scene.mount";
-  readonly sceneId: string;
-  readonly rect: SceneRect;
-  readonly z: number;
-  readonly fit: "contain" | "cover" | "stretch";
-  readonly visible: boolean;
-}): void {
+export function postSceneMount(message: SceneMountMessage): void {
   if (!isValidSceneMount(message)) return;
   if (typeof window === "undefined") return;
   if (window.parent && window.parent !== window) {
@@ -33,34 +27,44 @@ export function SceneCanvas({
   children,
 }: SceneCanvasProps): ReactNode {
   const ref = useRef<HTMLDivElement | null>(null);
-  const [rect, setRect] = useState<SceneRect | null>(null);
-  const lastPosted = useRef<string>("");
+  const scale = useContext(StageScale);
+  const lastPosted = useRef<SceneMountMessage | null>(null);
 
-  useEffect(() => {
+  const publish = useEffectEvent(() => {
     const node = ref.current;
     if (!node) return;
-    const publish = (): void => {
-      const box = node.getBoundingClientRect();
-      setRect({ x: box.left, y: box.top, width: box.width, height: box.height });
-    };
-    publish();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(publish);
-    observer.observe(node);
+    // Measure after Stage commits its transform. The renderer applies DPR to these CSS pixels.
+    const { left: x, top: y, width, height } = node.getBoundingClientRect();
+    const shown = visible && scale > 0 && width > 0 && height > 0;
+    const last = lastPosted.current;
+    if (
+      last && last.sceneId === sceneId && last.z === z && last.fit === fit && last.visible === shown &&
+      last.rect.x === x && last.rect.y === y && last.rect.width === width && last.rect.height === height
+    ) return;
+    const rect = { x, y, width, height };
+    const mount: SceneMountMessage = { tag: "scene.mount", sceneId, rect, z, fit, visible: shown };
+    lastPosted.current = mount;
+    postSceneMount(mount);
+  });
+
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(publish);
+    observer?.observe(node);
     window.addEventListener("scroll", publish, true);
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
       window.removeEventListener("scroll", publish, true);
+      const last = lastPosted.current;
+      if (last?.visible) postSceneMount({ ...last, visible: false });
+      lastPosted.current = null;
     };
   }, [sceneId]);
 
-  useEffect(() => {
-    if (!rect) return;
-    const fingerprint = [rect.x, rect.y, rect.width, rect.height].join(",");
-    if (fingerprint === lastPosted.current) return;
-    lastPosted.current = fingerprint;
-    postSceneMount({ tag: "scene.mount", sceneId, rect, z, fit, visible });
-  }, [rect, sceneId, z, fit, visible]);
+  useLayoutEffect(() => {
+    publish();
+  }, [scale, sceneId, z, fit, visible]);
 
   return (
     <div

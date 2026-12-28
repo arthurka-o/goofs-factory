@@ -27,6 +27,12 @@ struct Cue {
 }
 
 impl Audition {
+    pub(crate) fn enabled(test_mode: bool) -> bool {
+        !test_mode
+            || (cfg!(feature = "test-tooling")
+                && std::env::var("GOOFS_PREVIEW_AUDIO").as_deref() == Ok("1"))
+    }
+
     fn queue(&self) -> MutexGuard<'_, Queue> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }

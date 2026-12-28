@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startDesktop } from "../lib/desktop.mjs";
-import { startFakeObs } from "../lib/fake-services.mjs";
+import { repoRoot, startDesktop } from "../lib/desktop.mjs";
+import { startFakeObs, startFakeTwitch } from "../lib/fake-services.mjs";
 import { assert, assertEqual, assertFieldCentered, expectRpcError, freePort, waitFor } from "../lib/util.mjs";
 
 const WRITE_REQUESTS = ["CreateInput", "SetSceneItemTransform", "SetSceneItemIndex", "SetSceneItemEnabled"];
@@ -68,10 +68,25 @@ export default async function run() {
   const profile = mkdtempSync(join(tmpdir(), "goofs-obs-placement-"));
   const home = join(profile, "home");
   mkdirSync(home, { recursive: true });
+  const desktopPort = await freePort();
+  let reject = "";
+  let delayOffline = false;
+  let waiting = false;
+  const release = Promise.withResolvers();
+  const twitch = await startFakeTwitch({
+    scopes: "user:read:chat",
+    async allowSubscription(type) {
+      if (delayOffline && type === "stream.offline") {
+        waiting = true;
+        await release.promise;
+      }
+      return type !== reject;
+    },
+  });
   const desktop = await startDesktop({
     testMode: false,
     profile,
-    port: await freePort(),
+    port: desktopPort,
     env: {
       HOME: home,
       GOOFS_SERVER_URL: "http://127.0.0.1:1",
@@ -79,7 +94,14 @@ export default async function run() {
       GOOFS_FILE_SECRETS: "1",
       GOOFS_OBS_CONFIG_DIR: obsConfigDir,
       GOOFS_OBS_RUNNING: "1",
+      GOOFS_TWITCH_CLIENT_ID: twitch.clientId,
+      GOOFS_TWITCH_OAUTH_URL: twitch.oauthUrl,
+      GOOFS_TWITCH_HELIX_URL: twitch.helixUrl,
+      GOOFS_TWITCH_EVENTSUB_URL: twitch.eventSubUrl,
     },
+  }).catch(async error => {
+    await twitch.close();
+    throw error;
   });
   try {
     const {capability} = await desktop.rpc("instances.create", {
@@ -115,6 +137,10 @@ export default async function run() {
     };
     await click("Placement Meter");
     const studio = await screen(s => s.screen === "Goof Studio" && button(s, "Place overlay"), "Studio");
+    assert(!studio.twitchConnected && studio.texts.some(t => t.includes("Manual only")) &&
+      studio.texts.includes("Viewers can’t trigger this goof on Twitch."), "a disconnected chat meter explains the limitation");
+    assert(studio.texts.includes("OBS is offline") && button(studio, "Connect OBS"),
+      "a running overlay goof can connect to OBS separately");
     assert(!button(studio, "Add to OBS"), "a preview is required before placement");
     assert(!(await desktop.rpc("obs.status")).online, "Studio started before OBS");
     obs = await startObs();
@@ -125,7 +151,7 @@ export default async function run() {
     await until(async () => !(await online()), "notice OBS exited");
     obs = await startObs();
     await until(online, "reconnect automatically after an OBS restart");
-    await screen(s => s.obsConnected, "Studio shows the recovered connection");
+    await screen(s => s.obsConnected && s.texts.includes("OBS connected") && !button(s, "Connect OBS"), "Studio shows the recovered connection");
     await obs.close();
     await screen(s => !s.obsConnected, "Studio notices OBS closed without user interaction");
     await click("Place overlay");
@@ -232,8 +258,178 @@ export default async function run() {
     await click("Add to OBS");
     await following();
     assert(obs.state.sceneItems.get("Break")[0].sceneItemEnabled, "empty scene accepts a whole-scene overlay");
+
+    const authorize = async (...scopes) => {
+      await desktop.rpc("twitch.connect", {
+        clientId: twitch.clientId, identity: "default", token: twitch.accessToken, scopes,
+      });
+      return screen(s => s.twitchConnected && s.twitchScopes.length === scopes.length &&
+        scopes.every(scope => s.twitchScopes.includes(scope)), "Twitch access: " + scopes.join(", "));
+    };
+    await authorize("bits:read");
+    const partial = await screen(s => s.twitchConnected && button(s, "Stop following") &&
+      s.texts.includes("Twitch needs access") && button(s, "Reconnect Twitch"), "placed overlay with Twitch connected but no chat access");
+    assertEqual(partial.twitchScopes, ["bits:read"], "the active connection has Bits access, not an empty scope list");
+    assert(partial.texts.some(t => t.includes("Manual only")) &&
+      partial.texts.includes("Viewers can’t trigger this goof on Twitch."), "bits access alone cannot run a chat command");
+    assert(!partial.texts.includes("How viewers play") && partial.texts.includes("Configured triggers") &&
+      partial.texts.some(t => t.includes("!chaos")) && button(partial, "Copy instructions"),
+      "the chat command remains copyable as configuration, not as a ready viewer trigger");
+    await click("Live options");
+    const options = await screen(s => button(s, "Copy viewer instructions"), "copy the running configuration");
+    assert(options.texts.includes("Configured triggers only. Check Twitch access before sharing.") &&
+      options.elements.some(e => e.name === "Copy viewer instructions" && e.description?.includes("!chaos") && !e.disabled),
+      "Live options distinguish the configured command from available Twitch inputs");
+    await desktop.rpc("ui.stop");
+    await desktop.rpc("instances.stop", { instanceId: "placement-meter" });
+
+    const goofId = "chat-identity";
+    const chatDir = join(profile, "workspace", "goofs", goofId);
+    cpSync(join(repoRoot, "e2e", "fixtures", goofId), chatDir, { recursive: true });
+    const scenario = join(chatDir, "logic.test.ts");
+    writeFileSync(scenario, readFileSync(scenario, "utf8").replace('"hello"', '"private-example"'));
+    assert((await desktop.rpc("goofs.validate", { goofId })).ok, "chat without an explicit read grant validates");
+    await desktop.rpc("instances.create", { goofId, id: "automatic-chat", name: "Automatic chat" });
+    await desktop.rpc("instances.start", { instanceId: "automatic-chat" });
+    await desktop.rpc("ui.start");
+    await click("Automatic chat");
+    const automatic = await screen(s => s.focus.instanceId === "automatic-chat" && s.texts.includes("Live controls"), "chat-only goof");
+    assert(button(automatic, "Reconnect Twitch") && !automatic.texts.includes("Ready for Twitch inputs.") &&
+      !automatic.texts.some(t => t.includes("Manual only")), "chat still needs permission and there are no manual controls to promise");
+    assert(!automatic.texts.some(t => t.includes("private-example")), "a hidden example still needs chat access");
+    reject = "channel.chat.message";
+    const rejected = await authorize("user:read:chat");
+    assert(rejected.texts.includes("Check Twitch events") && button(rejected, "Reconnect Twitch") &&
+      !rejected.texts.includes("Ready for Twitch inputs."), "a scope cannot stand in for a failed subscription");
+    reject = "";
+    await authorize("bits:read");
+    const start = twitch.subscriptions.length;
+    await desktop.rpc("twitch.connect", {
+      clientId: twitch.clientId, identity: "default",
+      token: { access_token: twitch.accessToken, refresh_token: "fixture", scopes: ["bits:read"], expires_at: 0 },
+    });
+    const chat = await screen(s => s.twitchConnected && s.twitchScopes.includes("user:read:chat"), "refreshed Twitch scopes");
+    const types = twitch.subscriptions.slice(start).map(t => t.type);
+    assert(types.includes("channel.chat.message") && !types.includes("channel.cheer"), "subscribe after refreshing the token");
+    assert(chat.texts.includes("Ready for Twitch inputs.") && !button(chat, "Reconnect Twitch"),
+      "chat alone is enough for the chat-only goof");
+    await click("Stop live goof");
+    await screen(s => button(s, "Resume goof"), "automatic goof has no manual resume");
+    await click("Library");
+    await click("Open Tomato Throw");
+    await screen(s => button(s, "Save & rehearse"), "Tomato Throw setup");
+    await click("Save & rehearse");
+    await screen(s => s.rehearsal?.goofId === "tomato-throw", "rehearsing the default triggers");
+    await click("Live");
+    await screen(s => button(s, "Start goof") && button(s, "Reconnect Twitch"), "chat works without Channel Points");
+    const points = await authorize("channel:read:redemptions");
+    assert(button(points, "Start goof") && button(points, "Reconnect Twitch"), "Channel Points work without chat");
+    const defaults = await authorize("channel:read:redemptions", "user:read:chat");
+    assert(defaults.texts.includes("Ready for Twitch inputs.") && !button(defaults, "Reconnect Twitch"),
+      "disabled Cheers and unrelated events require no extra access");
+    await authorize("bits:read");
+    await screen(s => button(s, "Start with manual controls"), "Bits are available but the Cheer trigger is off");
+    const toggleCheers = async () => {
+      await click("Configure");
+      await screen(s => s.elements.some(e => e.key === "edit-trigger:cheer"), "Cheer trigger");
+      await desktop.rpc("ui.click", { target: "key:edit-trigger:cheer" });
+      await desktop.rpc("ui.click", { target: "key:enable-trigger:cheer" });
+      await click("Save changes");
+    };
+    await toggleCheers();
+    const mixed = await screen(s => button(s, "Start goof") && s.texts.includes("Twitch needs access"), "Cheers work without chat");
+    assert(!button(mixed, "Start with manual controls"), "a permitted trigger rules out manual-only mode");
+    await click("Start goof");
+    const live = await screen(s => button(s, "Stop live goof") && s.texts.includes("Live controls"), "running with Cheers enabled");
+    const run = { instanceId: live.focus.instanceId };
+    assert((await desktop.rpc("instances.get", run)).controls.cheer_enabled, "the running goof accepts Cheers");
+    await toggleCheers();
+    await screen(s => button(s, "Stop live goof") && !s.texts.some(t => t.includes("Manual only")), "editing defaults keeps the live trigger");
+    await desktop.rpc("ui.stop");
+    await desktop.rpc("ui.start");
+    const home = await screen(s => s.elements.some(e => e.key === "return-live"), "return directly without opening Configure");
+    assert(!home.texts.some(t => t.includes("Manual only")), "the unfocused runner also uses the original triggers");
+    await desktop.rpc("ui.click", { target: "key:return-live" });
+    await click("Stop live goof");
+    await screen(s => button(s, "Resume goof"), "Resume uses saved Cheers, not the new defaults");
+    const resume = await authorize("user:read:chat", "channel:read:redemptions");
+    assert(button(resume, "Resume goof") && button(resume, "Reconnect Twitch"), "the saved Cheer trigger still needs Bits");
+    const full = await authorize("user:read:chat", "channel:read:redemptions", "bits:read");
+    assert(full.texts.includes("Ready for Twitch inputs."), "the three saved triggers are sufficient after a direct return");
+
+    await desktop.rpc("ui.stop");
+    const copy = join(profile, "workspace", "goofs", "tomato-throw");
+    cpSync(join(repoRoot, "goofs", "tomato-throw"), copy, { recursive: true });
+    const manifest = JSON.parse(readFileSync(join(copy, "goof.json"), "utf8"));
+    manifest.permissions = manifest.permissions.filter(p => p.action !== "twitch.events.read");
+    writeFileSync(join(copy, "goof.json"), JSON.stringify(manifest));
+    assert((await desktop.rpc("goofs.validate", { goofId: manifest.id })).ok, "copy without the activity grant validates");
+    await desktop.rpc("instances.create", { goofId: manifest.id, id: "no-activity", name: "Chat access only" });
+    await desktop.rpc("instances.start", { instanceId: "no-activity" });
+    await desktop.rpc("ui.start");
+    await click("Chat access only");
+    const limited = await screen(s => s.focus.instanceId === "no-activity" && s.texts.includes("Check goof permissions"),
+      "Twitch access cannot replace the missing goof permission");
+    assert(!limited.texts.includes("Ready for Twitch inputs."), "the declared reward cannot reach this running copy");
+    await click("Live options");
+    const share = await screen(s => button(s, "Copy viewer instructions"), "instructions for the chat-only copy");
+    const invitation = share.elements.find(e => e.name === "Copy viewer instructions").description;
+    assert(invitation.includes("!tomato") && !invitation.includes("Redeem "), "share chat without inviting unavailable rewards");
+    await desktop.rpc("instances.stop", { instanceId: "no-activity" });
+
+    await desktop.rpc("ui.stop");
+    const goal = "sub-goal-tracker";
+    cpSync(join(repoRoot, "e2e", "fixtures", goal), join(profile, "workspace", "goofs", goal), { recursive: true });
+    assert((await desktop.rpc("goofs.validate", { goofId: goal })).ok, "custom activity goof validates");
+    await desktop.rpc("instances.create", { goofId: goal, id: "custom-events", name: "Custom events" });
+    await desktop.rpc("instances.start", { instanceId: "custom-events" });
+    await desktop.rpc("ui.start");
+    await click("Custom events");
+    await screen(s => s.focus.instanceId === "custom-events" && s.texts.includes("Live controls"), "custom event goof");
+    const all = (await desktop.rpc("twitch.scopes")).all;
+    reject = "channel.poll.end";
+    const baseline = twitch.subscriptions.length;
+    const incomplete = await authorize(...all);
+    const phases = twitch.subscriptions.slice(baseline).map(t => t.type);
+    assert(phases.includes("channel.poll.progress") && !phases.includes("channel.poll.end") &&
+      incomplete.texts.includes("Check Twitch events") && !incomplete.texts.includes("Ready for Twitch inputs."),
+      "part of a poll subscription does not guarantee all events for a custom goof");
+    reject = "";
+    const raids = await authorize();
+    assert(!raids.texts.some(t => t.includes("Manual only")), "raids can arrive without a scope");
+    assert((await authorize(...all)).texts.includes("Ready for Twitch inputs."), "a complete subscription clears the warning");
+
+    await desktop.rpc("ui.key", { key: "cmd+," });
+    await desktop.rpc("ui.click", { target: "key:integrations-toggle" });
+    await click("Twitch settings");
+    await screen(s => s.settingsPage === "Twitch" && button(s, "Disconnect"), "Twitch connection settings");
+    const different = { clientId: twitch.clientId, identity: "other-fixture" };
+    await desktop.rpc("twitch.connect", { ...different, token: twitch.accessToken, scopes: ["bits:read"] });
+    await screen(s => s.twitchConnected && s.twitchScopes.length === 1 && s.twitchScopes.includes("bits:read"),
+      "the second identity is active");
+    for (const ws of twitch.eventSub.clients) ws.send({ metadata: { message_type: "revocation" }, payload: {} });
+    await until(async () => !(await desktop.rpc("twitch.status")).connected, "Twitch revokes the connection");
+    const revoked = await screen(s => !s.twitchConnected, "reconnect available");
+    assertEqual(revoked.twitchScopes, ["bits:read"], "a lost connection keeps its own identity for reconnect");
+    await desktop.rpc("twitch.connect", different);
+    await screen(s => s.twitchConnected && s.twitchScopes.length === 1 && s.twitchScopes.includes("bits:read"),
+      "the existing credential can reconnect without a replacement");
+    delayOffline = true;
+    await desktop.rpc("twitch.connect", { ...different, token: twitch.accessToken, scopes: [] });
+    await until(() => waiting, "the active subscription is delayed");
+    await click("Disconnect");
+    await screen(s => !s.twitchConnected && s.texts.includes("Twitch disconnected"), "disconnect during EventSub setup");
+    release.resolve();
+    await until(() => twitch.eventSub.clients.size === 0, "discard the old socket after its response");
+    assert(!(await desktop.rpc("twitch.status")).connected, "a delayed subscription cannot reconnect the old identity");
+    const connections = twitch.connections();
+    await desktop.rpc("twitch.connect", different);
+    assert(!(await desktop.rpc("ui.snapshot", { waitMs: 350 })).twitchConnected && twitch.connections() === connections,
+      "the disconnected identity is not available for reactivation");
   } finally {
+    release.resolve();
     await desktop.close();
+    await twitch.close();
     await obs?.close();
     rmSync(obsConfigDir, { recursive: true, force: true });
   }

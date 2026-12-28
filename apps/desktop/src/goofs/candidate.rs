@@ -217,20 +217,27 @@ impl CandidateStore {
 
     /// Persists a candidate and its place in the index of its goof.
     pub fn save(&self, candidate: &Candidate) -> GoofResult<()> {
-        self.storage.set_setting(
+        self.storage
+            .write_profile(|tx| Self::write(tx, candidate))?;
+        Ok(())
+    }
+
+    pub(super) fn write(
+        tx: &crate::storage::ProfileWriter<'_>,
+        candidate: &Candidate,
+    ) -> crate::storage::StorageResult<()> {
+        tx.set_setting(
             &format!("{CANDIDATE_PREFIX}{}", candidate.id),
             &serde_json::to_string(candidate)?,
         )?;
         let key = format!("{CANDIDATE_INDEX_PREFIX}{}", candidate.goof_id);
-        let mut ids: Vec<String> = self
-            .storage
+        let mut ids: Vec<String> = tx
             .setting(&key)?
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default();
         if !ids.contains(&candidate.id) {
             ids.push(candidate.id.clone());
-            self.storage
-                .set_setting(&key, &serde_json::to_string(&ids)?)?;
+            tx.set_setting(&key, &serde_json::to_string(&ids)?)?;
         }
         Ok(())
     }

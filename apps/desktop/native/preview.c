@@ -10,6 +10,7 @@
 #include <wpe/webkit.h>
 
 #define RESIZE_MAGIC 0x57504552u
+#define READY_MAGIC 0x57504548u
 
 static WPEDisplay *backend;
 static WPEToplevel *toplevel;
@@ -20,6 +21,7 @@ typedef struct {
 } Frame;
 static Frame held[8];
 static char url[1024];
+static const char *health;
 
 // Rune may discard a frame before the WPE pacing timer fires.
 static void release_if_done(Frame *frame) {
@@ -187,7 +189,53 @@ static gboolean deny(WebKitWebView *web, WebKitPermissionRequest *request,
 }
 static void failed(void) { _exit(2); }
 
-int main(void) {
+static gboolean probe(gpointer data);
+
+static void checked(GObject *source, GAsyncResult *result, gpointer data) {
+  static gboolean ready;
+  JSCValue *value = webkit_web_view_evaluate_javascript_finish(
+      WEBKIT_WEB_VIEW(source), result, NULL);
+  if (!value || !jsc_value_is_number(value))
+    _exit(2);
+  double status = jsc_value_to_double(value);
+  g_object_unref(value);
+  if (status == 1) {
+    uint32_t heartbeat = READY_MAGIC;
+    if (send(0, &heartbeat, sizeof heartbeat, MSG_NOSIGNAL | MSG_DONTWAIT) !=
+        sizeof heartbeat)
+      _exit(2);
+    ready = TRUE;
+  } else if (status != 0 || ready) {
+    _exit(2);
+  }
+  // Schedule from completion so a stalled web process cannot queue more work.
+  g_timeout_add(ready ? 500 : 100, probe, source);
+}
+
+static gboolean probe(gpointer data) {
+  WebKitWebView *web = WEBKIT_WEB_VIEW(data);
+  if (g_strcmp0(webkit_web_view_get_uri(web), url))
+    _exit(2);
+  webkit_web_view_evaluate_javascript(web, health, -1, NULL, NULL, NULL,
+                                     checked, NULL);
+  return G_SOURCE_REMOVE;
+}
+
+static void load_changed(WebKitWebView *web, WebKitLoadEvent event,
+                         gpointer data) {
+  static gboolean committed;
+  if (committed && event == WEBKIT_LOAD_STARTED)
+    _exit(2);
+  if (event == WEBKIT_LOAD_COMMITTED) {
+    committed = TRUE;
+    probe(web);
+  }
+}
+
+int main(int argc, char **argv) {
+  if (argc != 2)
+    return 2;
+  health = argv[1];
   ssize_t size = recv(0, url, sizeof url, MSG_TRUNC);
   if (size <= 0 || size >= (ssize_t)sizeof url ||
       !g_regex_match_simple("^http://127\\.0\\.0\\.1:[0-9]+/obs/"
@@ -204,6 +252,8 @@ int main(void) {
                                     "network-session", session, NULL);
   g_signal_connect(web, "decide-policy", G_CALLBACK(policy), NULL);
   g_signal_connect(web, "permission-request", G_CALLBACK(deny), NULL);
+  g_signal_connect(web, "load-changed", G_CALLBACK(load_changed), NULL);
+  g_signal_connect_swapped(web, "close", G_CALLBACK(failed), NULL);
   g_signal_connect_swapped(web, "web-process-terminated", G_CALLBACK(failed),
                            NULL);
   g_signal_connect_swapped(web, "load-failed", G_CALLBACK(failed), NULL);

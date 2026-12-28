@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { startDesktop } from "../lib/desktop.mjs";
@@ -29,6 +29,98 @@ function replaceFile(entries, manifest, name, content) {
   const metadata = manifest.files.find((file) => file.path === name) ?? manifest.assets.find((file) => file.path === name);
   metadata.digest = sha256Hex(entry.data);
   metadata.sizeBytes = entry.data.length;
+}
+
+async function checkReviewedReset(desktop, stateSource, logicSource) {
+  const { profile } = desktop;
+  const { id: goofId, path } = await desktop.rpc("goofs.fork", { goofId: "chat-chaos-meter", newId: "reset-review" });
+  const first = { instanceId: "review-a" }, second = { instanceId: "review-b" };
+  const play = target => desktop.rpc("instances.event", { ...target, event: { type: "chat", user: "alice", text: "!hype" } });
+  for (const target of [first, second]) {
+    await desktop.rpc("instances.create", { goofId, id: target.instanceId });
+    await desktop.rpc("instances.start", target);
+    assert((await play(target)).state.meter === 10, "each copy has its own progress");
+  }
+  await desktop.rpc("instances.stop", first);
+
+  const installed = () => desktop.rpc("goofs.edit", { goofId });
+  const base = await installed();
+  const candidateId = "review-reset";
+  const root = join(profile, "candidates", goofId, candidateId);
+  const source = join(root, "source");
+  const scratch = join(root, "scratch"), artifacts = join(root, "artifacts");
+  mkdirSync(scratch, { recursive: true });
+  mkdirSync(artifacts, { recursive: true });
+  const original = join(root, "original");
+  cpSync(path, original, { recursive: true });
+  writeFileSync(join(path, "state.ts"), stateSource);
+  writeFileSync(join(path, "logic.ts"), logicSource);
+  const checked = await desktop.rpc("goofs.validate", { goofId });
+  assert(checked.ok && checked.report.requiresReset && checked.report.previewStatus === "captured",
+    "the checked revision has a clean preview and requires a reset");
+  cpSync(path, source, { recursive: true });
+  cpSync(original, path, { recursive: true });
+  const candidate = {
+    id: candidateId, goofId, root, source, scratch, artifacts, kind: "regeneration", status: "ready",
+    baseVersion: base.version, baseTreeSha256: base.treeSha256, createdAt: Date.now(), report: checked.report,
+  };
+  await desktop.rpc("settings.set", { key: "goof.candidate." + candidateId, value: JSON.stringify(candidate) });
+  await desktop.rpc("settings.set", { key: "goof.candidates." + goofId, value: JSON.stringify([candidateId]) });
+  const accept = () => desktop.rpc("goofs.accept", { candidateId, acceptTestChanges: true, acceptViewChange: true, resetState: true });
+  const db = new DatabaseSync(join(profile, "goofs.db"));
+  try {
+    const saved = () => db.prepare(`SELECT i.id, i.status, i.state_json, d.revision, d.state_json AS durable, b.value AS boot,
+      p.value AS pin, c.value AS contract FROM instances i JOIN durable_state d ON d.instance_id=i.id
+      JOIN settings b ON b.key='instance.boot.' || i.id JOIN settings p ON p.key='goof.instance-contract.' || i.id
+      JOIN settings c ON c.key='goof.contract.' || i.goof_id WHERE i.goof_id=? ORDER BY i.id`).all(goofId);
+    const live = saved();
+    assert(live.length === 2, "both saves exist");
+    await expectRpcError(accept(), "instance_running");
+    assertEqual(saved(), live, "a running sibling protects all progress, boot data and contract pins");
+    assert((await installed()).treeSha256 === base.treeSha256, "a refused reset leaves the installed files alone");
+    assert((await play(second)).state.meter === 20, "refusing a reset leaves Live delivery intact");
+    db.exec(`CREATE TRIGGER reject_stop BEFORE UPDATE ON instances WHEN NEW.id='review-b' AND NEW.status='stopped'
+      BEGIN SELECT RAISE(FAIL,'disk full'); END`);
+    await expectRpcError(desktop.rpc("instances.stop", second), "storage_error");
+    await expectRpcError(accept(), "instance_running");
+    await expectRpcError(desktop.rpc("instances.start", second), "instance_changed");
+    db.exec("DROP TRIGGER reject_stop");
+    await desktop.rpc("instances.stop", second);
+    const installation = () => sha256Hex(JSON.stringify({
+      workspace: db.prepare("SELECT * FROM goof_workspace WHERE goof_id=?").get(goofId),
+      settings: db.prepare("SELECT * FROM settings WHERE key IN (?, ?, ?, ?) ORDER BY key")
+        .all("goof.install." + goofId, "goof.candidate." + candidateId, "goof.candidates." + goofId, "panel.active." + goofId),
+      grants: db.prepare("SELECT * FROM consents WHERE subject_id=? ORDER BY id").all(goofId),
+      cases: db.prepare("SELECT * FROM scenarios WHERE goof_id=? ORDER BY id").all(goofId),
+    }));
+    const stopped = saved(), originalInstall = installation();
+    for (const key of ["goof.instance-contract.review-b", "goof.candidate.review-reset"]) {
+      db.exec(`CREATE TRIGGER reject_write BEFORE UPDATE ON settings WHEN NEW.key='${key}'
+        BEGIN SELECT RAISE(FAIL,'disk full'); END`);
+      try {
+        await expectRpcError(accept(), "storage_error");
+      } finally {
+        db.exec("DROP TRIGGER reject_write");
+      }
+      assertEqual(saved(), stopped, "a failure writing " + key + " rolls back both copies");
+      assertEqual(installation(), originalInstall, "a failed reset keeps the recorded installation and permissions");
+      assert((await installed()).treeSha256 === base.treeSha256, "a failed reset restores the original goof");
+    }
+    const result = await accept();
+    assertEqual(result.resetInstances.sort(), [first.instanceId, second.instanceId], "the same revision can be retried");
+    const updated = saved();
+    assert(updated.length === 2 && updated.every(row => row.status === "stopped" &&
+      [JSON.parse(row.state_json), JSON.parse(row.durable), JSON.parse(row.boot).initialState]
+        .every(s => s.meter === 0 && s.extra === 0) && row.pin === row.contract),
+      "confirmed reset updates both stopped copies together");
+    const backups = db.prepare("SELECT content FROM workspace_snapshots WHERE path = ?").all("state-backup/review-b");
+    assert(backups.some(row => JSON.parse(Buffer.from(row.content)).meter === 20), "the previous score is backed up");
+    const resumed = await desktop.rpc("instances.start", second);
+    assert(resumed.status === "running" && resumed.state.extra === 0, "the new contract starts after an explicit reset");
+    await desktop.rpc("instances.stop", second);
+  } finally {
+    db.close();
+  }
 }
 
 export default async function run() {
@@ -263,17 +355,47 @@ export default async function run() {
           const s = await desktop.rpc("ui.snapshot", { waitMs: 120 });
           return s.elements.find(e => e.role === "button" && e.name === name && !e.disabled);
         }, { label: name, timeout: 10000 });
-        await desktop.rpc("ui.click", { target: "path:" + button.path });
+        return desktop.rpc("ui.click", { target: "path:" + button.path });
       };
       await click("Library");
       await desktop.rpc("ui.setInput", { key: "library.search", value: "Replacement copy" });
-      await click("Manage");
-      await click("Delete");
+      const menu = await click("Manage Replacement copy");
+      assert(menu.elements.some(e => e.key === "library-actions" && e.name === "Manage Replacement copy") &&
+        !menu.texts.includes("Tomato Throw"), "search isolates the workspace replacement and opens its menu");
+      const details = await click("Details");
+      assert(details.elements.some(e => e.key === "modal-dialog" && e.name === "Replacement copy") &&
+        details.texts.includes(importedId), "the menu shows details for the selected replacement");
+      const closed = await desktop.rpc("ui.key", { key: "Escape" });
+      assert(closed.screen === "Library" && !closed.elements.some(e => e.key === "modal-dialog"), "Escape returns to the filtered Library");
+      await click("Manage Replacement copy");
+      const confirm = await click("Delete");
+      assert(confirm.confirm?.title === "Delete Replacement copy?" && existsSync(path),
+        "deletion waits for confirmation and names the selected replacement");
       await click("Confirm delete");
       await waitFor(() => !existsSync(path), { label: "removed replacement" });
       const check = () => desktop.rpc("goofs.validate", { goofId: importedId });
       assert((await check()).ok, "deleting a replacement restores the bundled goof");
       assert(!setting.get(installKey), "deletion retires only the replacement consent");
+      const restored = await waitFor(async () => {
+        const s = await desktop.rpc("ui.snapshot", { waitMs: 120 });
+        return s.goofs.find(g => g.id === importedId && g.origin === "curated" && g.readOnly);
+      }, { label: "restored bundled goof in Library" });
+      const cleared = await click("Clear search");
+      assert(cleared.texts.includes("Tomato Throw"), "clearing an empty search restores other examples");
+      await desktop.rpc("ui.setInput", { key: "library.search", value: importedId });
+      const bundled = await desktop.rpc("ui.click", { target: "key:library-manage-" + importedId });
+      assert(bundled.elements.some(e => e.key === "library-actions" && e.name === "Manage " + restored.name) &&
+        bundled.texts.includes("Make a copy") && !bundled.elements.some(e => e.role === "button" && ["Rename", "Delete"].includes(e.name)),
+        "the restored example allows a copy and protects the bundled files");
+      await click("Export…");
+      const exported = join(profile, "workspace", "exports", `${importedId}-${restored.version}.goof`);
+      await waitFor(async () => {
+        const s = await desktop.rpc("ui.snapshot", { waitMs: 120 });
+        return s.toasts.some(t => t.title === "Goof exported") && existsSync(exported);
+      }, { timeout: 20000, label: "Library export of the restored example" });
+      assert(readFileSync(exported).equals(archive), "Library exports the original bundled package after a replacement is removed");
+
+      // Creating a saved run pins a workspace copy and changes the export's provenance.
       sqlite.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, 1)").run(installKey, replacement);
       assert((await check()).ok, "old orphaned consent does not block the bundled goof");
       await desktop.rpc("instances.create", { goofId: importedId, id: "original" });
@@ -322,6 +444,7 @@ export default async function run() {
     const resetState = await desktop.rpc("instances.state", { instanceId: "reset-inst" });
     assert(resetState.status === "running" && resetState.state.meter === 0 && resetState.state.extra === 0, "the running instance restarts into the reset state");
 
+    await checkReviewedReset(desktop, stateSource, logicSource);
     kept = true;
     await desktop.close({ keepProfile: true });
     const db = new DatabaseSync(join(profile, "goofs.db"), { readOnly: true });

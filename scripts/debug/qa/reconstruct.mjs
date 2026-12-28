@@ -201,8 +201,8 @@ export async function reconstruct(inspection, executeCase) {
             && (value.elements ?? []).some((entry) => entry.role === "button" && entry.name === `Open ${name}`));
           await rpc("ui.click", { target: `role:button:Open ${name}` });
           await screen("studio", (value) => value.screen === "Goof Studio" && value.focus?.goofId === goofId);
-          await rpc("ui.click", { target: "role:button:Configure" });
-          await button("configure", "Ask for a change");
+          await rpc("ui.click", { target: "key:studio-options" });
+          await button("studio options", "Ask for a change");
           await rpc("ui.click", { target: "role:button:Ask for a change" });
           await screen("revision workspace", (value) => value.screen === "Workbench" && value.texts.includes("Back to Studio"));
           await rpc("ui.setInput", { key: "studio.change", value: description });
@@ -236,8 +236,11 @@ export async function reconstruct(inspection, executeCase) {
         check(CHECKS.contract, pending.stage === "awaiting_contract" && matched.ok, "match",
           pending.stage !== "awaiting_contract" ? stage(pending.stage) : matched.actual);
         const approve = APPROVE[mode];
-        await button("approve", approve);
-        await rpc("ui.click", { target: `role:button:${approve}` });
+        const approvalKey = "creation-approve:" + currentId;
+        await screen("review approval", view => view.creation.some(row => row.id === currentId && row.stage === "awaiting_contract") &&
+          view.texts.includes("Review the plan") && view.elements.some(e => e.key === approvalKey && e.name === approve && !e.disabled) &&
+          !view.elements.some(e => e.key === "creation-feedback:" + currentId));
+        await rpc("ui.click", { target: "key:" + approvalKey });
 
         const finished = await waitJob((value) => TERMINAL.has(value.stage), "terminal");
         const frozen = digest(finished.contract?.acceptanceDigest);

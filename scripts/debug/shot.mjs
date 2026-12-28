@@ -5,7 +5,7 @@ import { freePort, waitFor } from "../../e2e/lib/util.mjs";
 import { linkProfileResources, startDesktop } from "../../e2e/lib/desktop.mjs";
 import { prepareProfile } from "./desktop.mjs";
 import { redactValue } from "./redact.mjs";
-import { captureShot, shotBinary, shotScriptEvents } from "../ui-shot.mjs";
+import { captureShot, shotBinary } from "../ui-shot.mjs";
 
 const scenariosDir = join(dirname(fileURLToPath(import.meta.url)), "scenarios");
 
@@ -71,10 +71,9 @@ export async function runShot(options = {}) {
         profile,
         outDir,
         name,
-        query: preset.seed ? null : preset.query ?? null,
-        events: shotScriptEvents(preset.seed ? null : preset.query ?? null),
+        query: preset.query ?? null,
         size,
-        testMode: preset.seed ? false : testMode,
+        testMode,
         timeout: 120000,
       });
       report.shots.push({

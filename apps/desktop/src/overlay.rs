@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use axum::Json;
 use axum::Router;
 use axum::body::Body;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade, close_code};
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -30,11 +30,26 @@ use crate::contract::{constant_time_eq, fingerprint_bytes};
 use crate::core::{AppCore, PairingRegistry};
 use crate::instances::{BootInfo, InstanceManager};
 
+mod replay;
+
 /// How many events an instance channel keeps before slow subscribers lose messages.
 const EVENT_BUFFER: usize = 256;
 
 /// The lifetime of a page, asset or socket ticket.
 const TICKET_TTL_MINUTES: i64 = 5;
+
+fn ticket_minute(_scope: &str) -> i64 {
+    let now = crate::storage::now_ms() / 60_000;
+    #[cfg(feature = "test-tooling")]
+    if _scope.starts_with("assets:")
+        && let Some(path) = std::env::var_os("GOOFS_TEST_OVERLAY_CLOCK")
+        && let Ok(value) = std::fs::read_to_string(path)
+        && let Ok(minutes) = value.trim().parse::<u16>()
+    {
+        return now + i64::from(minutes);
+    }
+    now
+}
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -61,7 +76,7 @@ impl TicketSigner {
     /// Issues a ticket for one scope. The ticket is short enough for the generated
     /// contracts: the scope is bound by its hash.
     pub fn issue(&self, scope: &str) -> String {
-        let expires_at = crate::storage::now_ms() / 60_000 + TICKET_TTL_MINUTES;
+        let expires_at = ticket_minute(scope) + TICKET_TTL_MINUTES;
         let nonce: [u8; 4] = rand::random();
         let mut payload = Vec::with_capacity(16);
         payload.extend_from_slice(&scope_hash(scope));
@@ -87,7 +102,7 @@ impl TicketSigner {
         let Ok(expires_at) = <[u8; 8]>::try_from(&payload[4..12]) else {
             return false;
         };
-        if crate::storage::now_ms() / 60_000 > i64::from_be_bytes(expires_at) {
+        if ticket_minute(scope) > i64::from_be_bytes(expires_at) {
             return false;
         }
         constant_time_eq(&self.sign(payload), signature)
@@ -132,6 +147,7 @@ pub enum OverlayEvent {
 struct SceneArchiveEntry {
     spec: Option<Value>,
     frame: Option<OverlayEvent>,
+    sprites: Option<replay::Sprites>,
     seq: u64,
 }
 
@@ -170,40 +186,94 @@ impl OverlayBus {
     }
 
     #[cfg(feature = "rune-ui")]
-    pub(crate) fn set_preview(&self, preview: Option<PrivatePreview>) {
+    pub(crate) fn set_preview(&self, preview: PrivatePreview) {
         let mut slot = self.preview.lock().expect("preview lock");
-        if let Some(old) = slot.take() {
-            self.channels
-                .lock()
-                .expect("overlay channels")
-                .remove(&old.boot.instance_id);
+        if let Some(old) = slot.replace(preview) {
+            self.retire_preview_channel(&old.boot.instance_id);
         }
-        *slot = preview;
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn end_preview(&self, id: &str) {
+        let mut slot = self.preview.lock().expect("preview lock");
+        if slot.take_if(|p| p.boot.instance_id == id).is_some() {
+            self.retire_preview_channel(id);
+        }
+    }
+
+    #[cfg(feature = "rune-ui")]
+    fn retire_preview_channel(&self, id: &str) {
+        self.clear_scenes(id);
+        self.channels.lock().expect("overlay channels").remove(id);
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn reset_preview_scenes(&self, id: &str, state: &Value, controls: &Value) {
+        let mut slot = self.preview.lock().expect("preview lock");
+        if let Some(p) = slot.as_mut().filter(|p| p.boot.instance_id == id) {
+            if p.boot.scene_spec.take().is_some() {
+                // Flush the new scoreboard before reconnecting to replay reused scene sequences.
+                p.update(state.clone(), controls.clone());
+                self.publish_value(id, p.snapshot());
+                self.retire_preview_channel(id);
+            } else {
+                self.clear_scenes(id);
+            }
+        }
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn preview_scene(&self, id: &str, message: Value) {
+        let mut slot = self.preview.lock().expect("preview lock");
+        if let Some(p) = slot.as_mut().filter(|p| p.boot.instance_id == id) {
+            if message["type"] == "scene.spec" {
+                p.boot.scene_spec = message.get("spec").cloned();
+            }
+            self.publish_value(id, message);
+        }
     }
 
     #[cfg(feature = "rune-ui")]
     pub(crate) fn update_preview(&self, id: &str, state: Value, controls: Value) {
         let mut slot = self.preview.lock().expect("preview lock");
         if let Some(p) = slot.as_mut().filter(|p| p.boot.instance_id == id) {
-            p.rev += 1;
-            p.boot.initial_state = state;
-            p.boot.controls = controls;
+            p.update(state, controls);
             self.publish_value(id, p.snapshot());
         }
     }
 }
 
 impl PrivatePreview {
+    #[cfg(feature = "rune-ui")]
+    fn update(&mut self, state: Value, controls: Value) {
+        self.rev += 1;
+        self.boot.initial_state = state;
+        self.boot.controls = controls;
+    }
+
     pub(crate) fn snapshot(&self) -> Value {
         json!({"type":"state", "rev":self.rev, "state": self.boot.initial_state, "controls":self.boot.controls, "theme":self.boot.theme})
     }
 }
 
-impl OverlayState {
-    fn overlay_key(&self, id: &str) -> Option<String> {
-        self.bus
-            .preview(id, |p| p.key.clone())
-            .or_else(|| self.core.known_instance_capability(id))
+struct OverlayCredential {
+    key: String,
+    private: bool,
+}
+
+impl OverlayCredential {
+    fn subscribe(
+        &self,
+        bus: &OverlayBus,
+        instance: &str,
+    ) -> Option<broadcast::Receiver<OverlayEvent>> {
+        if !self.private {
+            return Some(bus.subscribe(instance));
+        }
+        // End and reset retire channels under the preview lock. Register under that same lock.
+        bus.preview(instance, |p| {
+            (p.key == self.key).then(|| bus.subscribe(instance))
+        })?
     }
 }
 
@@ -270,6 +340,7 @@ impl OverlayBus {
             .or_default();
         if clear {
             entry.frame = Some(OverlayEvent::Json(message.clone()));
+            entry.sprites = None;
             return;
         }
         let previous = entry
@@ -280,6 +351,7 @@ impl OverlayBus {
         let next = message.get("generation").and_then(Value::as_u64);
         if previous.is_some() && previous != next {
             entry.frame = None;
+            entry.sprites = None;
             entry.seq = 0;
         }
         entry.spec = Some(message.clone());
@@ -305,6 +377,9 @@ impl OverlayBus {
         if spec_generation != Some(batch.generation) || batch.seq < entry.seq {
             return false;
         }
+        if !entry.fold_batch(batch) {
+            return false;
+        }
         entry.seq = batch.seq;
         entry.frame = Some(OverlayEvent::Batch(batch.clone()));
         true
@@ -324,7 +399,10 @@ impl OverlayBus {
             if let Some(spec) = &entry.spec {
                 out.push(OverlayEvent::Json(spec.clone()));
             }
-            if let Some(frame) = &entry.frame {
+            if let (Some(sprites), Some(OverlayEvent::Batch(last))) = (&entry.sprites, &entry.frame)
+            {
+                sprites.replay(last, &mut out);
+            } else if let Some(frame) = &entry.frame {
                 out.push(frame.clone());
             }
         }
@@ -814,10 +892,10 @@ async fn obs_page(
     if let Some(denied) = reject_request(&headers, port) {
         return denied;
     }
-    if let Some(denied) = check_credential(&state, &instance, &params, "obs") {
-        return denied;
-    }
-    let capability = state.overlay_key(&instance).unwrap_or_default();
+    let credential = match check_credential(&state, &instance, &params, "obs") {
+        Ok(credential) => credential,
+        Err(denied) => return denied.into_response(),
+    };
     let has_assets = !state
         .assets
         .read()
@@ -845,7 +923,7 @@ async fn obs_page(
             "default-src 'none'; style-src 'unsafe-inline'",
         );
     }
-    let (mut html, csp) = shell_page(&state, &instance, &capability, &boot);
+    let (mut html, csp) = shell_page(&state, &instance, &credential.key, &boot);
     if let Some(mode @ ("scene" | "desktop" | "camera")) = params.get("mock").map(String::as_str)
         && state.bus.preview(&instance, |_| ()).is_some()
         && let Some(index) = html.rfind("</head>")
@@ -884,8 +962,8 @@ async fn obs_asset(
     if let Some(denied) = reject_request(&headers, port) {
         return denied;
     }
-    if let Some(denied) = check_credential(&state, &instance, &params, "assets") {
-        return denied;
+    if let Err(denied) = check_credential(&state, &instance, &params, "assets") {
+        return denied.into_response();
     }
     if !is_safe_hash(&hash) {
         return forbidden("invalid asset reference");
@@ -960,14 +1038,14 @@ async fn obs_socket(
     if let Some(denied) = reject_request(&headers, port) {
         return denied;
     }
-    if let Some(denied) = check_credential(&state, &instance, &params, "ws") {
-        return denied;
-    }
-    let receiver = state.bus.subscribe(&instance);
-    let capability = state.overlay_key(&instance);
-    let socket_state = state.clone();
-    upgrade
-        .on_upgrade(move |socket| run_socket(socket, receiver, instance, capability, socket_state))
+    let credential = match check_credential(&state, &instance, &params, "ws") {
+        Ok(credential) => credential,
+        Err(denied) => return denied.into_response(),
+    };
+    let Some(receiver) = credential.subscribe(&state.bus, &instance) else {
+        return (StatusCode::NOT_FOUND, "unknown instance").into_response();
+    };
+    upgrade.on_upgrade(move |socket| run_socket(socket, receiver, instance, credential.key, state))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1189,7 +1267,7 @@ async fn run_socket(
     mut socket: WebSocket,
     mut receiver: broadcast::Receiver<OverlayEvent>,
     instance: String,
-    capability: Option<String>,
+    capability: String,
     state: OverlayState,
 ) {
     let mut protocol = ClientProtocol::Runtime;
@@ -1202,8 +1280,23 @@ async fn run_socket(
                         break;
                     }
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(broadcast::error::RecvError::Closed) => break,
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    if state.bus.preview(&instance, |p| p.key == capability && p.boot.scene_spec.is_some()) == Some(true) {
+                        let _ = socket.send(Message::Close(None)).await;
+                        break;
+                    }
+                    continue;
+                }
+                Err(broadcast::error::RecvError::Closed) => {
+                    // A reset retires the channel but keeps the rehearsal. End revokes it altogether.
+                    let active = state.bus.preview(&instance, |p| p.key == capability) == Some(true);
+                    let end = (!active).then(|| CloseFrame {
+                        code: close_code::NORMAL,
+                        reason: "Rehearsal ended".into(),
+                    });
+                    let _ = socket.send(Message::Close(end)).await;
+                    break;
+                }
             },
             incoming = socket.recv() => match incoming {
                 Some(Ok(frame)) => {
@@ -1224,7 +1317,7 @@ async fn run_socket(
                             "hello" => {
                                 let ticket = raw.get("ticket").and_then(Value::as_str).unwrap_or_default();
                                 let install_key = state.core.config().install_capability.clone();
-                                let matches = capability.as_deref() == Some(ticket)
+                                let matches = capability == ticket
                                     || ticket == install_key
                                     || state.tickets.verify(ticket, &format!("ws:{instance}"));
                                 if !matches {
@@ -1372,22 +1465,24 @@ fn check_credential(
     instance: &str,
     params: &HashMap<String, String>,
     scope: &str,
-) -> Option<Response> {
-    let capability = state.overlay_key(instance);
-    let Some(capability) = capability else {
-        return Some((StatusCode::NOT_FOUND, "unknown instance").into_response());
-    };
+) -> Result<OverlayCredential, (StatusCode, &'static str)> {
+    let preview_key = state.bus.preview(instance, |p| p.key.clone());
+    let private = preview_key.is_some();
+    let key = preview_key
+        .or_else(|| state.core.known_instance_capability(instance))
+        .ok_or((StatusCode::NOT_FOUND, "unknown instance"))?;
+    let credential = OverlayCredential { key, private };
     if let Some(ticket) = params.get("ticket")
         && state.tickets.verify(ticket, &format!("{scope}:{instance}"))
     {
-        return None;
+        return Ok(credential);
     }
     let install_key = state.core.config().install_capability.clone();
     match params.get("key").map(String::as_str) {
-        Some(key) if constant_time_eq(capability.as_bytes(), key.as_bytes()) => None,
-        Some(key) if constant_time_eq(install_key.as_bytes(), key.as_bytes()) => None,
-        Some(_) => Some(forbidden("capability key does not match")),
-        None => Some(forbidden("a capability key is required")),
+        Some(key) if constant_time_eq(credential.key.as_bytes(), key.as_bytes()) => Ok(credential),
+        Some(key) if constant_time_eq(install_key.as_bytes(), key.as_bytes()) => Ok(credential),
+        Some(_) => Err((StatusCode::FORBIDDEN, "capability key does not match")),
+        None => Err((StatusCode::FORBIDDEN, "a capability key is required")),
     }
 }
 

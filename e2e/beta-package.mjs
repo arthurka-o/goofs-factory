@@ -48,6 +48,8 @@ try {
   assert(response.ok && (await response.json()).version === version, "matching overlay server");
   const resources = join(profile, "resources", version);
   if (windows) checkWindowsRuntime(exe, resources);
+  assert(readFileSync(join(resources, "Inter-LICENSE.txt")).equals(
+    readFileSync(new URL("../assets/fonts/Inter-LICENSE.txt", import.meta.url))), "Inter font license");
   for (const file of ["library.pub", "update.pub", "sidecar.mjs", "goofs/tomato-throw/goof.json"]) {
     assert(existsSync(join(resources, file)), "packaged " + file);
   }

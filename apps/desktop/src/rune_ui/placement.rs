@@ -1,3 +1,4 @@
+use super::surface::{self, Glyph, glyph, small, txt};
 use super::theme::{H1, Pal, UI_MED, UI_SMALL};
 use super::widgets::{
     Clickable, button, field_at_height, neutral_button, neutral_button_state, prose,
@@ -12,9 +13,53 @@ const SEARCH: &str = "placement.search";
 const CAMERA: [f32; 4] = [1248., 672., 640., 360.];
 const FULL: [f32; 4] = [0., 0., 1920., 1080.];
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Target {
+    #[default]
+    Scene,
+    Desktop,
+    Webcam,
+}
+
+impl Target {
+    fn label(self) -> &'static str {
+        tr(match self {
+            Self::Scene => "Whole scene",
+            Self::Desktop => "Desktop",
+            Self::Webcam => "Webcam",
+        })
+    }
+    fn rect(self) -> [f32; 4] {
+        if self == Self::Webcam { CAMERA } else { FULL }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Simulation {
-    applied: Option<i64>,
+    applied: Target,
+    draft: Option<Target>,
+}
+
+impl Simulation {
+    pub fn editing(&self) -> bool {
+        self.draft.is_some()
+    }
+    pub fn cancel(&mut self) {
+        self.draft = None;
+    }
+    pub fn label(&self) -> &'static str {
+        self.applied.label()
+    }
+    pub fn edit(&mut self) {
+        self.draft = Some(self.applied);
+    }
+    pub fn mode(&self) -> &'static str {
+        match self.applied {
+            Target::Scene => "scene",
+            Target::Desktop => "desktop",
+            Target::Webcam => "camera",
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -25,7 +70,7 @@ enum Menu {
 
 #[derive(Default)]
 pub(super) struct Picker {
-    live: Option<String>,
+    instance_id: String,
     draft: PlacementView,
     menu: Option<Menu>,
     waiting: Option<uuid::Uuid>,
@@ -43,39 +88,17 @@ fn label(p: &PlacementView, id: i64) -> String {
         name.clone()
     }
 }
-fn target(p: &PlacementView) -> String {
+pub(super) fn target(p: &PlacementView) -> String {
     p.selected
         .map_or_else(|| tr("Whole scene").into(), |id| label(p, id))
 }
-fn simulated(source: Option<i64>) -> PlacementView {
-    let region = if source == Some(2) { CAMERA } else { FULL };
-    PlacementView {
-        scene: tr("Main Scene").into(),
-        scenes: vec![tr("Main Scene").into()],
-        sources: vec![(1, tr("Desktop").into()), (2, tr("Webcam").into())],
-        selected: source,
-        region,
-        canvas: [1920., 1080.],
-        preview: Some(message(
-            "{:.0} × {:.0} px",
-            &[&format!("{:.0}", region[2]), &format!("{:.0}", region[3])],
-        )),
-        ..Default::default()
-    }
-}
-pub(super) fn open(s: &mut Ui, live: Option<String>) {
+pub(super) fn open(s: &mut Ui, instance_id: String) {
     s.inputs.remove(SEARCH);
-    let mut picker = Picker {
-        live,
+    s.picker = Some(Picker {
+        instance_id,
         ..Default::default()
-    };
-    if picker.live.is_none() {
-        picker.draft = simulated(s.simulation.applied);
-    }
-    s.picker = Some(picker);
-    if s.picker.as_ref().is_some_and(|p| p.live.is_some()) {
-        step(s, Step::Scenes);
-    }
+    });
+    step(s, Step::Scenes);
 }
 pub(super) fn stop(s: &mut Ui, id: String) {
     s.dispatch(
@@ -123,26 +146,15 @@ fn step(s: &mut Ui, action: Step) {
     s.inputs.remove(SEARCH);
     p.menu = None;
     p.error.clear();
-    if let Some(instance_id) = p.live.clone() {
-        let request = uuid::Uuid::new_v4();
-        p.waiting = Some(request);
-        p.adding = matches!(action, Step::Add { .. });
-        s.send(Command::Placement {
-            instance_id,
-            action,
-            request: Some(request),
-        });
-    } else {
-        match action {
-            Step::Scene(_) | Step::WholeScene => p.draft = simulated(None),
-            Step::Preview(id) => p.draft = simulated(Some(id)),
-            Step::Add { source, .. } => {
-                s.simulation.applied = source;
-                close(s);
-            }
-            _ => {}
-        }
-    }
+    let request = uuid::Uuid::new_v4();
+    p.waiting = Some(request);
+    p.adding = matches!(action, Step::Add { .. });
+    let instance_id = p.instance_id.clone();
+    s.send(Command::Placement {
+        instance_id,
+        action,
+        request: Some(request),
+    });
 }
 
 pub(super) fn reply(s: &mut Ui, request: uuid::Uuid, view: PlacementView, error: String) {
@@ -161,55 +173,6 @@ pub(super) fn reply(s: &mut Ui, request: uuid::Uuid, view: PlacementView, error:
     p.draft = view;
 }
 
-pub(super) fn summary(pal: &Pal, live: Option<&str>, p: &PlacementView) -> El {
-    let ready = live.is_none() || p.following;
-    let name = if ready {
-        format!("{} · {}", p.scene, target(p))
-    } else {
-        tr("Not placed").into()
-    };
-    let id = live.map(str::to_string);
-    let action = if let Some(id) = id.filter(|_| p.following) {
-        neutral_button(pal, tr("Stop following")).on_press(move |s: &mut Ui| stop(s, id.clone()))
-    } else {
-        let id = live.map(str::to_string);
-        neutral_button(
-            pal,
-            if ready {
-                tr("Change")
-            } else {
-                tr("Place overlay")
-            },
-        )
-        .on_press(move |s: &mut Ui| open(s, id.clone()))
-    };
-    let group = row()
-        .min_w(0.)
-        .items_center()
-        .gap(10.)
-        .px(10.)
-        .py(6.)
-        .radius(8.)
-        .fill(pal.layer1)
-        .border(1., pal.border_muted)
-        .flex_wrap()
-        .child(text(tr("OBS placement")).font(UI_MED).color(pal.text))
-        .child(note(pal, &name).min_w(0.).shrink().truncate())
-        .child(action);
-    if live.is_none() {
-        return group;
-    }
-    let mut out = col().min_w(0.).items_start().gap(4.).child(group);
-    if p.following {
-        out = out.child(note(
-            pal,
-            tr("Stopping tracking leaves the Browser Source in OBS."),
-        ));
-    } else if p.status.starts_with("Tracking stopped") {
-        out = out.child(prose(pal, &p.status));
-    }
-    out
-}
 fn note(p: &Pal, label: &str) -> El {
     text(label).font(UI_SMALL).color(p.text_muted)
 }
@@ -305,12 +268,13 @@ fn choices(state: &Ui, p: &Pal, d: &PlacementView, m: Menu, height: f32) -> El {
         ));
     }
     let hint = message(
-        "Search {n} {}{}",
-        &[
-            &n,
-            &if scenes { "scene" } else { "source" },
-            &if n == 1 { "" } else { "s" },
-        ],
+        match (scenes, n == 1) {
+            (true, true) => "Search {n} scene",
+            (true, false) => "Search {n} scenes",
+            (false, true) => "Search {n} source",
+            (false, false) => "Search {n} sources",
+        },
+        &[&n],
     );
     col()
         .w_full()
@@ -380,7 +344,6 @@ fn diagram(p: &Pal, d: &PlacementView, width: f32, height: f32) -> El {
 }
 pub(super) fn dialog(state: &Ui, picker: &Picker, p: &Pal, ww: f32, wh: f32) -> El {
     let d = &picker.draft;
-    let live = picker.live.is_some();
     let menu = picker.menu;
     let w = (ww - 32.).clamp(240., 506.);
     let height = (wh - 350.).clamp(90., (w - 42.) * 9. / 16.);
@@ -430,17 +393,9 @@ pub(super) fn dialog(state: &Ui, picker: &Picker, p: &Pal, ww: f32, wh: f32) -> 
     } else {
         &d.scene
     };
-    let select = if live && d.scene.is_empty() && menu.is_none() {
+    let select = if d.scene.is_empty() && menu.is_none() {
         neutral_button_state(p, tr("Choose scene"), picker.waiting.is_some())
             .on_press(|s: &mut Ui| step(s, Step::Scenes))
-    } else if !live {
-        row()
-            .h(36.)
-            .w_full()
-            .items_center()
-            .child(text(scene).font(UI_MED).color(p.text))
-            .child(el().grow(1.))
-            .child(note(p, tr("Simulated scene")))
     } else {
         selector(p, scene, Menu::Scene, menu == Some(Menu::Scene))
     };
@@ -470,7 +425,7 @@ pub(super) fn dialog(state: &Ui, picker: &Picker, p: &Pal, ww: f32, wh: f32) -> 
             &d.status
         };
         if !message.is_empty() {
-            body = body.child(prose(p, message));
+            body = body.child(prose(p, tr(message)));
         }
         if d.preview.is_some() {
             let info = if d.selected.is_some() {
@@ -507,15 +462,7 @@ pub(super) fn dialog(state: &Ui, picker: &Picker, p: &Pal, ww: f32, wh: f32) -> 
                 region: d.region,
             };
             footer = footer.child(
-                button(
-                    p,
-                    if live {
-                        tr("Add to OBS")
-                    } else {
-                        tr("Apply to preview")
-                    },
-                )
-                .on_press(move |s: &mut Ui| step(s, add.clone())),
+                button(p, tr("Add to OBS")).on_press(move |s: &mut Ui| step(s, add.clone())),
             );
         }
     }
@@ -569,14 +516,7 @@ pub(super) fn dialog(state: &Ui, picker: &Picker, p: &Pal, ww: f32, wh: f32) -> 
             row()
                 .w_full()
                 .gap(8.)
-                .child(note(
-                    p,
-                    if live {
-                        tr("Viewers may see it immediately.")
-                    } else {
-                        tr("Private preview only")
-                    },
-                ))
+                .child(note(p, tr("Viewers may see it immediately.")))
                 .child(el().grow(1.))
                 .children(
                     d.preview
@@ -588,79 +528,289 @@ pub(super) fn dialog(state: &Ui, picker: &Picker, p: &Pal, ww: f32, wh: f32) -> 
         .child(el().h(1.).w_full().fill(p.border_muted))
         .child(footer)
 }
-pub(super) fn stage(state: &Ui, pal: &Pal, id: &str, width: f32) -> El {
+fn placement_sample(state: &Ui) -> Option<&rune::Image> {
+    let run = state.snapshot.rehearsal.as_ref()?;
+    if !state.simulation.editing()
+        || run.goof_id != "tomato-throw"
+        || run.state["splats"] != 0
+        || state.preview.status(&run.id) != super::preview::Status::Ready
+    {
+        return None;
+    }
+    let panel = run.example_panel.as_ref()?;
+    let button = panel.manifest.tree.nodes.iter().find(|n| n.id == "throw")?;
+    let alias = super::panel_host::literal_str(button, "image")?;
+    state.panel_images.get(panel.images.get(&alias)?)
+}
+
+pub(super) fn stage(state: &Ui, p: &Pal, id: &str, width: f32) -> El {
+    use super::preview::Status;
     let sim = &state.simulation;
-    let scale = width / FULL[2];
+    let target = sim.draft.unwrap_or(sim.applied);
+    // The compact stage gets its final size during layout, after the controls wrap.
     let layer = |[x, y, w, h]: [f32; 4]| {
-        el().absolute(x * scale, y * scale)
-            .size(w * scale, h * scale)
+        el().absolute_frac(x / FULL[2], y / FULL[3])
+            .w_frac(w / FULL[2])
+            .h_frac(h / FULL[3])
     };
     let mut scene = el()
         .key("audience")
         .size(width, width * 9. / 16.)
-        .fill(pal.layer2);
+        .clip_rounded(9.)
+        .fill(p.bg_deep);
     let mut camera = layer(CAMERA);
     if let Some([bg, cam]) = &state.template {
         scene = scene.child(layer(FULL).pixels_fit(bg.pixels(), rune::SurfaceFit::Fit));
         camera = camera.pixels_fit(cam.pixels(), rune::SurfaceFit::Fit);
     }
-    let session_id = id.to_owned();
-    let embedded = surface(state, id);
-    let target = if sim.applied == Some(2) { CAMERA } else { FULL };
-    let overlay = layer(target);
-    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
-    let overlay = if let Some(surface) = state.preview.surface(id) {
-        let session = id.to_owned();
-        overlay
-            .native_surface(surface, rune::SurfaceFit::Fit)
-            .on_layout_tx(move |s: &mut Ui, [_, _, w, h], tx: &mut rune::Tx| {
-                s.preview.resize(&session, w, h, tx.scale());
-                tx.live_only();
-            })
-    } else {
-        overlay
-    };
-    scene = if sim.applied == Some(1) {
-        scene.child(overlay).child(camera)
-    } else {
-        scene.child(camera).child(overlay)
-    };
-    let mut out = col().min_w(0.).w_full().gap(8.).child(scene).child(
-        row()
-            .w_full()
-            .items_center()
-            .gap(8.)
-            .flex_wrap()
-            .child(summary(pal, None, &simulated(sim.applied)).max_w(width))
-            .child(el().grow(1.))
-            .child(
-                neutral_button_state(pal, tr("Open private preview"), false).on_press(
-                    move |s: &mut Ui| {
-                        let mode = match s.simulation.applied {
-                            Some(1) => "desktop",
-                            Some(2) => "camera",
-                            _ => "scene",
-                        };
-                        s.send(Command::Rehearse(
-                            session_id.clone(),
-                            crate::instances::rehearsal::Action::Preview(mode),
-                        ));
-                    },
-                ),
-            ),
-    );
-    if !embedded {
-        out = out.child(prose(
-            pal,
-            tr("Inline preview unavailable. Open the private preview in your browser."),
-        ));
+    if sim.draft == Some(Target::Webcam) {
+        scene = scene.child(
+            layer(FULL)
+                .fill(rune::Color::srgb_u8(5, 5, 11))
+                .opacity(0.68),
+        );
     }
-    out
+    let session = id.to_owned();
+    let overlay = state
+        .preview
+        .paint(id, layer(target.rect()))
+        .key("rehearsal-overlay")
+        .on_layout_tx(move |s: &mut Ui, [_, _, w, h], tx: &mut rune::Tx| {
+            s.preview.resize(&session, w, h, tx.scale());
+            tx.live_only();
+        });
+    let (back, front) = if target == Target::Desktop {
+        (None, Some(camera))
+    } else {
+        (Some(camera), None)
+    };
+    scene = scene.children(back);
+    scene = scene.child(overlay);
+    // Keep the placement guide outside the real transparent surface and the rehearsal state.
+    if let Some(image) = placement_sample(state) {
+        let [x, y, w, h] = target.rect();
+        let size = h * 0.5;
+        scene = scene.child(
+            layer([x + (w - size) * 0.5, y + (h - size) * 0.5, size, size])
+                .key("placement-sample")
+                .a11y_hidden()
+                .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
+        );
+    }
+    if sim.editing() {
+        let radius = if target == Target::Webcam { 0. } else { 8. };
+        scene = scene.child(
+            layer(target.rect())
+                .radius(radius)
+                .border(2.5, rune::Color::srgb_u8(181, 206, 255)),
+        );
+    }
+    scene = scene.children(front);
+    let status = state.preview.status(id);
+    let hint = match status {
+        Status::Ready => return scene,
+        Status::Loading => tr("Loading private preview…"),
+        Status::MissingShell => {
+            tr("Preview files are missing. Reinstall Goofs Factory to restore them.")
+        }
+        Status::Unavailable => {
+            tr("Inline preview unavailable. Open the private preview in your browser.")
+        }
+        Status::Failed => tr("The overlay couldn’t render. Open the private preview to check it."),
+    };
+    let mut band = col()
+        .min_w(0.)
+        .max_w((width - 28.).min(385.))
+        .gap(8.)
+        .padding(14.)
+        .items_center()
+        .radius(8.)
+        .fill(p.layer1)
+        .border(1., p.border_base)
+        .child(surface::body(hint, p.text).wrap());
+    if status == Status::Failed {
+        band = band.child(
+            surface::primary(p, tr("Retry preview"), true).on_press(|s: &mut Ui| s.preview.stop()),
+        );
+    }
+    if matches!(status, Status::Failed | Status::Unavailable) {
+        let session = id.to_owned();
+        band = band.child(
+            surface::secondary(p, tr("Open private preview"), Some(Glyph::External))
+                .on_press(move |s: &mut Ui| open_browser(s, &session)),
+        );
+    }
+    scene.child(layer(FULL).justify_center().items_center().child(band))
 }
 
-fn surface(_state: &Ui, _id: &str) -> bool {
-    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
-    return _state.preview.surface(_id).is_some();
-    #[cfg(not(all(feature = "embedded-preview", target_os = "linux")))]
-    false
+pub(super) fn open_browser(s: &mut Ui, id: &str) {
+    s.send(Command::Rehearse(
+        id.into(),
+        crate::instances::rehearsal::Action::Preview(s.simulation.mode()),
+    ));
+}
+
+pub(super) fn dimensions(s: &Ui, p: &Pal, l: super::Layout) -> El {
+    let choice = s.simulation.draft.unwrap_or(s.simulation.applied);
+    let [_, _, w, h] = choice.rect();
+    let dimensions = row()
+        .w_full()
+        .min_w(0.)
+        .py(if l.width <= 730. { 9. } else { 17. })
+        .gap(9.)
+        .items_center()
+        .child(glyph(Glyph::Frame, 17., p.icon_base))
+        .child(small(choice.label(), p.text_muted))
+        .child(el().grow(1.))
+        .child(small(
+            message(
+                "{:.0} × {:.0} px",
+                &[&format!("{w:.0}"), &format!("{h:.0}")],
+            ),
+            p.text_muted,
+        ));
+    col()
+        .min_w(0.)
+        .w_full()
+        .child(dimensions)
+        .children(placement_sample(s).map(|_| {
+            small(
+                tr("Showing one example tomato while you place the overlay."),
+                p.text_faint,
+            )
+            .wrap()
+        }))
+}
+
+pub(super) fn editor(s: &Ui, p: &Pal, l: super::Layout) -> El {
+    let compact = l.width <= 1050. || l.height <= 720.;
+    let stacked = l.width <= 730.;
+    let mut list = col()
+        .w_full()
+        .min_w(0.)
+        .pt(if stacked { 8. } else { 15. })
+        .pb(if stacked { 0. } else { 10. });
+    for (target, icon, hint) in [
+        (Target::Scene, Glyph::Layers, tr("Over everything")),
+        (Target::Desktop, Glyph::Monitor, tr("Behind the webcam")),
+        (Target::Webcam, Glyph::Camera, tr("Only on the camera")),
+    ] {
+        let selected = s.simulation.draft == Some(target);
+        let label = target.label();
+        if target != Target::Scene {
+            list = list.child(surface::rule(p));
+        }
+        let choice = row()
+            .w_full()
+            .min_w(0.)
+            .items_center()
+            .gap(if compact { 10. } else { 13. })
+            .px(3.)
+            .py(if stacked {
+                8.
+            } else if compact {
+                12.
+            } else {
+                18.
+            })
+            .hover(p.hover)
+            .press(p.pressed)
+            .clickable(p, label)
+            .role("radio")
+            .checked(selected)
+            .description(hint)
+            .child(glyph(
+                icon,
+                20.,
+                if selected { p.text_accent } else { p.icon_base },
+            ))
+            .child(
+                col()
+                    .min_w(0.)
+                    .grow(1.)
+                    .shrink()
+                    .gap(2.)
+                    .child(
+                        txt(
+                            label,
+                            14.,
+                            if selected { 610. } else { 550. },
+                            21.,
+                            -0.16,
+                            p.text,
+                        )
+                        .wrap(),
+                    )
+                    .child(small(hint, p.text_muted).wrap()),
+            )
+            .child(surface::radio(p, selected))
+            .on_press(move |s: &mut Ui, tx: &mut rune::Tx| {
+                tx.instant();
+                s.simulation.draft = Some(target);
+            });
+        list = list.child(choice);
+    }
+    let title = tr("Place the overlay");
+    col()
+        .min_w(0.)
+        .pt(if stacked { 0. } else { 4. })
+        .child(
+            txt(title, 18., 610., 25.2, -0.45, p.text)
+                .role("heading")
+                .level(2)
+                .wrap(),
+        )
+        .child(
+            txt(
+                tr("Only this simulated scene changes. OBS stays as it is."),
+                13.5,
+                450.,
+                20.25,
+                -0.16,
+                p.text_muted,
+            )
+            .w_full()
+            .max_w(if stacked { l.surface_width() } else { 325. })
+            .pt(if stacked { 4. } else { 8. })
+            .wrap(),
+        )
+        .child(list.role("radiogroup").label(title))
+        .child(
+            row()
+                .w_full()
+                .min_w(0.)
+                .pt(if stacked {
+                    9.
+                } else if compact {
+                    12.
+                } else {
+                    22.
+                })
+                .items_center()
+                .gap(8.)
+                .flex_wrap()
+                .child(el().grow(1.))
+                .child(
+                    row()
+                        .min_h(34.)
+                        .items_center()
+                        .px(7.)
+                        .clickable(p, tr("Cancel"))
+                        .radius(6.)
+                        .hover(p.hover)
+                        .child(small(tr("Cancel"), p.text_muted))
+                        .on_press(|s: &mut Ui, tx: &mut rune::Tx| {
+                            tx.instant();
+                            s.simulation.cancel();
+                        }),
+                )
+                .child(surface::primary(p, tr("Apply to preview"), true).on_press(
+                    |s: &mut Ui, tx: &mut rune::Tx| {
+                        tx.instant();
+                        if let Some(t) = s.simulation.draft.take() {
+                            s.simulation.applied = t;
+                        }
+                    },
+                )),
+        )
 }

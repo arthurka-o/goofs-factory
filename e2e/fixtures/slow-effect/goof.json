@@ -12,8 +12,9 @@
   "view": "view.tsx",
   "panel": "panel.tsx",
   "permissions": [
-    { "action": "llm.complete", "resource": "*", "effect": "allow" }
+    { "action": "llm.complete", "resource": "*", "effect": "allow" },
+    { "action": "scene.draw", "resource": "scene/stage", "effect": "allow" }
   ],
-  "integrations": ["llm"],
+  "integrations": ["llm", "scene"],
   "scenarios": ["logic.test.ts"]
 }
