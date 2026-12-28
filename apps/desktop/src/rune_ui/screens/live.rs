@@ -783,7 +783,7 @@ pub(super) fn view(s: &Ui, p: &Pal, g: &GoofRow, i: Option<&InstanceRow>, l: Lay
                 .child(studio::stream_stop_card(s, p, run)),
         );
     }
-    main = main.child(Checks { p, l, w }.connections(s, g, Some(run)));
+    let mut connections = Checks { p, l, w }.connections(s, g, Some(run));
     let requirements = Requirements::new(g, Some(run));
     let check = requirements.twitch_check(s);
     if let Some(line) = studio::play_line(s, p, g) {
@@ -792,7 +792,7 @@ pub(super) fn view(s: &Ui, p: &Pal, g: &GoofRow, i: Option<&InstanceRow>, l: Lay
         } else {
             tr("How viewers play")
         };
-        main = main.child(
+        connections = connections.child(
             col()
                 .w_full()
                 .min_w(0.)
@@ -802,5 +802,10 @@ pub(super) fn view(s: &Ui, p: &Pal, g: &GoofRow, i: Option<&InstanceRow>, l: Lay
                 .child(line),
         );
     }
-    split.panes(p, main, activity::live(s, p, run, l, &split))
+    let events = activity::live(s, p, run, l, &split);
+    if l.width <= 730. {
+        split.panes(p, main, events).child(connections.pt(14.))
+    } else {
+        split.panes(p, main.child(connections), events)
+    }
 }
