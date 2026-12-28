@@ -3,22 +3,22 @@
   "app": "goofs-factory",
   "artifact": "desktop",
   "channel": "beta",
-  "sequence": 53,
+  "sequence": 56,
   "release": {
-    "version": "0.3.52",
+    "version": "0.3.55",
     "rollout_percent": 100,
     "targets": {
       "linux-x86_64": {
-        "url": "https://github.com/arthurka-o/goofs-factory/releases/download/v0.3.52/Goofs-Factory-Beta.AppImage",
-        "size": 85899768,
-        "sha256": "6f43cba5c9848463ca8f2e162eb06109b100ddcd25d5386d859c29e39966465a",
-        "signature": "bxCXh3NkbDVjUfRgl919yIugWYVp9CVOeL95aRL1cL21uGZWQVsFo/Mpsrod5kqyoo7vdKufX74SDMfTnp+ICw=="
+        "url": "https://github.com/arthurka-o/goofs-factory/releases/download/v0.3.55/Goofs-Factory-Beta.AppImage",
+        "size": 87218680,
+        "sha256": "742a6402785afd02b20c6c9e145fdb8868081888986ff38e63c8eaabbd88e2d0",
+        "signature": "bFkVq4btcy7e2oRpJrtf5zIV5rR3VktyriesOvL0+EOBAJFd+h3XrPCReMqGS6MWILReIyMjdkUrrC7X4nOpDQ=="
       },
       "windows-x86_64": {
-        "url": "https://github.com/arthurka-o/goofs-factory/releases/download/v0.3.52/Goofs-Factory-Beta.bin",
-        "size": 145233408,
-        "sha256": "e150f78b62453cda171775bf3681b7b2f548a3a5da48f94cb051c410c46bf489",
-        "signature": "F9grWQ2a/TjsSjOSda9DIfCyeDznUq15RjZ22PI7t7EvDt5sAjVVawNsRng7Z6XFHmQ0HLe64zbF6BGdjMOWCw=="
+        "url": "https://github.com/arthurka-o/goofs-factory/releases/download/v0.3.55/Goofs-Factory-Beta.bin",
+        "size": 145430016,
+        "sha256": "1f8db40b31b25ac74e6a316d1e77fb9398aa1d33e328481529064b3f98ffba94",
+        "signature": "uzOm/odZ+9RW931kt3rPgeldamMPGxhcbPJthOfjEZXIigBykzdLf3rSSmwQdok7a0S6u+gZ2DJwkIxKTypFDA=="
       }
     }
   }
