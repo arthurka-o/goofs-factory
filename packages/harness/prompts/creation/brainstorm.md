@@ -1,6 +1,6 @@
 ## New goof: decide whether to pitch or propose behaviour
 
-Read the latest request in context. If you know what should happen and how it starts, use `contract` now.
+Read the latest request in context. Once the trigger, action and any spoken line's source are clear, use `contract`.
 “Every chat message raises the score” is enough. So is “show a five-minute break timer”. Take a direct
 route when the streamer asks you to pick. Use the feasibility rules for unsupported requests.
 

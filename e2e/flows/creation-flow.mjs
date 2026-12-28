@@ -1972,16 +1972,19 @@ async function caseRussianDelivery() {
         return texts.includes(label) ? texts : null;
       }, { timeout: 10000, label });
       const review = await screen("Одобрить и собрать");
-      assert(review.includes("Этот гуф добавляет оверлей для зрителей. После запуска выберите источник OBS в Студии или разместите оверлей вручную."),
-        "review only explains how to position the overlay");
+      assert(review.includes("Оверлей для зрителей"),
+        "review names the viewer overlay before approval");
       await desktop.rpc("ui.click", { target: "key:creation-approve:" + id });
       const done = await waitStage(desktop, id, "done", 60000);
       assert(done.result.summary === summary && done.result.caveats.includes(caveat), "diagnostics keep the builder notes");
       const delivered = await screen("Ваш гуф готов");
-      assert(delivered.includes(name) && delivered.includes(behavior) && delivered.includes("Открыть гуф"),
-        "delivery keeps the approved Russian wording and the way into Studio");
+      assert(delivered.includes(name) && !delivered.includes(behavior) && delivered.includes("Открыть гуф"),
+        "delivery keeps the way into Studio without repeating the plan");
       assert(!delivered.includes(summary) && !delivered.includes(caveat), "delivery omits technical notes");
       assert(delivered.includes(prompt), "Workbench keeps the original request");
+      await desktop.rpc("ui.click", { target: "key:workbench-conversation" });
+      assert((await screen("Утверждённый план")).includes(behavior), "the approved wording stays available in Russian");
+      await desktop.rpc("ui.key", { key: "Escape" });
       for (const [target, section] of [["Назад на Главную", "your"], ["Библиотека", "library"]]) {
         await desktop.rpc("ui.click", { target });
         const texts = await waitFor(async () => {
@@ -2139,6 +2142,7 @@ async function caseCreationUi() {
       );
       assertA11y(clarified, "Clarified review");
       assert(clarified.texts.includes("also make every cheer add five points"), "the review keeps what the streamer said");
+      assertEqual(clarified.texts.filter(t => t === "Recommended").length, 1, "review recommends one answer without choosing it");
       assert(clarified.texts.includes("Draft plan") && clarified.texts.includes(PROMPT_ITEM) &&
         buttons(clarified, "Send answer")[0]?.disabled && !buttons(clarified, "Approve & build").length,
         "an unanswered question keeps the existing rules visible but unapprovable");
@@ -2206,8 +2210,13 @@ async function caseCreationUi() {
       const doneJob = done.creation.find((item) => item.id === job.id);
       assert(doneJob.items[0].text === "When someone chats or cheers, the goof raises its score.", "approving builds the updated contract");
       assert(done.texts.includes("Your goof is ready"), "the creation UI shows the delivered goof");
-      assert(done.texts.includes(doneJob.items[0].text) && !done.texts.includes("built the counter"),
-        "delivery shows the approved behaviour rather than the builder's notes");
+      assert(!done.texts.includes(doneJob.items[0].text) && !done.texts.includes("built the counter") &&
+        !done.texts.includes("Viewers won’t see an overlay."), "delivery focuses on rehearsal rather than repeating the plan");
+      await desktop.rpc("ui.click", { target: "key:workbench-conversation" });
+      await waitUi(s => hasElementKey(s, "workbench-dialog") && s.texts.includes("Approved plan") &&
+        s.texts.includes(doneJob.items[0].text) && !s.texts.includes("built the counter"), "conversation preserves the approved behavior");
+      await desktop.rpc("ui.key", { key: "Escape" });
+      await waitUi(s => !hasElementKey(s, "workbench-dialog"), "back to delivery");
       assertEqual(buttons(done, "Open goof").length, 1, "delivery offers a single route into Studio");
       assert(buttons(done, "Back to Home").length === 1, "delivery keeps the return path");
       const namedManifest = JSON.parse(readFileSync(join(desktop.profile, "workspace", "goofs", "chats-raise-the-score", "goof.json"), "utf8"));

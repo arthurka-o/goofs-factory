@@ -11,9 +11,9 @@ use crate::creation::{jobs::JobStage, service::requires_answer};
 use crate::rune_ui::i18n::{message, tr};
 use crate::rune_ui::model::{CreationRow, GoofRow};
 use crate::rune_ui::surface::{self, Glyph, body, glyph, small, txt};
-use crate::rune_ui::theme::{H3, Pal, Tone, UI_SMALL};
+use crate::rune_ui::theme::{Pal, Tone, UI_SMALL};
 use crate::rune_ui::widgets::{
-    Clickable, badge, button, button_state, divider, neutral_button_state, prose, status_dot, text,
+    Clickable, badge, button, button_state, neutral_button_state, prose, status_dot, text,
     titled_card, waiting_dots,
 };
 use crate::rune_ui::{Layout, Screen, Ui};
@@ -35,6 +35,15 @@ impl Metrics {
             compact: l.width <= 1020.,
             short: l.height <= 754.,
             stacked: l.width <= 680.,
+        }
+    }
+
+    fn embedded() -> Self {
+        Self {
+            small: true,
+            compact: true,
+            short: true,
+            stacked: true,
         }
     }
 
@@ -66,16 +75,17 @@ pub(super) fn plan_name(job: &CreationRow) -> Option<&str> {
 
 pub(super) fn review(state: &Ui, p: &Pal, job: &CreationRow, layout: Layout) -> El {
     let l = Metrics::new(layout);
-    let width = layout.surface_width().min(1060.);
-    let top = if l.small {
-        31.
-    } else if l.short {
-        30.
-    } else {
-        (layout.height * 0.065).clamp(34., 86.)
-    };
     let thread = conversation::thread(state, p, job, l, false);
-    let plan = plan::sheet(state, p, job, l);
+    if !question(job) {
+        return timeline(
+            format!("workbench-review:{}:{}", job.id, job.updated_at),
+            l,
+            thread,
+        );
+    }
+    let width = layout.surface_width().min(1060.);
+    let top = if l.short { 24. } else { 40. };
+    let plan = plan::draft_sheet(state, p, job, l);
     let scroll = |pane: &str| {
         col()
             .min_w(0.)
@@ -114,18 +124,13 @@ pub(super) fn review(state: &Ui, p: &Pal, job: &CreationRow, layout: Layout) -> 
 
 // Studio supplies the request above this embedded editor and owns the scroll area.
 pub fn contract_card(state: &Ui, p: &Pal, job: &CreationRow) -> El {
-    let l = Metrics {
-        small: true,
-        compact: true,
-        short: true,
-        stacked: true,
-    };
+    let l = Metrics::embedded();
     col()
         .w_full()
         .min_w(0.)
         .gap(20.)
         .child(conversation::thread(state, p, job, l, true))
-        .child(plan::sheet(state, p, job, l))
+        .children(question(job).then(|| plan::draft_sheet(state, p, job, l)))
 }
 
 fn actions() -> El {
@@ -203,83 +208,108 @@ fn cancel(state: &Ui, p: &Pal, job: &CreationRow) -> El {
         })
 }
 
-pub(super) fn detail(state: &Ui, p: &Pal, job: &CreationRow) -> El {
-    let (kind, title) = job_titles(job);
-    let mut out = col()
+fn timeline(key: String, l: Metrics, thread: El) -> El {
+    col()
+        .key(key)
         .w_full()
         .min_w(0.)
-        .gap(14.)
-        .child(surface::subheading(
-            p,
-            plan_name(job)
-                .filter(|_| job.stage != JobStage::Answered)
-                .unwrap_or(title),
-        ))
-        .child(body(job.description.clone(), p.text_muted).w_full().wrap());
-    let mut meta = actions().child(stage_badge(state, p, job));
+        .min_h(0.)
+        .grow(1.)
+        .shrink()
+        .items_center()
+        .scroll(ScrollSpec::default())
+        .py(if l.short { 24. } else { 40. })
+        .child(
+            col()
+                .w_full()
+                .max_w(1060.)
+                .min_w(0.)
+                .items_start()
+                .child(thread.w_full().max_w(790.).min_w(0.)),
+        )
+}
+
+pub(super) fn detail(state: &Ui, p: &Pal, job: &CreationRow, layout: Layout) -> El {
+    let l = Metrics::new(layout);
+    let response = match job.stage {
+        JobStage::Interpreting => progress(state, p, job, tr("Understanding your request…")),
+        JobStage::Accepting => progress(state, p, job, tr("Preparing checks…")),
+        JobStage::Building => progress(state, p, job, tr("Building your goof…")),
+        JobStage::Verifying => progress(state, p, job, tr("Checking the build…")),
+        JobStage::Blocked => outcome_card(state, p, job),
+        JobStage::Answered => answer(p, job).child(row().child(home(p))),
+        JobStage::Done => delivery(state, p, job),
+        JobStage::Failed => failed_card(state, p, job),
+        JobStage::Interrupted => interrupted_card(state, p, job),
+        JobStage::Cancelled => {
+            titled_card(p, tr("Cancelled"), Some(tr("Nothing was changed."))).child(home(p))
+        }
+        JobStage::Brainstorming | JobStage::AwaitingContract => {
+            return review(state, p, job, layout);
+        }
+    };
+    let mut reply = col().w_full().min_w(0.).gap(12.);
+    if job.stage == JobStage::Answered {
+        reply = reply.child(surface::subheading(p, tr("Question")));
+    } else if job.stage != JobStage::Interpreting
+        && let Some(name) = plan_name(job).filter(|name| *name != job.description)
+    {
+        reply = reply.child(surface::subheading(p, name));
+    }
+    reply = reply.child(response);
+    let mut links = actions();
+    if job.stage.is_terminal()
+        && job.stage != JobStage::Done
+        && let Some(goof) = installed(state, job)
+    {
+        let id = goof.id.clone();
+        links =
+            links.child(button(p, tr("Open goof")).on_press(move |s: &mut Ui| s.open_goof(&id)));
+    }
     if job.stage == JobStage::Done
-        && let Some(version) = job.result_text("version")
+        || job.result["review"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty())
     {
-        meta = meta.child(small(format!("{kind} · {version}"), p.text_muted));
+        links = links.child(workbench::conversation_button(p, &job.id));
     }
-    if job.result["review"]
-        .as_array()
-        .is_some_and(|items| !items.is_empty())
-    {
-        meta = meta.child(workbench::conversation_button(p, &job.id));
-    }
-    if job.stage.is_active() {
-        let id = job.id.clone();
-        meta = meta.child(el().grow(1.)).child(
+    timeline(
+        format!("workbench-thread:{}", job.id),
+        l,
+        conversation::exchange(p, l, &job.description, reply.child(links)),
+    )
+}
+
+pub(super) fn starting(p: &Pal, layout: Layout, prompt: &str) -> El {
+    let l = Metrics::new(layout);
+    timeline(
+        "workbench-start".to_owned(),
+        l,
+        conversation::exchange(
+            p,
+            l,
+            prompt,
+            body(tr("Understanding your request…"), p.text_muted)
+                .w_full()
+                .wrap(),
+        ),
+    )
+}
+
+fn progress(state: &Ui, p: &Pal, job: &CreationRow, label: &str) -> El {
+    let id = job.id.clone();
+    actions()
+        .key("workbench-progress")
+        .child(waiting_dots(p, "creation-progress"))
+        .child(body(label, p.text_muted).min_w(0.).wrap())
+        .child(
             neutral_button_state(
                 p,
                 tr("Cancel"),
                 state.is_pending(&format!("creation-cancel:{id}")),
             )
             .on_press(move |s: &mut Ui| s.creation_cancel(&id)),
-        );
-    } else if job.stage.is_terminal()
-        && job.stage != JobStage::Done
-        && let Some(goof) = installed(state, job)
-    {
-        let id = goof.id.clone();
-        meta = meta.child(button(p, tr("Open goof")).on_press(move |s: &mut Ui| s.open_goof(&id)));
-    }
-    out = out.child(meta);
-    let detail = match job.stage {
-        JobStage::Interpreting => waiting_card(
-            p,
-            tr("Understanding your request…"),
-            tr("Thinking through what could work on your stream."),
-            "creation-interpreting",
-        ),
-        JobStage::Accepting => waiting_card(
-            p,
-            tr("Writing the acceptance tests…"),
-            tr("Every approved sentence gets a scenario the build must pass."),
-            "creation-accepting",
-        ),
-        JobStage::Building | JobStage::Verifying => waiting_card(
-            p,
-            if job.stage == JobStage::Verifying {
-                tr("Checking the build…")
-            } else {
-                tr("Building your goof…")
-            },
-            tr("The builder works on a private copy; your goof changes when it passes."),
-            "creation-building",
-        ),
-        JobStage::Blocked => outcome_card(state, p, job),
-        JobStage::Answered => answer(p, job).child(row().child(home(p))),
-        JobStage::Done => delivered_card(state, p, job),
-        JobStage::Failed => failed_card(state, p, job),
-        JobStage::Interrupted => interrupted_card(state, p, job),
-        JobStage::Cancelled => {
-            titled_card(p, tr("Cancelled"), Some(tr("Nothing was changed."))).child(home(p))
-        }
-        JobStage::Brainstorming | JobStage::AwaitingContract => contract_card(state, p, job),
-    };
-    out.child(detail)
+        )
 }
 
 fn home(p: &Pal) -> El {
@@ -292,17 +322,6 @@ fn installed<'a>(state: &'a Ui, job: &CreationRow) -> Option<&'a GoofRow> {
         .goofs
         .iter()
         .find(|g| Some(&g.id) == job.goof_id.as_ref())
-}
-fn waiting_card(pal: &Pal, title: &str, hint: &str, key: impl Into<String>) -> El {
-    titled_card(pal, title, Some(hint)).child(
-        row()
-            .w_full()
-            .min_w(0.0)
-            .gap(8.0)
-            .items_center()
-            .child(waiting_dots(pal, key))
-            .child(text(tr("Working…")).font(UI_SMALL).color(pal.text_muted)),
-    )
 }
 
 pub(super) fn answer(pal: &Pal, job: &CreationRow) -> El {
@@ -319,7 +338,7 @@ pub(super) fn answer(pal: &Pal, job: &CreationRow) -> El {
 
 pub(super) fn previous_delivery_hint(goof: Option<&GoofRow>) -> &'static str {
     match goof {
-        None => tr("This goof is no longer installed. Here’s the plan you approved."),
+        None => tr("This goof is no longer installed."),
         Some(g) if g.stale => {
             tr("The installed files have changed. Check them in Studio before running the goof.")
         }
@@ -329,7 +348,7 @@ pub(super) fn previous_delivery_hint(goof: Option<&GoofRow>) -> &'static str {
     }
 }
 
-fn delivered_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
+fn delivery(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let goof = installed(state, job);
     let current = goof.is_some_and(|g| job.matches_installation(g));
     let hint = if !current {
@@ -347,7 +366,17 @@ fn delivered_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     } else {
         tr("Earlier delivery")
     };
-    let mut out = titled_card(pal, title, Some(&hint));
+    let out = col()
+        .key("workbench-delivery")
+        .w_full()
+        .min_w(0.)
+        .gap(9.)
+        .child(status_dot(
+            pal,
+            title,
+            if current { Tone::Success } else { Tone::Muted },
+        ))
+        .child(body(hint, pal.text_muted).w_full().wrap());
     let mut links = actions();
     if let Some(goof) = goof {
         let goof_id = goof.id.clone();
@@ -356,35 +385,11 @@ fn delivered_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         } else {
             tr("Open current goof")
         };
-        links = links.child(button(pal, label).on_press(move |s: &mut Ui| s.open_goof(&goof_id)));
+        links = links.child(
+            surface::primary(pal, label, true).on_press(move |s: &mut Ui| s.open_goof(&goof_id)),
+        );
     }
-    out = out.child(links.child(home(pal))).child(divider(pal));
-    if let Some(visual) = job.viewer_overlay {
-        out = if visual {
-            out.child(row().child(badge(pal, tr("Viewer overlay"), Tone::Info)))
-        } else {
-            out.child(prose(pal, tr("Viewers won’t see an overlay.")))
-        };
-    }
-    for outward in [false, true] {
-        let mut items = job
-            .active_items()
-            .filter(|item| item.outward == outward)
-            .peekable();
-        if items.peek().is_none() {
-            continue;
-        }
-        let title = if outward {
-            tr("Requires permission for live use")
-        } else {
-            tr("What happens")
-        };
-        out = out.child(text(title).font(H3).color(pal.text).w_full().wrap());
-        for item in items {
-            out = out.child(prose(pal, &item.text));
-        }
-    }
-    out
+    out.child(links.child(home(pal)))
 }
 
 pub fn outcome_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
@@ -596,13 +601,13 @@ fn change_marker(job: &CreationRow, id: &str) -> Option<&'static str> {
     }
 }
 
-pub(super) fn job_titles(job: &CreationRow) -> (&'static str, &'static str) {
+pub(super) fn job_kind(job: &CreationRow) -> &'static str {
     if job.stage == JobStage::Answered {
-        (tr("Question"), tr("Question"))
+        tr("Question")
     } else if job.mode == "revise" {
-        (tr("Change"), tr("Updating your goof"))
+        tr("Change")
     } else {
-        (tr("Create"), tr("Creating your goof"))
+        tr("Create")
     }
 }
 

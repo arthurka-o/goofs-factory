@@ -102,7 +102,49 @@ export async function caseBrainstormRetry() {
   }
 }
 
+async function caseVoiceSource() {
+  const profile = tempDir("goofs-e2e-voice-source-");
+  const description = "When chat scores, have a guy say goal out loud.";
+  const reply = "How should the announcer say “goal”?";
+  const choices = ["Use text-to-speech (TTS)", "Play my own recording", "Play an AI voice clip I generate elsewhere and import"];
+  const items = [{ text: "When chat scores, play the streamer's recording of a man saying “goal”.", outward: true }];
+  const desktop = await startDesktop({ profile, env: writeScripts(profile, {
+    interpret: [
+      { outcome: "brainstorm", reply, choices, expectPrompt: [description] },
+      { outcome: "contract", items, expectPrompt: [reply, choices[1]] },
+    ],
+  }) });
+  try {
+    await desktop.rpc("ui.start");
+    await desktop.rpc("ui.resize", { width: 681, height: 800 });
+    await desktop.rpc("ui.setInput", { key: "dashboard.prompt", value: description });
+    const click = target => desktop.rpc("ui.click", { target });
+    await click("key:dashboard-build");
+    const view = await waitFor(async () => {
+      const s = await desktop.rpc("ui.snapshot", { waitMs: 80 });
+      return s.texts.includes(reply) && s;
+    }, { label: "voice source question" });
+    const radios = view.elements.filter(e => e.role === "radio");
+    assertEqual(radios.map(r => r.name), [...choices, "Something else"], "three sources and a custom answer");
+    const notes = view.elements.filter(e => e.text === "Recommended");
+    assert(notes.length === 1 && notes[0].path.startsWith(radios[0].path + "/") &&
+      view.elements.some(e => e.name === "Send answer" && e.disabled), "one ranked suggestion leaves the decision open");
+    await click("key:" + radios[1].key);
+    await click("role:button:Send answer");
+    const job = await waitFor(async () => {
+      const s = await desktop.rpc("ui.snapshot", { waitMs: 80 });
+      return s.texts.includes(items[0].text) && s.creation.find(j => j.stage === "awaiting_contract");
+    }, { label: "the recording choice reaches review" });
+    const saved = await desktop.rpc("creation.get", { jobId: job.id });
+    assert(saved.result.review.at(-1).text === choices[1] && !saved.contract.approvedAt,
+      "the answer is saved verbatim, separate from approval");
+  } finally {
+    await desktop.close();
+  }
+}
+
 export default async function run() {
+  await caseVoiceSource();
   await caseBrainstormRetry();
   const profile = tempDir("goofs-e2e-creation-brainstorm-");
   const env = writeScripts(profile, {
@@ -212,6 +254,7 @@ export default async function run() {
     await desktop.rpc("settings.set", { key: "ui.language", value: "ru" });
     const translated = await waitUi(s => s.texts.includes("Черновик плана") && s.texts.includes("Ваш ответ: " + custom),
       "changing language preserves the pending answer");
+    assertEqual(translated.texts.filter(t => t === "Рекомендуем").length, 1, "one localized recommendation survives choosing another option");
     assert(translated.elements.some(e => e.role === "radio" && e.name === "Другой вариант") &&
       hasButton(translated, "Отправить ответ") && !hasButton(translated, "Одобрить и собрать"),
       "Russian choices still require explicit submission");

@@ -133,8 +133,69 @@ fn contract(mut rules: El, p: &Pal, l: Metrics, job: &CreationRow) -> El {
     rules
 }
 
-pub(super) fn sheet(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> El {
-    let asking = question(job);
+pub(super) fn approved(p: &Pal, job: &CreationRow, l: Metrics) -> El {
+    let rules = col().w_full().min_w(0.).gap(12.);
+    let mut rules = contract(rules, p, l, job);
+    if let Some(visible) = job.viewer_overlay {
+        rules = rules.child(overlay(p, l, visible));
+    }
+    rules
+}
+
+fn overlay(p: &Pal, l: Metrics, visible: bool) -> El {
+    line(
+        p,
+        l,
+        Line::Overlay(visible),
+        if visible {
+            tr("Viewer overlay")
+        } else {
+            tr("Viewers won’t see an overlay.")
+        },
+    )
+}
+
+pub(super) fn proposal(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> El {
+    let label = tr("Review the plan");
+    let title = plan_name(job).unwrap_or(label);
+    let mut plan = col()
+        .w_full()
+        .min_w(0.)
+        .gap(14.)
+        .key("workbench-plan")
+        .role("region")
+        .label(label)
+        .children((title != label).then(|| small(label, p.text_muted)))
+        .child(surface::subheading(p, title).key("workbench-plan-title"))
+        .child(approved(p, job, l));
+    if job.mode == "revise" {
+        plan = plan.child(
+            small(
+                tr("This replaces the Library version after checks pass."),
+                p.text_muted,
+            )
+            .w_full()
+            .wrap(),
+        );
+    }
+    let mut buttons = actions().gap(18.);
+    if workbench::can_approve(state, &job.id) {
+        let id = job.id.clone();
+        let label = if job.mode == "revise" {
+            tr("Approve change")
+        } else {
+            tr("Approve & build")
+        };
+        buttons = buttons.child(
+            primary(p, label, true, l.compact)
+                .key(format!("creation-approve:{id}"))
+                .on_press(move |s: &mut Ui| s.creation_approve(&id)),
+        );
+    }
+    plan.child(buttons.child(cancel(state, p, job)))
+}
+
+pub(super) fn draft_sheet(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> El {
     let brainstorm = job.stage == JobStage::Brainstorming;
     let pad = l.size(29., 22., 18.);
     let n = l.size(26., 23., 22.);
@@ -151,11 +212,7 @@ pub(super) fn sheet(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> El {
             }
         })
     };
-    let label = if asking {
-        tr("Draft plan")
-    } else {
-        tr("Review the plan")
-    };
+    let label = tr("Draft plan");
     let mut body = col()
         .w_full()
         .min_w(0.)
@@ -194,44 +251,42 @@ pub(super) fn sheet(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> El {
     } else {
         contract(rules, p, l, job)
     };
-    if asking {
-        let answer = state.input(&workbench::feedback_key(&job.id)).text.trim();
-        rules = rules.child(if state.workbench.sending(job) {
-            line(p, l, Line::Waiting, tr("Updating the plan…"))
-        } else if answer.is_empty() {
-            line(p, l, Line::Waiting, tr("Waiting for your answer"))
-        } else {
-            line(
-                p,
-                l,
-                Line::Rule(Glyph::Edit),
-                &message("Your answer: {answer}", &[&answer]),
-            )
-        });
-        if !brainstorm
-            && answer.is_empty()
-            && !state.workbench.sending(job)
-            && crate::creation::service::ambiguous_reply(&job.result)
-        {
-            let job_id = job.id.clone();
-            let updated_at = job.updated_at;
-            let key = format!("creation-feedback:{job_id}");
-            rules = rules.child(
-                surface::link(p, tr("Keep the current plan"))
-                    .key(format!("keep-plan:{job_id}"))
-                    .disabled(state.is_pending(&key))
-                    .on_press(move |s: &mut Ui| {
-                        workbench::pin(s, &job_id);
-                        s.dispatch(
-                            key.clone(),
-                            crate::rune_ui::Command::KeepReviewedPlan {
-                                job_id: job_id.clone(),
-                                updated_at,
-                            },
-                        );
-                    }),
-            );
-        }
+    let answer = state.input(&workbench::feedback_key(&job.id)).text.trim();
+    rules = rules.child(if state.workbench.sending(job) {
+        line(p, l, Line::Waiting, tr("Updating the plan…"))
+    } else if answer.is_empty() {
+        line(p, l, Line::Waiting, tr("Waiting for your answer"))
+    } else {
+        line(
+            p,
+            l,
+            Line::Rule(Glyph::Edit),
+            &message("Your answer: {answer}", &[&answer]),
+        )
+    });
+    if !brainstorm
+        && answer.is_empty()
+        && !state.workbench.sending(job)
+        && crate::creation::service::ambiguous_reply(&job.result)
+    {
+        let job_id = job.id.clone();
+        let updated_at = job.updated_at;
+        let key = format!("creation-feedback:{job_id}");
+        rules = rules.child(
+            surface::link(p, tr("Keep the current plan"))
+                .key(format!("keep-plan:{job_id}"))
+                .disabled(state.is_pending(&key))
+                .on_press(move |s: &mut Ui| {
+                    workbench::pin(s, &job_id);
+                    s.dispatch(
+                        key.clone(),
+                        crate::rune_ui::Command::KeepReviewedPlan {
+                            job_id: job_id.clone(),
+                            updated_at,
+                        },
+                    );
+                }),
+        );
     }
     body = body.child(rules);
     let overlay = if brainstorm {
@@ -240,20 +295,13 @@ pub(super) fn sheet(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> El {
         job.viewer_overlay
     };
     if let Some(visible) = overlay {
-        let text = if visible {
-            tr(
-                "This goof adds an overlay for viewers. After starting it, choose an OBS source in Studio or position it manually.",
-            )
-        } else {
-            tr("Viewers won’t see an overlay.")
-        };
         body = body
             .child(el().h(if l.small { 19. } else { 24. }))
             .child(surface::rule(p))
             .child(el().h(if l.small { 16. } else { 20. }))
-            .child(line(p, l, Line::Overlay(visible), text));
+            .child(self::overlay(p, l, visible));
     }
-    let mut card = col()
+    col()
         .w_full()
         .min_w(0.)
         .padding(1.)
@@ -263,73 +311,5 @@ pub(super) fn sheet(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> El {
         .key("workbench-plan")
         .role("region")
         .label(label)
-        .child(body);
-    if !asking {
-        card = card
-            .child(surface::rule(p))
-            .child(footer(state, p, job, l, pad));
-    }
-    card
-}
-
-fn footer(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, pad: f32) -> El {
-    let id = job.id.clone();
-    let revision = job.mode == "revise";
-    let size = if l.small { 13. } else { 13.5 };
-    let hint = if revision {
-        tr(
-            "If checks pass, the new version replaces the one in your Library. You decide when to run it.",
-        )
-    } else {
-        tr(
-            "If checks pass, the goof goes into your Library. You decide what it can access and when it runs.",
-        )
-    };
-    let mut controls = actions().child(cancel(state, p, job)).child(el().grow(1.));
-    if workbench::can_approve(state, &id) {
-        let label = if revision {
-            tr("Approve change")
-        } else {
-            tr("Approve & build")
-        };
-        controls = controls.child(
-            primary(p, label, true, l.compact)
-                .min_w(if l.compact { 0. } else { 140. })
-                .key(format!("creation-approve:{id}"))
-                .on_press(move |s: &mut Ui| s.creation_approve(&id)),
-        );
-    } else {
-        let status = if state.workbench.sending(job)
-            || state
-                .input(&workbench::feedback_key(&id))
-                .text
-                .trim()
-                .is_empty()
-        {
-            tr("Working…")
-        } else {
-            tr("Update or discard your edit first")
-        };
-        controls = controls.child(
-            txt(status, 12.5, 450., 18., -0.168, p.text_muted)
-                .min_w(0.)
-                .shrink()
-                .wrap(),
-        );
-    }
-    col()
-        .w_full()
-        .min_w(0.)
-        .px(pad)
-        .pt(l.size(21., 22., 18.))
-        .pb(l.size(23., 22., 18.))
-        .fill(p.layer1.mix(p.bg_base, 0.42))
-        .corners([0., 0., 11., 11.])
-        .gap(if l.small { 16. } else { 23. })
-        .child(
-            txt(hint, size, 450., size * 1.55, -0.168, p.text_muted)
-                .w_full()
-                .wrap(),
-        )
-        .child(controls)
+        .child(body)
 }

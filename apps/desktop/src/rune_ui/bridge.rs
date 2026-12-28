@@ -1537,9 +1537,8 @@ impl Worker {
     fn creation_narrow(&mut self, job_id: &str) -> Vec<Notice> {
         match self.state.services().creation.choose_narrow(job_id) {
             Ok(_) => {
-                let notice = Notice::info("Using the narrower request", job_id.to_string());
                 self.invalidate();
-                vec![notice]
+                Vec::new()
             }
             Err(error) => vec![Notice::detailed_error(Op::NarrowContract, error)],
         }

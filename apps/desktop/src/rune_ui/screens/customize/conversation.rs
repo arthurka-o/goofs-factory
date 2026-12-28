@@ -31,6 +31,18 @@ pub(in crate::rune_ui::screens) fn conversation(p: &Pal, job: &CreationRow) -> E
                 .child(body(text, p.text).w_full().wrap()),
         );
     }
+    if job.stage == JobStage::Done {
+        let mut plan = col()
+            .w_full()
+            .min_w(0.)
+            .gap(10.)
+            .child(surface::rule(p))
+            .child(surface::subheading(p, tr("Approved plan")));
+        if let Some(version) = job.result_text("version") {
+            plan = plan.child(small(version, p.text_muted));
+        }
+        out = out.child(plan.child(plan::approved(p, job, Metrics::embedded())));
+    }
     out
 }
 
@@ -40,6 +52,32 @@ fn author(factory: bool) -> &'static str {
     } else {
         tr("You")
     }
+}
+
+fn paragraph(p: &Pal, l: Metrics, text: &str) -> El {
+    let n = l.size(15., 14., 14.);
+    txt(
+        text,
+        n,
+        450.,
+        n * 1.55,
+        -0.014 * n,
+        p.text.mix(p.text_muted, 0.27),
+    )
+    .w_full()
+    .min_w(0.)
+    .wrap()
+}
+
+pub(super) fn exchange(p: &Pal, l: Metrics, prompt: &str, response: El) -> El {
+    col()
+        .w_full()
+        .min_w(0.)
+        .gap(if l.short { 18. } else { 27. })
+        .role("region")
+        .label(tr("Conversation"))
+        .child(turn(p, l, false, paragraph(p, l, prompt), false))
+        .child(turn(p, l, true, response, false))
 }
 
 fn turn(p: &Pal, l: Metrics, factory: bool, content: El, asking: bool) -> El {
@@ -105,18 +143,16 @@ pub(super) fn thread(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, embedde
         if (index == 0 && embedded) || (index > 0 && index + 2 < turns.len() && !embedded) {
             continue;
         }
-        let para = txt(
-            text,
-            n,
-            450.,
-            n * 1.55,
-            -0.014 * n,
-            p.text.mix(p.text_muted, 0.27),
-        )
-        .w_full()
-        .min_w(0.)
-        .wrap();
-        messages = messages.child(turn(p, l, factory, para, false));
+        let mut content = paragraph(p, l, text);
+        if !asking && factory && index + 1 == turns.len() {
+            content = col()
+                .min_w(0.)
+                .w_full()
+                .gap(16.)
+                .child(content)
+                .child(plan::proposal(state, p, job, l));
+        }
+        messages = messages.child(turn(p, l, factory, content, false));
     }
     let choices = job.result["review"]
         .as_array()
@@ -148,51 +184,22 @@ pub(super) fn thread(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, embedde
         }
         messages = messages.child(turn(p, l, true, content, true));
     }
+    if !asking && !turns.last().is_some_and(|(factory, _)| *factory) {
+        messages = messages.child(turn(p, l, true, plan::proposal(state, p, job, l), false));
+    }
     thread = thread.child(messages);
     let mut reply = col()
         .w_full()
         .min_w(0.)
         .pl(if l.stacked { 0. } else { l.indent() });
-    if asking {
-        reply = reply.pt(if l.small {
-            19.
-        } else if l.short {
-            17.
-        } else {
-            23.
-        });
-    } else {
-        let mut labels = row()
-            .w_full()
-            .min_w(0.)
-            .items_center()
-            .flex_wrap()
-            .gap(4.)
-            .child(
-                txt(tr("Ask for a change"), 14., 560., 21., -0.168, p.text)
-                    .min_w(0.)
-                    .wrap(),
-            );
-        if !embedded {
-            labels = labels
-                .child(el().grow(1.))
-                .child(workbench::conversation_button(p, &job.id));
-        }
-        reply = reply
-            .pt(if l.short { 22. } else { 30. })
-            .child(surface::rule(p))
-            .child(el().h(if l.small {
-                14.
-            } else if l.short {
-                16.
-            } else {
-                22.
-            }))
-            .child(labels)
-            .child(el().h(10.));
-    }
-    reply = reply.child(editor(state, p, job, l, !choices.is_empty()));
-    if asking && turns.len() > 1 && !embedded {
+    reply = reply.pt(if l.short { 17. } else { 23. }).child(editor(
+        state,
+        p,
+        job,
+        l,
+        !choices.is_empty(),
+    ));
+    if turns.len() > 1 && !embedded {
         reply = reply.child(
             row()
                 .pt(12.)
@@ -252,7 +259,7 @@ fn radios(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: &[&str]) 
         } else {
             i.to_string()
         };
-        let item = row()
+        let mut item = row()
             .w_full()
             .min_w(0.)
             .gap(12.)
@@ -268,24 +275,30 @@ fn radios(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: &[&str]) 
             .disabled(
                 state.workbench.sending(job) || state.is_pending(&format!("creation-cancel:{id}")),
             )
-            .child(radio)
-            .child(
-                txt(
-                    text,
-                    14.,
-                    if selected { 525. } else { 465. },
-                    21.,
-                    -0.168,
-                    if selected {
-                        p.text
-                    } else {
-                        p.text.mix(p.text_muted, 0.58)
-                    },
-                )
-                .grow(1.)
-                .min_w(0.)
-                .wrap(),
+            .child(radio);
+        let mut caption = col().grow(1.).min_w(0.).gap(2.).child(
+            txt(
+                text,
+                14.,
+                if selected { 525. } else { 465. },
+                21.,
+                -0.168,
+                if selected {
+                    p.text
+                } else {
+                    p.text.mix(p.text_muted, 0.58)
+                },
             )
+            .w_full()
+            .wrap(),
+        );
+        if i == 0 {
+            let note = tr("Recommended");
+            item = item.description(note);
+            caption = caption.child(small(note, p.text_accent).w_full().wrap().a11y_hidden());
+        }
+        let item = item
+            .child(caption)
             .on_press(move |s: &mut Ui, tx: &mut Tx| {
                 tx.instant();
                 workbench::choose(s, &id, i, &preset, custom);
@@ -332,7 +345,7 @@ fn editor(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: bool) -> 
     let area = styled_area(
         edit,
         TextStyle::new(n, 450.).lh(n * 1.5).tracking(-0.168),
-        if asking { 72. } else { 26. + 4.5 * n },
+        if asking { 72. } else { 26. + 3. * n },
     )
     .key(key.clone())
     .w_full()

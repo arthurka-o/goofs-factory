@@ -274,11 +274,7 @@ pub fn view(state: &Ui, p: &Pal, l: Layout) -> El {
         );
     }
     if let Some(title) = &state.creating_title {
-        return page.child(
-            scroll
-                .child(surface::subheading(p, title))
-                .child(body(tr("Understanding your request…"), p.text_muted)),
-        );
+        return page.child(customize::starting(p, l, title));
     }
     let Some(job) = selected(state) else {
         return page.child(
@@ -293,26 +289,7 @@ pub fn view(state: &Ui, p: &Pal, l: Layout) -> El {
             ),
         );
     };
-    if matches!(
-        job.stage,
-        JobStage::Brainstorming | JobStage::AwaitingContract
-    ) {
-        return page.child(customize::review(state, p, job, l));
-    }
-    page.child(
-        scroll
-            .key(format!(
-                "workbench-detail:{}:{}",
-                job.id,
-                job.stage.as_str()
-            ))
-            .child(
-                customize::detail(state, p, job)
-                    .w_full()
-                    .max_w(760.)
-                    .min_w(0.),
-            ),
-    )
+    page.child(customize::detail(state, p, job, l))
 }
 
 pub(super) fn conversation_button(p: &Pal, id: &str) -> El {
@@ -405,7 +382,7 @@ fn history_list(state: &Ui, p: &Pal) -> El {
             &title
         };
         let id = job.id.clone();
-        let (mode, _) = customize::job_titles(job);
+        let mode = customize::job_kind(job);
         let detail = match job.result_text("version") {
             Some(version) if job.stage == JobStage::Done => format!("{mode} · {version}"),
             _ => mode.to_string(),
