@@ -77,6 +77,7 @@ pub struct BootInfo {
     pub local_voices: BTreeMap<String, String>,
 }
 
+#[cfg(feature = "rune-ui")]
 impl BootInfo {
     fn studio_values(&self) -> Value {
         let mut values = self.controls.clone();
