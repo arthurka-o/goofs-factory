@@ -394,7 +394,6 @@
   "The current overlay capability of the instance stops working; update its browser sources.": "Старый ключ оверлея перестанет работать. Обновите браузерные источники этого экземпляра.",
   "Every existing overlay pairing stops working; pair each instance again.": "Все подключения оверлеев перестанут работать. Подключите каждый экземпляр заново.",
   "Describe what should be different; nothing changes until you approve it.": "Опишите, что хотите изменить. Изменения вступят в силу после вашего одобрения.",
-  "invalid: {}": "ошибка: {}",
   "Check the installed goof before running it.": "Перед запуском проверьте установленный гуф.",
   "Choose a mono or stereo MP3 or 16-bit PCM WAV that fits in 8 MiB after decoding.": "Выберите моно- или стереофайл MP3 либо 16-битный PCM WAV. После декодирования размер не должен превышать 8 МиБ.",
   "Choose a readable file up to 8 MiB.": "Выберите доступный для чтения файл размером до 8 МиБ.",

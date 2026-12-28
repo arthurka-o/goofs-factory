@@ -456,6 +456,10 @@ export default async function run() {
     await clickWait("role:button:Home", s => s.screen === "Dashboard", "leave Settings");
     const settings = await key("cmd+,");
     assert(settings.screen === "Settings" && settings.settingsPage === "General", "mod+, opens Settings");
+    assert(settings.texts.filter(t => t === "Profile").length === 1 && settings.texts.filter(t => t === "Server").length === 1,
+      "the workspace lists profile and server details once");
+    assert(!settings.texts.includes("Current scene") && !settings.texts.includes("Recording"),
+      "disconnected OBS does not report unknown activity as off");
     const connections = await clickWait("key:integrations-toggle", s => dialog(s, "Connections"), "Settings shows connections");
     await guardDialog(connections, "Connections");
     await clickWait("role:button:Twitch settings", s => s.settingsPage === "Twitch" && !dialog(s, "Connections") &&
@@ -487,6 +491,18 @@ export default async function run() {
       await desktop.rpc("ui.click", { target: "key:settings.search" });
       return desktop.rpc("ui.setInput", { key: "settings.search", value });
     };
+    await openSettings("Shortcuts");
+    const shortcut = "ui.shortcut.newGoof";
+    const shortcutSaved = s => !s.elements.some(e => e.key === "save-" + shortcut);
+    assert(shortcutSaved(settings), "saved shortcuts have no redundant save buttons");
+    for (const value of ["mod+j", "mod+n"]) {
+      const edited = await desktop.rpc("ui.setInput", { key: shortcut, value });
+      assert(!shortcutSaved(edited), "editing a shortcut exposes its save action");
+      await clickWait("key:save-" + shortcut, shortcutSaved, "saved shortcut matches the profile");
+      const home = await key(value === "mod+n" ? "cmd+n" : "cmd+j");
+      assert(home.screen === "Dashboard", "the saved shortcut opens the Home composer");
+      await openSettings("Shortcuts");
+    }
     const matches = await search("OBS address");
     assert(button(matches, "OBS: Address") && !button(matches, "OBS: Password"), "search matches section and control together");
     await key("Enter");
@@ -564,7 +580,7 @@ export default async function run() {
     assert(aiText.includes("No local API key is needed"), "Managed AI service requires no local API key");
     assert(!aiText.includes("No MiniMax API key is stored yet"), "Managed AI service does not use local key readiness");
     assert(!aiPage.elements.some((element) => element.role === "button" && element.name === "Save key"), "Managed AI service hides the local key form");
-    assert(aiText.includes("Sign in to your server account below to use the managed gateway"), "Managed AI readiness follows the local gateway account session");
+    assert(aiText.includes("Sign in below to use managed AI."), "Managed AI readiness follows the local gateway account session");
     assert(aiPage.elements.some((element) => element.role === "button" && element.name === "Sign in") && aiPage.elements.some((element) => element.role === "button" && element.name === "Sign out"), "Managed AI service exposes server account actions");
     await desktop.rpc("ui.click", { target: "testid:llm-mode-byok" });
     const directPage = await waitSnapshot((snap) => snap.settingsPage === "AI service" && snap.texts.includes("No MiniMax API key is stored yet"), "AI service switches to direct MiniMax key");

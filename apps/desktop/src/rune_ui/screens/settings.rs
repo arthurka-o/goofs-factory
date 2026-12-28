@@ -142,10 +142,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout, feedback_in_settings: bool) -
                     && server.connected
                     && !server.account_id.is_empty()
                 {
-                    general = general
-                        .child(diagnostics_card(state, pal).key(
-                            search.target("Crash and error reports", "telemetry diagnostics"),
-                        ));
+                    general = general.child(diagnostics_card(state, pal, &mut search));
                 }
                 general
             }
@@ -225,11 +222,7 @@ fn version_row(pal: &Pal, version: &str) -> El {
 
 fn general_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
     let profile = &state.snapshot.profile;
-    let mut out = titled_card(
-        pal,
-        tr("General"),
-        Some(tr("The running app, profile and local service")),
-    );
+    let mut out = titled_card(pal, tr("General"), None);
     let mut choices = row().gap(4.).flex_wrap();
     for language in Language::ALL {
         let selected = profile.language == language;
@@ -259,138 +252,124 @@ fn general_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
     out = out.child(
         version_row(pal, &profile.version).key(search.target("Version", "what’s new changelog")),
     );
-    out = out.child(key_value(pal, tr("Profile"), &profile.root));
-    out = out.child(key_value(pal, tr("Server"), &profile.url));
-    out = out.child(key_value(
-        pal,
-        tr("Mode"),
-        if profile.test_mode {
-            tr("test")
-        } else if profile.live {
-            tr("live")
-        } else {
-            tr("offline")
-        },
-    ));
     out
 }
 
-fn diagnostics_card(state: &Ui, pal: &Pal) -> El {
+fn diagnostics_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
     let account = &state.snapshot.integrations.server.account_id;
     let selected = crate::telemetry::enabled(account);
     let mut choices = row().gap(4.);
     for (enabled, label) in [(false, tr("Off")), (true, tr("On"))] {
         let account = account.clone();
-        choices = choices.child(choice_chip(pal, label, selected == enabled).on_press(
-            move |s: &mut Ui| {
-                if selected != enabled {
-                    s.dispatch(
-                        "telemetry",
-                        Command::SetTelemetry {
-                            account: account.clone(),
-                            enabled,
-                        },
-                    );
-                }
-            },
-        ));
+        let mut chip = choice_chip(pal, label, selected == enabled);
+        if selected == enabled {
+            chip = chip.key(search.target("Crash and error reports", "telemetry diagnostics"));
+        }
+        choices = choices.child(chip.on_press(move |s: &mut Ui| {
+            if selected != enabled {
+                s.dispatch(
+                    "telemetry",
+                    Command::SetTelemetry {
+                        account: account.clone(),
+                        enabled,
+                    },
+                );
+            }
+        }));
     }
-    titled_card(
-        pal,
-        tr("Crash and error reports"),
-        Some(tr("Automatically share the app version, OS, recent screens and actions, and the type and cause of failures. Reports exclude private messages, file paths and screenshots.")),
-    )
-    .child(text(tr("Crash reports are sent the next time you sign in after restarting. Turning this off clears pending reports.")).font(UI_SMALL).color(pal.text_muted).w_full().wrap())
-    .child(choices)
+    col().w_full().min_w(0.).gap(5.)
+        .child(row().w_full().gap(8.).flex_wrap().items_center()
+            .child(text(tr("Crash and error reports")).font(UI).color(pal.text).min_w(0.).wrap())
+            .child(el().grow(1.)).child(choices))
+        .child(surface::small(tr("Reports include app and OS versions, recent screens and actions, and failure details. They exclude messages, paths and screenshots."),pal.text_muted).w_full().wrap())
+        .child(surface::small(tr("Crashes are sent at next sign-in after restart. Turning this off clears queued reports."),pal.text_muted).w_full().wrap())
 }
 
 fn appearance_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
-    let mut out = titled_card(pal, tr("Appearance"), None);
-    out =
-        out.child(
-            row()
-                .w_full()
-                .min_w(0.0)
-                .gap(8.0)
-                .items_center()
-                .flex_wrap()
-                .child(text(tr("Theme")).font(UI).color(pal.text))
-                .child(el().grow(1.0))
-                .child(
-                    row()
-                        .gap(4.0)
-                        .flex_wrap()
-                        .child(theme_chip(state, pal, "dark").key(
-                            search.target("Theme", "dark light system тёмная светлая системная"),
-                        ))
-                        .child(theme_chip(state, pal, "light"))
-                        .child(theme_chip(state, pal, "system")),
-                ),
-        );
-    out
+    let mut themes = row().gap(4.).flex_wrap();
+    for (value, label) in [("dark", "Dark"), ("light", "Light"), ("system", "System")] {
+        let selected = state.snapshot.profile.theme == value;
+        let mut chip = choice_chip(pal, tr(label), selected);
+        if selected {
+            chip = chip.key(search.target("Theme", "dark light system тёмная светлая системная"));
+        }
+        themes = themes.child(chip.on_press(move |s: &mut Ui| s.set_theme(value)));
+    }
+    titled_card(pal, tr("Appearance"), None).child(
+        row()
+            .w_full()
+            .min_w(0.)
+            .gap(8.)
+            .items_center()
+            .flex_wrap()
+            .child(text(tr("Theme")).font(UI).color(pal.text))
+            .child(el().grow(1.))
+            .child(themes),
+    )
 }
 
 fn shortcuts_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
-    let mut out = titled_card(
-        pal,
-        tr("Shortcuts"),
-        Some(tr(
-            "mod is Ctrl on Linux and Windows, Cmd on macOS; separate alternatives with commas",
-        )),
-    );
+    let mut out = titled_card(pal, tr("Shortcuts"), None);
     for item in &state.snapshot.profile.shortcuts {
         let key = item.key.clone();
-        let input_key = item.key.clone();
-        let placeholder = if item.valid {
-            item.default_value.clone()
-        } else {
-            message("invalid: {}", &[&item.value])
-        };
-        out = out.child(
-            row()
-                .w_full()
-                .min_w(0.0)
-                .gap(8.0)
-                .items_center()
-                .flex_wrap()
-                .child(text(tr(&item.label)).font(UI).color(pal.text).w(120.0))
-                .child(
-                    field(pal, state.input(&input_key), &placeholder)
-                        .grow(1.0)
-                        .min_w(120.0)
-                        .max_w(180.0)
-                        .key(search.target(&item.label, "keyboard shortcut"))
-                        .label(tr(&item.label))
-                        .on_edit(move |s: &mut Ui| s.input_mut(&input_key)),
+        let input_key = key.clone();
+        let edit = state.input(&key);
+        let dirty = edit.text != item.value;
+        let mut line = row()
+            .w_full()
+            .min_w(0.)
+            .gap(8.)
+            .items_center()
+            .flex_wrap()
+            .child(
+                text(tr(&item.label))
+                    .font(UI)
+                    .color(pal.text)
+                    .min_w(0.)
+                    .wrap(),
+            )
+            .child(el().grow(1.));
+        if !item.valid {
+            line = line.child(
+                surface::small(
+                    message("Using default: {}", &[&item.display]),
+                    pal.warning_fg,
                 )
-                .child(neutral_button(pal, tr("Save")).on_press(move |s: &mut Ui| {
-                    let value = s.input_text(&key);
-                    s.send(Command::SetSetting {
-                        key: key.clone(),
-                        value,
-                    });
-                }))
-                .child(el().grow(1.0))
-                .child(
-                    text(item.display.clone())
-                        .font(UI_SMALL)
-                        .color(pal.text_muted)
-                        .truncate(),
-                ),
-        );
+                .min_w(0.)
+                .wrap(),
+            );
+        }
+        let input = field(pal, edit, &item.default_value)
+            .w(154.)
+            .min_w(0.)
+            .key(search.target(&item.label, "keyboard shortcut"))
+            .label(tr(&item.label))
+            .description(item.display.clone())
+            .on_edit(move |s: &mut Ui| s.input_mut(&input_key));
+        let mut controls = row().gap(8.).items_center().min_w(0.).child(input);
+        if dirty {
+            controls = controls.child(
+                neutral_button(pal, tr("Save"))
+                    .key(format!("save-{key}"))
+                    .on_press(move |s: &mut Ui| {
+                        let value = s.input_text(&key);
+                        s.send(Command::SetSetting {
+                            key: key.clone(),
+                            value,
+                        });
+                    }),
+            );
+        }
+        out = out.child(line.child(controls));
     }
-    out
-}
-
-fn theme_chip(state: &Ui, pal: &Pal, value: &str) -> El {
-    let selected = state.snapshot.profile.theme == value;
-    let label = match value {
-        "dark" => "Dark",
-        "light" => "Light",
-        _ => "System",
-    };
-    let value = value.to_string();
-    choice_chip(pal, tr(label), selected).on_press(move |s: &mut Ui| s.set_theme(&value))
+    out.child(
+        surface::small(
+            tr("mod is Ctrl on Linux and Windows, Cmd on macOS; separate alternatives with commas"),
+            pal.text_muted,
+        )
+        .w_full()
+        .wrap(),
+    )
 }
 
 fn choice_chip(pal: &Pal, label: &str, selected: bool) -> El {
@@ -455,12 +434,9 @@ fn twitch_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
                 .on_edit(|s: &mut Ui| s.input_mut("twitch.identity")),
             ),
     );
-    let scopes = if twitch.scopes.is_empty() {
-        "—".to_string()
-    } else {
-        twitch.scopes.join(", ")
-    };
-    out = out.child(key_value(pal, tr("Scopes"), &scopes));
+    if !twitch.scopes.is_empty() {
+        out = out.child(key_value(pal, tr("Scopes"), &twitch.scopes.join(", ")));
+    }
     if let Some(code) = twitch.user_code.as_ref() {
         out = out.child(
             row()
@@ -539,14 +515,13 @@ fn llm_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
     let mut out = titled_card(
         pal,
         tr("AI service"),
-        Some(if managed {
-            tr("MiniMax DeepSeek-Flash through the managed gateway. No local API key is needed.")
-        } else {
-            tr("MiniMax DeepSeek-Flash with a direct MiniMax API key")
-        }),
+        managed.then(|| tr("No local API key is needed.")),
     );
-    out = out.child(key_value(pal, tr("Provider"), "MiniMax"));
-    out = out.child(key_value(pal, tr("Model"), &llm.model));
+    out = out.child(key_value(
+        pal,
+        tr("Model"),
+        &format!("MiniMax · {}", llm.model),
+    ));
     out =
         out.child(
             row()
@@ -594,7 +569,7 @@ fn llm_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
                     if server.connected {
                         tr("Managed gateway ready")
                     } else {
-                        tr("Sign in to your server account below to use the managed gateway")
+                        tr("Sign in below to use managed AI.")
                     },
                     if server.connected {
                         Tone::Success
@@ -670,13 +645,7 @@ fn llm_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
 fn server_account_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
     let server = &state.snapshot.integrations.server;
     let self_hosted = server.mode == crate::integrations::SERVER_MODE_SELF_HOSTED;
-    let mut out = titled_card(
-        pal,
-        tr("Server account"),
-        Some(tr(
-            "Sign in for Managed AI, managed TTS and the curated library",
-        )),
-    );
+    let mut out = titled_card(pal, tr("Server account"), None);
     out = out.child(
         row()
             .w_full()
@@ -835,7 +804,7 @@ fn library_sync_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
     let mut out = titled_card(
         pal,
         tr("Library sync"),
-        Some(tr("Signed curated artifacts cached from the server")),
+        Some(tr("Get the latest goofs from the library.")),
     );
     out = out.child(
         row().w_full().min_w(0.0).gap(8.0).flex_wrap().child(
@@ -847,11 +816,7 @@ fn library_sync_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
         ),
     );
     if state.snapshot.curated.is_empty() {
-        out = out.child(status_dot(
-            pal,
-            tr("No curated artifact is cached"),
-            Tone::Muted,
-        ));
+        out = out.child(status_dot(pal, tr("No goofs synced yet"), Tone::Muted));
         return out;
     }
     for item in &state.snapshot.curated {
@@ -1028,11 +993,7 @@ fn extensions_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
 
 fn service_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
     let service = &state.snapshot.integrations.service;
-    let mut out = titled_card(
-        pal,
-        tr("Local service"),
-        Some(tr("The loopback overlay server and its capabilities")),
-    );
+    let mut out = titled_card(pal, tr("Local service"), None);
     out = out.child(key_value(pal, "URL", &service.url));
     if service.re_pair_required {
         out = out.child(status_dot(
@@ -1195,7 +1156,7 @@ fn obs_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
                 crate::rune_ui::widgets::field(
                     pal,
                     state.input("obs.password"),
-                    tr("the password of the studio"),
+                    tr("OBS WebSocket password"),
                 )
                 .secure()
                 .test_id("secure-field")
@@ -1225,27 +1186,21 @@ fn obs_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
                     .child(write_mode_chip(state, pal, "live")),
             ),
     );
-    let scenes = if obs.scenes.is_empty() {
-        "—".to_string()
-    } else {
-        obs.scenes.join(", ")
-    };
-    out = out.child(key_value(pal, tr("Scenes"), &scenes));
-    out = out.child(key_value(
-        pal,
-        tr("Current scene"),
-        obs.current_scene.as_deref().unwrap_or("—"),
-    ));
-    out = out.child(key_value(
-        pal,
-        tr("Streaming"),
-        if obs.streaming { "yes" } else { "no" },
-    ));
-    out = out.child(key_value(
-        pal,
-        tr("Recording"),
-        if obs.recording { "yes" } else { "no" },
-    ));
+    if obs.online {
+        if !obs.scenes.is_empty() {
+            out = out.child(key_value(pal, tr("Scenes"), &obs.scenes.join(", ")));
+        }
+        if let Some(scene) = &obs.current_scene {
+            out = out.child(key_value(pal, tr("Current scene"), scene));
+        }
+        for (label, active) in [("Streaming", obs.streaming), ("Recording", obs.recording)] {
+            out = out.child(key_value(
+                pal,
+                tr(label),
+                if active { tr("Yes") } else { tr("No") },
+            ));
+        }
+    }
     for pending in &obs.pending {
         let allow_id = pending.id.clone();
         let deny_id = pending.id.clone();
@@ -1419,11 +1374,7 @@ fn tts_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
     let local = &integrations.tts_local;
     let mode = tts.mode.as_str();
     let setup = integrations.tts_setup;
-    let mut out = titled_card(
-        pal,
-        tr("Text to speech"),
-        Some(tr("The voice engine goofs use when they speak")),
-    );
+    let mut out = titled_card(pal, tr("Text to speech"), None);
     let status = match setup {
         Setup::ChooseEngine => tr("Choose a voice engine").to_string(),
         Setup::InstallVoice => tr("Local · no model installed").to_string(),
@@ -1445,24 +1396,10 @@ fn tts_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
             .min_w(0.0)
             .gap(8.0)
             .items_center()
-            .child(
-                col()
-                    .gap(2.0)
-                    .min_w(0.0)
-                    .shrink()
-                    .child(text(tr("Current engine")).font(UI_MED).color(pal.text))
-                    .child(
-                        text(tr(
-                            "Goofs ask the host to speak and the host uses this engine.",
-                        ))
-                        .w_full()
-                        .wrap()
-                        .font(UI_SMALL)
-                        .color(pal.text_muted),
-                    ),
-            )
-            .child(el().grow(1.0))
-            .child(status_dot(pal, &status, tone)),
+            .flex_wrap()
+            .child(text(tr("Current engine")).font(UI_MED).color(pal.text))
+            .child(el().grow(1.))
+            .child(status_dot(pal, &status, tone).min_w(0.).shrink()),
     );
     let mut modes = row().gap(4.0).flex_wrap().child(
         vendor_chip(pal, KEY_TTS_MODE, mode, "local", tr("Local"))
@@ -1492,7 +1429,6 @@ fn tts_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
         if let Some(active_id) = local.active_model.as_deref()
             && let Some(model) = local.catalog.iter().find(|model| model.id == active_id)
         {
-            out = out.child(key_value(pal, tr("Active model"), &model.name));
             out = out.child(key_value(pal, tr("License"), &model.license));
             out = out.child(key_value(pal, tr("Download"), &format_tts_download(model)));
             out = out.child(key_value(
@@ -1507,12 +1443,6 @@ fn tts_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
                 pal,
                 tr("Memory"),
                 &message("~{} MB RAM", &[&model.ram_mb]),
-            ));
-        } else {
-            out = out.child(status_dot(
-                pal,
-                tr("No local voice is installed yet. Install one from the catalog."),
-                Tone::Warning,
             ));
         }
     } else if mode == "byok" {
@@ -1609,7 +1539,7 @@ fn tts_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
         );
     } else if setup == Setup::ChooseEngine {
         out = out.child(
-            text(tr("Managed speech isn’t included in the beta. Install a local voice or use your own API key."))
+            text(tr("Install a local voice or use your own API key."))
                 .font(UI_SMALL)
                 .color(pal.text_muted)
                 .w_full()
@@ -1618,7 +1548,7 @@ fn tts_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
         );
     } else if setup == Setup::SignIn {
         out = out.child(
-            text(tr("Sign in under AI service to use the managed gateway."))
+            text(tr("Sign in to use managed speech."))
                 .font(UI_SMALL)
                 .color(pal.text_muted)
                 .w_full()
@@ -1640,27 +1570,19 @@ fn tts_card(state: &Ui, pal: &Pal, search: &mut Search) -> El {
             .items_center()
             .flex_wrap()
             .child(
-                col()
-                    .gap(2.0)
-                    .min_w(0.0)
-                    .grow(1.0)
-                    .child(
-                        text(tr("Open-source voices"))
-                            .font(UI_MED)
-                            .color(pal.text),
-                    )
-                    .child(
-                        text(
-                            tr("Download a local model to speak offline. Models are ordered by resources, speed and download size."),
-                        )
-                        .font(UI_SMALL)
-                        .color(pal.text_muted)
-                        .wrap(),
-                    ),
+                text(tr("Open-source voices"))
+                    .font(UI_MED)
+                    .color(pal.text)
+                    .min_w(0.)
+                    .wrap(),
             )
+            .child(el().grow(1.))
             .child(
                 neutral_button(pal, tr("Install new TTS"))
-                    .key(search.target("Install new TTS", "download local voices model catalog голос"))
+                    .key(search.target(
+                        "Install new TTS",
+                        "download local voices model catalog голос",
+                    ))
                     .on_press(|s: &mut Ui, tx: &mut rune::Tx| {
                         s.open_tts_catalog();
                         tx.scroll_key_to(SettingsPage::Tts.anchor(), 0.);
@@ -1674,13 +1596,7 @@ fn tts_catalog_card(state: &Ui, pal: &Pal) -> El {
     let models = state.sorted_tts_catalog();
     let local = &state.snapshot.integrations.tts_local;
     let installed = models.iter().filter(|model| model.installed).count();
-    let mut out = titled_card(
-        pal,
-        tr("Available TTS"),
-        Some(tr(
-            "Open-source speech models for local speech, sorted by resource use, speed or download size",
-        )),
-    );
+    let mut out = titled_card(pal, tr("Available TTS"), None);
     out = out.child(
         row()
             .w_full()
@@ -1989,7 +1905,6 @@ fn workspace_card(state: &Ui, pal: &Pal) -> El {
     out = out.child(key_value(pal, tr("Profile"), &profile.root));
     out = out.child(key_value(pal, tr("Workspace"), &profile.workspace));
     out = out.child(key_value(pal, tr("Server"), &profile.url));
-    out = out.child(key_value(pal, tr("Version"), &profile.version));
     out = out.child(
         row()
             .w_full()
