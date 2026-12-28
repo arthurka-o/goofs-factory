@@ -629,9 +629,9 @@ fn update_footer(state: &Ui, pal: &Pal) -> El {
         Status::Checking => tr("Checking…"),
         Status::Downloading => tr("Downloading…"),
         Status::Installing => tr("Installing…"),
-        Status::Installed => tr("Restart required"),
-        Status::Failed(_) if status.can_check() => tr("Retry update"),
-        Status::Failed(_) => tr("Update unavailable"),
+        Status::RestartRequired => tr("Restart required"),
+        Status::Retry => tr("Retry update"),
+        Status::ManualUpdate => tr("Manual update"),
         Status::Ready(next) => {
             let action = restart_button(pal, next);
             return col()

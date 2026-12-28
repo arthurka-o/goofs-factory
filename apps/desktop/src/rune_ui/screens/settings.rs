@@ -867,7 +867,7 @@ fn library_sync_card(state: &Ui, pal: &Pal) -> El {
 }
 
 fn updates_card(state: &Ui, pal: &Pal) -> El {
-    use crate::updater::{Failure, Status};
+    use crate::updater::Status;
     let status = &state.snapshot.update;
     let detail = match status {
         Status::Disabled => tr("Automatic updates are off for this build.").to_owned(),
@@ -879,31 +879,25 @@ fn updates_card(state: &Ui, pal: &Pal) -> El {
             "Version {} is ready. Restart now or quit the app to install it.",
             &[version],
         ),
-        Status::Installed => tr("Restart Goofs Factory to use the installed update.").to_owned(),
         Status::Installing => tr("Installing update…").to_owned(),
-        Status::Failed(reason) => tr(match reason {
-            Failure::Connection => {
-                "Could not reach the update server. Check your connection and try again."
-            }
-            Failure::Check => "Could not check for updates. Try again later.",
-            Failure::Download => "Could not download or verify the update. Try again.",
-            Failure::Install => "Could not install the update. Try again.",
-            Failure::External => "This installation needs a manual update.",
-            Failure::Startup => "Could not start the updater. Restart Goofs Factory.",
-        })
-        .to_owned(),
+        Status::Retry => tr("Update failed.").to_owned(),
+        Status::RestartRequired => tr("Restart Goofs Factory.").to_owned(),
+        Status::ManualUpdate => tr("Update Goofs Factory manually.").to_owned(),
     };
     let mut out = titled_card(pal, tr("Updates"), Some(&detail))
         .child(version_row(pal, crate::build_info::VERSION));
     if let Some(action) = crate::rune_ui::app::update_button(state, pal) {
         out = out.child(row().child(action));
     } else if status.can_check() {
+        let label = if *status == Status::Retry {
+            tr("Try again")
+        } else {
+            tr("Check updates")
+        };
         out = out.child(
-            row().child(
-                neutral_button(pal, tr("Check updates")).on_press(|_: &mut Ui| {
-                    crate::updater::check();
-                }),
-            ),
+            row().child(neutral_button(pal, label).on_press(|_: &mut Ui| {
+                crate::updater::check();
+            })),
         );
     }
     out

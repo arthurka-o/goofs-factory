@@ -13,36 +13,34 @@ pub enum Status {
     Current,
     Downloading,
     Ready(String),
-    Failed(Failure),
     Installing,
-    Installed,
+    Retry,
+    RestartRequired,
+    ManualUpdate,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Failure {
+#[derive(Debug)]
+enum Failure {
     Connection,
     Check,
     Download,
     Install,
     Startup,
-    External,
 }
 
 impl Status {
     pub(crate) fn can_check(&self) -> bool {
-        matches!(
-            self,
-            Self::Idle
-                | Self::Current
-                | Self::Failed(
-                    Failure::Connection | Failure::Check | Failure::Download | Failure::Install
-                )
-        )
+        matches!(self, Self::Idle | Self::Current | Self::Retry)
     }
 
     fn failed(reason: Failure) -> Self {
         tracing::warn!(?reason, "desktop update failed");
-        Self::Failed(reason)
+        match reason {
+            Failure::Startup => Self::RestartRequired,
+            Failure::Connection | Failure::Check | Failure::Download | Failure::Install => {
+                Self::Retry
+            }
+        }
     }
 }
 
@@ -109,7 +107,7 @@ pub fn start(profile: &Path) {
                         let mut status = state();
                         if matches!(
                             *status,
-                            Status::Ready(_) | Status::Installing | Status::Installed
+                            Status::Ready(_) | Status::Installing | Status::RestartRequired
                         ) {
                             last = std::time::SystemTime::now();
                             continue;
@@ -156,8 +154,8 @@ fn stage(platform: &dyn Platform) -> Result<Status, Failure> {
     })?;
     let version = match offer {
         Some(Target::Restart(version)) => version,
-        Some(Target::Installed(_)) => return Ok(Status::Installed),
-        Some(Target::External { .. }) => return Err(Failure::External),
+        Some(Target::Installed(_)) => return Ok(Status::RestartRequired),
+        Some(Target::External { .. }) => return Ok(Status::ManualUpdate),
         None => return Ok(Status::Current),
     };
     if let Some(failure) = platform.peek_last_apply_failure() {
