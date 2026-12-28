@@ -869,22 +869,7 @@ fn library_sync_card(state: &Ui, pal: &Pal) -> El {
 fn updates_card(state: &Ui, pal: &Pal) -> El {
     use crate::updater::Status;
     let status = &state.snapshot.update;
-    let detail = match status {
-        Status::Disabled => tr("Automatic updates are off for this build.").to_owned(),
-        Status::Idle => tr("New versions download automatically in the background.").to_owned(),
-        Status::Checking => tr("Checking for updates…").to_owned(),
-        Status::Current => tr("Goofs Factory is up to date.").to_owned(),
-        Status::Downloading => tr("Downloading and verifying the update…").to_owned(),
-        Status::Ready(version) => message(
-            "Version {} is ready. Restart now or quit the app to install it.",
-            &[version],
-        ),
-        Status::Installing => tr("Installing update…").to_owned(),
-        Status::Retry | Status::RestartRequired | Status::ManualUpdate => {
-            tr("Update failed.").to_owned()
-        }
-        Status::Installed => tr("Update installed.").to_owned(),
-    };
+    let detail = crate::rune_ui::app::update_detail(status);
     let mut out = titled_card(pal, tr("Updates"), Some(&detail))
         .child(version_row(pal, crate::build_info::VERSION));
     if let Some(action) = crate::rune_ui::app::update_button(state, pal)
