@@ -936,6 +936,7 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
             }
             Event::Preview(endpoint) => state.preview.endpoint = endpoint,
             Event::QuitAfterUpdate => tx.quit(),
+            Event::RestartApp => tx.relaunch(),
             Event::Snapshot(snapshot) => {
                 if state.snapshot.rehearsal.as_ref().map(|r| &r.id)
                     != snapshot.rehearsal.as_ref().map(|r| &r.id)

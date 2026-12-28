@@ -869,30 +869,23 @@ fn library_sync_card(state: &Ui, pal: &Pal) -> El {
 fn updates_card(state: &Ui, pal: &Pal) -> El {
     use crate::updater::Status;
     let status = &state.snapshot.update;
-    let detail = match status {
-        Status::Disabled => tr("Automatic updates are off for this build.").to_owned(),
-        Status::Idle => tr("New versions download automatically in the background.").to_owned(),
-        Status::Checking => tr("Checking for updates…").to_owned(),
-        Status::Current => tr("Goofs Factory is up to date.").to_owned(),
-        Status::Downloading => tr("Downloading and verifying the update…").to_owned(),
-        Status::Ready(version) => message(
-            "Version {} is ready. Restart now or quit the app to install it.",
-            &[version],
-        ),
-        Status::Installing => tr("Installing update…").to_owned(),
-        Status::Failed(_) => tr("Could not check or download the update. Try again.").to_owned(),
-    };
+    let detail = crate::rune_ui::app::update_detail(status);
     let mut out = titled_card(pal, tr("Updates"), Some(&detail))
         .child(version_row(pal, crate::build_info::VERSION));
-    if let Some(action) = crate::rune_ui::app::update_button(state, pal) {
+    if let Some(action) = crate::rune_ui::app::update_button(state, pal)
+        .or_else(|| crate::rune_ui::app::recovery_button(pal, status))
+    {
         out = out.child(row().child(action));
-    } else if matches!(status, Status::Idle | Status::Current | Status::Failed(_)) {
+    } else if status.can_check() {
+        let label = if *status == Status::Retry {
+            tr("Try again")
+        } else {
+            tr("Check updates")
+        };
         out = out.child(
-            row().child(
-                neutral_button(pal, tr("Check updates")).on_press(|_: &mut Ui| {
-                    crate::updater::check();
-                }),
-            ),
+            row().child(neutral_button(pal, label).on_press(|_: &mut Ui| {
+                crate::updater::check();
+            })),
         );
     }
     out

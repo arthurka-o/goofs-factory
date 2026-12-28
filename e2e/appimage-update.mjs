@@ -1,12 +1,13 @@
 // Manual Linux integration: set APPIMAGETOOL and APPIMAGE_RUNTIME, then run node e2e/appimage-update.mjs.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, createReadStream, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, createReadStream, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { assert, waitFor } from "./lib/util.mjs";
 
@@ -110,13 +111,13 @@ async function exercise() {
   const x = (...args) => command("xdotool", args, env);
   const openUpdates = async () => {
     const win = await waitFor(() => x("search", "--onlyvisible", "--name", "Goofs Factory"), { label: "visible Rune window" });
-    x("windowfocus", win.split("\n")[0], "mousemove", "1236", "29", "click", "1");
+    x("windowfocus", win.split("\n")[0], "key", "ctrl+comma");
     await delay(400);
     x("mousemove", "120", "434", "click", "1");
     await delay(400);
   };
   const check = async (label, offer, truncate = false) => {
-    next = { manifest: JSON.stringify(offer), truncate };
+    next = { manifest: JSON.stringify(offer), truncate, disconnect: offer === null };
     // Only a completed check enables the next click. Inspect staging before serving its response.
     await waitFor(() => {
       if (serving === next) return true;
@@ -125,6 +126,44 @@ async function exercise() {
     }, { timeout: 15000, interval: 400, label: "manual update check: " + label });
     assert(!serving.wasReady, "no rejected update staged before " + label);
     return serving;
+  };
+  const recovery = async () => {
+    const image = "/case/recovery.AppImage";
+    const root = "/case/recovery/goofs-factory-beta/profile/";
+    const dir = root + "updates/beta/";
+    const receipt = dir + "installed-linux.json";
+    cpSync(app, image);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const { dev, ino } = statSync(image);
+    writeFileSync(receipt, JSON.stringify({ dev, ino, version: "0.2.12", sha256: read("beta.json").release.targets[target].sha256 }));
+    writeFileSync("/case/xdg-open", '#!/bin/sh\nprintf "%s" "$1" > /case/opened-url\n', { mode: 0o700 });
+    const child = spawn(image, [], {
+      env: { ...env, XDG_DATA_HOME: "/case/recovery", PATH: "/case:" + env.PATH, GOOFS_OBS_RUNNING: "0" },
+      stdio: "inherit",
+    });
+    await openUpdates();
+    const identity = read(root + "service.json").install_capability;
+    renameSync(receipt, receipt + ".seen");
+    // Make the relaunched app lose its in-place update target while fetching the signed offer.
+    next = { manifest: readFileSync("beta.json"), move: image };
+    x("mousemove", "314", "392", "click", "1");
+    await delay(500);
+    x("mousemove", "810", "402", "click", "1");
+    await waitFor(() => child.exitCode === 0 && serving === next, { timeout: 30000, label: "restart without installing" });
+    await openUpdates();
+    assert(identity && read(root + "service.json").install_capability === identity, "restart kept the profile");
+    await waitFor(() => {
+      if (existsSync("opened-url")) return true;
+      x("mousemove", "314", "392", "click", "1");
+      return false;
+    }, { interval: 400, label: "manual update opened the browser" });
+    assert(readFileSync("opened-url", "utf8") === "https://github.com/arthurka-o/goofs-factory/releases", "official releases page");
+    assert(!serving.downloaded && !existsSync(dir + "staged-linux.json"), "manual update did not install a payload");
+    x("key", "ctrl+q");
+    await waitFor(() => !spawnSync("xdotool", ["search", "--onlyvisible", "--name", "Goofs Factory"], { env }).stdout.length,
+      { label: "restarted window closed" });
+    next = { manifest: readFileSync("current.json") };
+    checks = 0;
   };
   const rollback = async (afterExit, upgrade) => {
     const blocked = resources + "/0.2.12";
@@ -174,6 +213,8 @@ async function exercise() {
       checks++;
       serving = next;
       serving.wasReady = ready();
+      if (serving.move && existsSync(serving.move)) renameSync(serving.move, serving.move + ".moved");
+      if (serving.disconnect) return req.socket.destroy();
       return res.end(serving.manifest);
     }
     serving.downloaded = true;
@@ -187,10 +228,21 @@ async function exercise() {
   await once(server, "listening");
   try {
     await waitFor(() => existsSync("/tmp/.X11-unix/X92"), { label: "private display" });
+    await recovery();
     const upgrade = read("beta.json");
     let identity, panel;
     for (const phase of ["busy", "install", "verify"]) {
-      const child = spawn(app, [], { env: { ...env, GOOFS_OBS_RUNNING: phase === "busy" ? "1" : "0" }, stdio: "inherit" });
+      const child = spawn(app, [], {
+        env: { ...env, GOOFS_OBS_RUNNING: phase === "busy" ? "1" : "0" },
+        stdio: ["inherit", "inherit", phase === "busy" ? "pipe" : "inherit"],
+      });
+      let log = "";
+      child.stderr?.setEncoding("utf8").on("data", chunk => {
+        log += chunk;
+        process.stderr.write(chunk);
+      });
+      const failure = reason => waitFor(() => stripVTControlCharacters(log).includes("desktop update failed reason=" + reason),
+        { label: "update failure: " + reason });
       const exit = once(child, "exit");
       await waitFor(() => health(phase === "verify" ? "0.2.12" : "0.2.0"), { timeout: 30000, label: phase + " version" });
       const service = read(profile + "service.json");
@@ -218,10 +270,15 @@ async function exercise() {
         const current = read("current.json");
         const mismatched = structuredClone(upgrade);
         mismatched.release.targets[target].signature = current.release.targets[target].signature;
+        const disconnected = await check("lost connection", null);
+        await failure("Connection");
+        assert(!disconnected.downloaded && !ready(), "a lost connection never reaches the download");
         const older = await check("older release", read("older.json"));
         const other = await check("wrong channel", { ...upgrade, channel: "stable" });
         const invalid = await check("mismatched signature", mismatched);
+        await failure("Check");
         const partial = await check("short transfer", upgrade, true);
+        await failure("Download");
         assert(!older.downloaded && !other.downloaded && !invalid.downloaded, "version, channel and signature checked before download");
         await check("retry", upgrade);
         assert(partial.downloaded, "the incomplete download was attempted");

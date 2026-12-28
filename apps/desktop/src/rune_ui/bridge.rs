@@ -190,6 +190,8 @@ pub enum Command {
     ServerSignOut,
     ServerRefresh,
     LibrarySync,
+    OpenReleases,
+    RestartApp,
     ApplyUpdate {
         restart: bool,
     },
@@ -280,6 +282,7 @@ pub enum Level {
 pub enum Event {
     ReportSubmitted(bool),
     QuitAfterUpdate,
+    RestartApp,
     Preview(Option<super::preview::Endpoint>),
     Snapshot(Box<Snapshot>),
     Placement(
@@ -1180,6 +1183,28 @@ impl Worker {
             Command::ServerSignOut => self.server_sign_out(),
             Command::ServerRefresh => self.server_refresh(),
             Command::LibrarySync => self.library_sync(),
+            Command::OpenReleases => {
+                const RELEASES: &str = "https://github.com/arthurka-o/goofs-factory/releases";
+                if self.ctx.test_mode || open_browser(RELEASES) {
+                    vec![]
+                } else {
+                    vec![Notice::warning("The browser did not open", RELEASES)]
+                }
+            }
+            Command::RestartApp => {
+                use crate::updater::Status;
+                if !matches!(
+                    crate::updater::status(),
+                    Status::RestartRequired | Status::Installed
+                ) {
+                    return vec![];
+                }
+                if let Some(reason) = self.update_blocker() {
+                    return vec![Notice::warning("Update postponed", reason)];
+                }
+                let _ = events.send(Event::RestartApp);
+                vec![]
+            }
             Command::ApplyUpdate { restart } => {
                 let blocked = self.update_blocker();
                 let handed_off = blocked.is_none() && crate::updater::install(restart);

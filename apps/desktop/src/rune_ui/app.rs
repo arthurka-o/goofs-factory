@@ -549,30 +549,76 @@ pub(super) fn connections(state: &Ui, p: &Pal) -> El {
         .on_press(|s: &mut Ui| s.integrations_open = !s.integrations_open)
 }
 
+pub(super) fn update_detail(status: &crate::updater::Status) -> String {
+    use crate::updater::Status;
+    match status {
+        Status::Disabled => tr("Automatic updates are off for this build.").to_owned(),
+        Status::Idle => tr("New versions download automatically in the background.").to_owned(),
+        Status::Checking => tr("Checking for updates…").to_owned(),
+        Status::Current => tr("Goofs Factory is up to date.").to_owned(),
+        Status::Downloading => tr("Downloading and verifying the update…").to_owned(),
+        Status::Ready(version) => message(
+            "Version {} is ready. Restart now or quit the app to install it.",
+            &[version],
+        ),
+        Status::Installing => tr("Installing update…").to_owned(),
+        Status::Retry => tr("Update failed.").to_owned(),
+        Status::RestartRequired => {
+            tr("Update failed. Restart Goofs Factory to try again.").to_owned()
+        }
+        Status::ManualUpdate => {
+            tr("Update failed. Download and install the latest version manually.").to_owned()
+        }
+        Status::Installed => tr("Update installed.").to_owned(),
+    }
+}
+
 pub(super) fn update_button(state: &Ui, pal: &Pal) -> Option<El> {
     let crate::updater::Status::Ready(version) = &state.snapshot.update else {
         return None;
     };
-    Some(restart_button(pal, version))
+    Some(restart_button(pal, Some(version)))
 }
 
-fn restart_button(pal: &Pal, version: &str) -> El {
-    let title = message("Restart to install {}?", &[&version]);
+pub(super) fn recovery_button(pal: &Pal, status: &crate::updater::Status) -> Option<El> {
+    use crate::updater::Status;
+    match status {
+        Status::Installed | Status::RestartRequired => Some(restart_button(pal, None)),
+        Status::ManualUpdate => Some(neutral_button(pal, tr("Open GitHub Releases")).on_press(
+            |s: &mut Ui| {
+                s.dispatch("open-releases", super::Command::OpenReleases);
+            },
+        )),
+        _ => None,
+    }
+}
+
+fn restart_button(pal: &Pal, version: Option<&str>) -> El {
+    let (action, title, command) = match version {
+        Some(next) => (
+            button(pal, tr("Restart to update")).key("update-ready"),
+            message("Restart to install {}?", &[&next]),
+            super::Command::ApplyUpdate { restart: true },
+        ),
+        None => (
+            neutral_button(pal, tr("Restart app")),
+            tr("Restart Goofs Factory?").to_owned(),
+            super::Command::RestartApp,
+        ),
+    };
     let detail =
         tr("Goofs Factory will close and reopen. Your goofs and settings stay on this device.")
             .to_owned();
     let confirm = tr("Restart now").to_owned();
-    button(pal, tr("Restart to update"))
-        .key("update-ready")
-        .on_press(move |s: &mut Ui| {
-            s.open_confirm(
-                title.clone(),
-                detail.clone(),
-                confirm.clone(),
-                "apply-update",
-                super::Command::ApplyUpdate { restart: true },
-            );
-        })
+    action.on_press(move |s: &mut Ui| {
+        s.open_confirm(
+            title.clone(),
+            detail.clone(),
+            confirm.clone(),
+            "apply-update",
+            command.clone(),
+        );
+    })
 }
 
 fn alerts_for(state: &Ui, goof_id: &str, instance_id: Option<&str>) -> usize {
@@ -629,9 +675,25 @@ fn update_footer(state: &Ui, pal: &Pal) -> El {
         Status::Checking => tr("Checking…"),
         Status::Downloading => tr("Downloading…"),
         Status::Installing => tr("Installing…"),
-        Status::Failed(_) => tr("Retry update"),
+        Status::Retry => tr("Try again"),
+        Status::Installed | Status::RestartRequired | Status::ManualUpdate => {
+            let mut out = col().w_full().gap(4.);
+            if *status != Status::Installed {
+                out = out.child(
+                    text(update_detail(status))
+                        .font(UI_SMALL)
+                        .color(pal.text)
+                        .w_full()
+                        .wrap(),
+                );
+            }
+            return out.child(
+                line.child(el().grow(1.))
+                    .children(recovery_button(pal, status)),
+            );
+        }
         Status::Ready(next) => {
-            let action = restart_button(pal, next);
+            let action = restart_button(pal, Some(next));
             return col()
                 .w_full()
                 .gap(4.)
@@ -646,7 +708,7 @@ fn update_footer(state: &Ui, pal: &Pal) -> El {
         }
         Status::Idle | Status::Current => tr("Check updates"),
     };
-    let active = matches!(status, Status::Idle | Status::Current | Status::Failed(_));
+    let active = status.can_check();
     let ink = if active {
         pal.text_accent
     } else {
@@ -665,6 +727,12 @@ fn update_footer(state: &Ui, pal: &Pal) -> El {
                 crate::updater::check();
                 s.goto_settings(SettingsPage::Updates);
             });
+    }
+    if *status == Status::Retry {
+        return col()
+            .w_full()
+            .child(text(update_detail(status)).font(UI_SMALL).color(pal.text))
+            .child(line);
     }
     line
 }

@@ -13,8 +13,36 @@ pub enum Status {
     Current,
     Downloading,
     Ready(String),
-    Failed(String),
     Installing,
+    Installed,
+    Retry,
+    RestartRequired,
+    ManualUpdate,
+}
+
+#[derive(Debug)]
+enum Failure {
+    Connection,
+    Check,
+    Download,
+    Install,
+    Startup,
+}
+
+impl Status {
+    pub(crate) fn can_check(&self) -> bool {
+        matches!(self, Self::Idle | Self::Current | Self::Retry)
+    }
+
+    fn failed(reason: Failure) -> Self {
+        tracing::warn!(?reason, "desktop update failed");
+        match reason {
+            Failure::Startup => Self::RestartRequired,
+            Failure::Connection | Failure::Check | Failure::Download | Failure::Install => {
+                Self::Retry
+            }
+        }
+    }
 }
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -78,7 +106,10 @@ pub fn start(profile: &Path) {
                     };
                     {
                         let mut status = state();
-                        if matches!(*status, Status::Ready(_) | Status::Installing) {
+                        if matches!(
+                            *status,
+                            Status::Ready(_) | Status::Installing | Status::Installed
+                        ) {
                             last = std::time::SystemTime::now();
                             continue;
                         }
@@ -87,13 +118,13 @@ pub fn start(profile: &Path) {
                     if matches!(trigger, Check::Manual) {
                         platform.clear_last_apply_failure();
                     }
-                    let next = stage(platform.as_ref()).unwrap_or_else(Status::Failed);
+                    let next = stage(platform.as_ref()).unwrap_or_else(Status::failed);
                     last = std::time::SystemTime::now();
                     *state() = next;
                 }
             });
-        if let Err(error) = result {
-            *state() = Status::Failed(error.to_string());
+        if result.is_err() {
+            *state() = Status::failed(Failure::Startup);
         }
     }
     #[cfg(not(any(windows, target_os = "linux")))]
@@ -109,7 +140,7 @@ pub fn check() {
 }
 
 fn request(trigger: Check) {
-    if matches!(status(), Status::Idle | Status::Current | Status::Failed(_))
+    if status().can_check()
         && let Some(worker) = WORKER.get()
     {
         let _ = worker.try_send(trigger);
@@ -117,13 +148,15 @@ fn request(trigger: Check) {
 }
 
 #[cfg(any(windows, target_os = "linux"))]
-fn stage(platform: &dyn Platform) -> Result<Status, String> {
-    let version = match platform.check()? {
+fn stage(platform: &dyn Platform) -> Result<Status, Failure> {
+    let offer = platform.check().map_err(|error| match error.as_str() {
+        native::UNREACHABLE => Failure::Connection,
+        _ => Failure::Check,
+    })?;
+    let version = match offer {
         Some(Target::Restart(version)) => version,
-        Some(Target::Installed(_)) => return Err("Restart to use the installed version.".into()),
-        Some(Target::External { .. }) => {
-            return Err("This installation cannot update in place.".into());
-        }
+        Some(Target::Installed(_)) => return Ok(Status::Installed),
+        Some(Target::External { .. }) => return Ok(Status::ManualUpdate),
         None => return Ok(Status::Current),
     };
     if let Some(failure) = platform.peek_last_apply_failure() {
@@ -131,17 +164,19 @@ fn stage(platform: &dyn Platform) -> Result<Status, String> {
             .pending_version_digest()
             .and_then(|(_, digest)| digest);
         if failure.version == version && (failure.digest.is_none() || failure.digest == digest) {
-            return Err(failure.message);
+            return Err(Failure::Install);
         }
         platform.clear_last_apply_failure();
     }
     *state() = Status::Downloading;
-    platform.stage(&|_, _, _| {})?;
+    platform
+        .stage(&|_, _, _| {})
+        .map_err(|_| Failure::Download)?;
     let Some((candidate, Some(digest))) = platform.pending_version_digest() else {
-        return Err("Missing signed update digest.".into());
+        return Err(Failure::Download);
     };
     if candidate != version || platform.staged_digest().as_ref() != Some(&digest) {
-        return Err("Staged update differs from the signed release.".into());
+        return Err(Failure::Download);
     }
     Ok(Status::Ready(version))
 }
@@ -175,8 +210,8 @@ pub fn install(restart: bool) -> bool {
             Ok(())
         }
     };
-    if let Err(error) = result {
-        *state() = Status::Failed(error);
+    if result.is_err() {
+        *state() = Status::failed(Failure::Install);
         return false;
     }
     true
