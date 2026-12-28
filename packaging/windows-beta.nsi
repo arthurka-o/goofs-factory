@@ -15,6 +15,8 @@ SetCompressorDictSize 32
 !endif
 !include "MUI2.nsh"
 
+!define MUI_ICON "..\assets\icons\goofs-factory.ico"
+!define MUI_UNICON "${MUI_ICON}"
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "${APPDIR}\goofs-factory.exe"
 !insertmacro MUI_PAGE_FINISH

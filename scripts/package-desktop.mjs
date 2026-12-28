@@ -70,6 +70,16 @@ function writeAppRun(path) {
   writeFileSync(path, lines.join("\n") + "\n", { mode: 0o755 });
 }
 
+const icons = join(repoRoot, "assets", "icons");
+
+function copyIcons(share) {
+  for (const size of [16, 24, 32, 48, 64, 128, 256, 1024]) {
+    const apps = join(share, "icons", "hicolor", `${size}x${size}`, "apps");
+    mkdirSync(apps, { recursive: true });
+    cpSync(join(icons, `${size}.png`), join(apps, "goofs-factory.png"));
+  }
+}
+
 function packageAppImage() {
   const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
   const appDir = mkdtempSync(join(tmpdir(), "goofs-appdir-"));
@@ -77,7 +87,6 @@ function packageAppImage() {
   try {
     mkdirSync(join(appDir, "usr", "bin"), { recursive: true });
     mkdirSync(join(appDir, "usr", "share", "applications"), { recursive: true });
-    mkdirSync(join(appDir, "usr", "share", "icons", "hicolor", "scalable", "apps"), { recursive: true });
     mkdirSync(join(appDir, "usr", "share", "goofs-factory"), { recursive: true });
     cpSync(binary, join(appDir, "usr", "bin", "goofs-factory"));
     chmodSync(join(appDir, "usr", "bin", "goofs-factory"), 0o755);
@@ -101,12 +110,8 @@ function packageAppImage() {
     const desktopPath = join(appDir, "goofs-factory.desktop");
     writeFileSync(desktopPath, entry.replace(/^TryExec=.*\n/m, ""));
     cpSync(desktopPath, join(appDir, "usr", "share", "applications", "goofs-factory.desktop"));
-    cpSync(join(repoRoot, "assets", "goofs-factory.svg"), join(appDir, "goofs-factory.svg"));
-    cpSync(join(repoRoot, "packaging", "goofs-factory.png"), join(appDir, "goofs-factory.png"));
-    cpSync(
-      join(repoRoot, "assets", "goofs-factory.svg"),
-      join(appDir, "usr", "share", "icons", "hicolor", "scalable", "apps", "goofs-factory.svg"),
-    );
+    cpSync(join(icons, "256.png"), join(appDir, "goofs-factory.png"));
+    copyIcons(join(appDir, "usr", "share"));
     execFileSync("chmod", ["-R", "a+rX", appDir]);
     const tool = process.env.APPIMAGETOOL || "appimagetool";
     const runtime = process.env.APPIMAGE_RUNTIME;
@@ -145,7 +150,6 @@ if (process.platform === "win32") {
   process.exit(0);
 }
 mkdirSync(join(out, "share", "applications"), { recursive: true });
-mkdirSync(join(out, "share", "icons"), { recursive: true });
 cpSync(join(repoRoot, "packaging", "goofs-factory.desktop"), join(out, "share", "applications", "goofs-factory.desktop"));
-cpSync(join(repoRoot, "assets", "goofs-factory.svg"), join(out, "share", "icons", "goofs-factory.svg"));
+copyIcons(join(out, "share"));
 process.stderr.write("package: wrote " + out + " (" + process.platform + "-" + process.arch + ")\n");

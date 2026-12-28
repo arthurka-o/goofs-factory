@@ -23,6 +23,9 @@ tooling = ["dep:rune", "rune/tooling", "rune/devtools"]
 rune-ui = ["dep:rune", "dep:rune-update", "dep:rodio"]
 embedded-preview = ["rune-ui", "rune/media", "dep:rustix"]
 
+[build-dependencies]
+winresource = { version = "0.1.34", default-features = false }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["net"], optional = true }
 
