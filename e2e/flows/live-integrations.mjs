@@ -517,7 +517,9 @@ export default async function run() {
     const impossible = await desktop.rpc("runner.scenario", { goofId: "outward-denied" });
     assertEqual(impossible.results.filter(r => !r.ok && r.failures.join().includes("amount")).map(r => r.id),
       counts.map(([kind]) => kind), "the simulator rejects inconsistent activity counts");
+    const readObs = { type: "custom", name: "obs-read", payload: {} };
     const steps = [
+      { event: readObs, expect: [{ path: "result", equals: JSON.stringify([false, "simulated", ["simulated"], []]) }] },
       ...counts.flatMap(([kind, field]) => [
         { event: activity(kind, { userName: "Ada", amount: 5 }), expect: [{ path: "observed", equals: "Ada:5:5" }] },
         { event: activity(kind, { [kind === "raid" ? "from" : "user"]: "Bo", [field]: 7 }), expect: [{ path: "observed", equals: "Bo:7:7" }] },
@@ -538,6 +540,27 @@ export default async function run() {
       ["locked:RESOLVED", "blue"], "offline prediction lifecycle and redemption input");
     await desktop.rpc("instances.create", { goofId: "outward-denied", id: "live-obs" });
     await desktop.rpc("instances.start", { instanceId: "live-obs" });
+    const checkObsRead = async (expected, label) => {
+      const instanceId = "live-obs";
+      const before = (await desktop.rpc("instances.state", { instanceId })).state.result;
+      await desktop.rpc("instances.event", { instanceId, event: readObs });
+      const result = await waitFor(async () => {
+        const { state } = await desktop.rpc("instances.state", { instanceId });
+        return state.result !== before ? state.result : null;
+      }, { timeout: 8000, label });
+      assertEqual(JSON.parse(result), expected, label);
+    };
+    const sceneReads = () => obs.requests.filter(r => r.requestType === "GetSceneList").length;
+    const beforeRead = sceneReads();
+    await checkObsRead([true, "Scene", ["Scene", "Break"], ["Microphone", "Desktop"]], "connected OBS snapshot");
+    assertEqual(sceneReads() - beforeRead, 1, "one goof read fetches the scene list once");
+    const inputs = obs.state.inputs;
+    obs.state.inputs = ["Desktop"];
+    await checkObsRead([true, "Scene", ["Scene", "Break"], ["Desktop"]], "missing microphone is not reported from an older snapshot");
+    obs.state.inputs = inputs;
+    await desktop.rpc("obs.reset", {});
+    await checkObsRead([false, null, [], []], "disconnected OBS snapshot clears the previous scene and inputs");
+    await desktop.rpc("obs.connect", { url: obs.url, password: "obs-secret", writeMode: "Live" });
     const journalBefore = (await desktop.rpc("obs.status", {})).journal.length;
     await desktop.rpc("instances.event", {
       instanceId: "live-obs",

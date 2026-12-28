@@ -185,12 +185,14 @@ impl SimulationHost for TestHost {
                     "completionTokens": 8,
                 },
             }),
-            HostEffect::ObsRead { .. } => json!({
-                "connected": false,
-                "scene": "simulated",
-                "scenes": ["simulated"],
-                "inputs": [],
-            }),
+            HostEffect::ObsRead { .. } => super::bindings::obs_read_result(
+                false,
+                &crate::integrations::obs::ObsState {
+                    current_scene: Some("simulated".to_string()),
+                    scenes: vec!["simulated".to_string()],
+                    ..Default::default()
+                },
+            ),
             HostEffect::ObsWrite {
                 target, operation, ..
             } => json!({

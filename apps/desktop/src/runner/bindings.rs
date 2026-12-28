@@ -9,6 +9,16 @@ use super::checkpoint::ReplayEntry;
 use super::psycho::{HostWait, Ready, Shared, WaiterKind, host_error};
 use super::scene;
 use super::{EffectOutcome, GateDecision, HostEffect, HostEvent};
+use crate::integrations::obs::ObsState;
+
+pub(crate) fn obs_read_result(connected: bool, state: &ObsState) -> Value {
+    json!({
+        "connected": connected,
+        "scene": state.current_scene,
+        "scenes": state.scenes,
+        "inputs": state.inputs,
+    })
+}
 
 /// The host globals the driver binds, in a fixed order so a snapshot always resumes.
 pub const GLOBAL_NAMES: &[&str] = &[

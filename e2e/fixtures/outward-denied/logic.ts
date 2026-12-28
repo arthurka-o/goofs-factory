@@ -86,6 +86,9 @@ export default defineGoof<State>({
       try {
         if (event.name === "obs") {
           await ctx.obs.scene.switch({ scene: "Break" });
+        } else if (event.name === "obs-read") {
+          const snapshot = await ctx.obs.state.read();
+          state.result = JSON.stringify([snapshot.connected, snapshot.scene, snapshot.scenes, snapshot.inputs]);
         } else if (event.name === "tts") {
           await ctx.tts.speak({ text: "hello" });
         } else if (event.name === "llm") {

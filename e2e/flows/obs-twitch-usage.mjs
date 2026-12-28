@@ -261,7 +261,7 @@ export default async function run() {
     const denied = await desktop.rpc("instances.create", { goofId: "outward-denied", id: "denied" });
     await desktop.rpc("instances.start", { instanceId: "denied" });
     const journalBefore = (await desktop.rpc("obs.status", {})).journal.length;
-    for (const [name, expected] of [["obs", "obs.scene.switch"], ["tts", "tts.speak"], ["llm", "llm.complete"]]) {
+    for (const [name, expected] of [["obs", "obs.scene.switch"], ["obs-read", "obs.state.read"], ["tts", "tts.speak"], ["llm", "llm.complete"]]) {
       const result = await desktop.rpc("instances.event", { instanceId: "denied", event: { type: "custom", name, payload: {} } });
       assert(result.state.denied === true && result.state.mode === name && result.state.error.length > 0, "ungranted " + name + " binding is denied and caught by the goof");
       assert(result.effects.length === 0, "a denied " + name + " call produces no host effect");

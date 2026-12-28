@@ -20,7 +20,7 @@ use crate::integrations::llm::{
     LlmVendor, ManagedLlmConfig, ModelCallContext, safe_diagnostic_token,
 };
 use crate::integrations::obs::{
-    FakeObsClient, ObsClient, ObsConfig, ObsError, ObsEventHook, ObsRequest, ObsResult,
+    FakeObsClient, ObsClient, ObsConfig, ObsError, ObsEventHook, ObsRequest, ObsResult, ObsState,
     ObsWebSocketClient, ObsWrite, ObsWriteMode,
 };
 use crate::integrations::server::ServerClient;
@@ -543,23 +543,34 @@ impl ObsRuntime {
         matches!(self.backend(), ObsBackend::Live(client) if !client.is_online() && is_loopback_url(&client.config().url))
     }
 
+    fn fake_snapshot(client: &FakeObsClient) -> GoofResult<(bool, ObsState)> {
+        let state = client.state().map_err(obs_error)?;
+        Ok((!state.scenes.is_empty(), state))
+    }
+
     fn backend_online(&self) -> bool {
         match self.backend() {
-            ObsBackend::Fake(client) => client
-                .state()
-                .map(|state| !state.scenes.is_empty())
-                .unwrap_or(false),
+            ObsBackend::Fake(fake) => Self::fake_snapshot(&fake).is_ok_and(|(online, _)| online),
             ObsBackend::Live(client) => client.is_online(),
         }
     }
 
-    fn backend_state(&self) -> GoofResult<crate::integrations::obs::ObsState> {
-        let state = match self.backend() {
-            ObsBackend::Fake(client) => client.state(),
-            ObsBackend::Live(client) => client.state(),
+    pub(crate) fn snapshot(&self) -> GoofResult<(bool, ObsState)> {
+        match self.backend() {
+            ObsBackend::Fake(client) => Self::fake_snapshot(&client),
+            ObsBackend::Live(client) => {
+                let state = client.state().map_err(obs_error)?;
+                if client.is_online() {
+                    Ok((true, state))
+                } else {
+                    Ok((false, ObsState::default()))
+                }
+            }
         }
-        .map_err(obs_error)?;
-        Ok(state)
+    }
+
+    fn backend_state(&self) -> GoofResult<ObsState> {
+        self.snapshot().map(|(_, state)| state)
     }
 
     fn journal_records(&self, instance: Option<&str>) -> Vec<ObsRevertRecord> {
@@ -1342,16 +1353,7 @@ impl ObsRuntime {
 
     pub(crate) fn status(&self, params: &Value) -> GoofResult<Value> {
         let instance = obs_instance_of(params);
-        let (online, state) = match self.backend() {
-            ObsBackend::Fake(client) => (
-                client
-                    .state()
-                    .map(|state| !state.scenes.is_empty())
-                    .unwrap_or(false),
-                client.state().unwrap_or_default(),
-            ),
-            ObsBackend::Live(client) => (client.is_online(), client.state().unwrap_or_default()),
-        };
+        let (online, state) = self.snapshot().unwrap_or_default();
         let config = self.config();
         let mode = self.mode_for(instance.as_deref());
         Ok(json!({
