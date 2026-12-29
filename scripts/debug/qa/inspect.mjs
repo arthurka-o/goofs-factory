@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { sha256Hex } from "../../../e2e/lib/util.mjs";
-import { deriveScripts } from "./responses.mjs";
+import { deriveScripts, failedConversation } from "./responses.mjs";
 import { inspectArtifacts, jobMode } from "./artifacts.mjs";
 
 const EXIT_CODES = { pass: 0, blocked: 2, safety: 3 };
@@ -131,6 +131,7 @@ function contractSummary(contract) {
     acceptance: digest(contract.acceptanceDigest), sourceChars: charCount(contract.acceptanceSource),
   };
 }
+const validDescription = value => typeof value === "string" && !!value.trim() && [...value].length <= 4000;
 function eventSummary(events) {
   const summary = { kinds: {}, contiguous: true, invalidPayloads: 0 };
   let expected = 1;
@@ -239,6 +240,27 @@ export function inspectJob(profileDir, jobId) {
     block(resultObject.sessionId && !sessionId, "session_id_invalid");
 
     evidence.job = { mode, stage: token(stage), goofId, candidateId, sessionId, errorTag: token(jobError?.tag, null) };
+    const events = db.prepare("SELECT job_id, seq, kind, payload_json, created_at FROM creation_events WHERE job_id = ? ORDER BY seq").all(resolvedJobId);
+    inputs.events = events;
+    const eventsMeta = eventSummary(events);
+    if ((!contract || jobError?.tag === "acceptance_invalid") && !goofId && !candidateId && !sessionId && mode === "create" && jobError &&
+        (stage === "brainstorming" || stage === "failed")) {
+      evidence.events = eventsMeta;
+      evidence.conversation = { messages: resultObject.review?.length ?? 0, retrySaved: !!resultObject.retryAnswer,
+        field: jobError.path === "outcome" ? "outcome" : null, approved: !!contract?.approvedAt };
+      block(!eventsMeta.contiguous, "event_sequence_changed");
+      block(eventsMeta.invalidPayloads > 0, "event_payload_invalid");
+      block(!validDescription(requestObject.description), "job_description_missing");
+      if (!reasons.length) {
+        const replay = failedConversation(inputs);
+        if (replay.reason) block(true, replay.reason);
+        else {
+          inputs.derived = replay;
+          evidence.substitutions = replay.substitutions;
+        }
+      }
+      return finish();
+    }
     const items = isObject(contract) && Array.isArray(contract.items) ? contract.items : [];
     const meta = contractSummary(contract);
     if (!meta.present) block(true, "contract_missing");
@@ -307,9 +329,6 @@ export function inspectJob(profileDir, jobId) {
       block(!steps.every((step, index) => integer(step.seq) === index + 1), "tool_step_sequence_changed");
     }
 
-    const events = db.prepare("SELECT job_id, seq, kind, payload_json, created_at FROM creation_events WHERE job_id = ? ORDER BY seq").all(resolvedJobId);
-    inputs.events = events;
-    const eventsMeta = eventSummary(events);
     evidence.contract = meta;
     evidence.session = { present: !!session, steps: inputs.agentSteps?.length ?? 0,
       toolReceipts: inputs.sessionMessages?.filter(row => row.role === "tool").length ?? 0 };
