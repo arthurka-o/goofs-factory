@@ -741,15 +741,23 @@ async function caseUnknownTrigger() {
   const source = "export const scenarios = " + JSON.stringify([{ id: "item-1", steps: [
     {event, expect: [{path:"goals", equals: 1}]},
   ]}]) + ";";
-  const action = "I’ll press a button in Studio";
+  const action = "Press my Goal button";
   const corrected = "When I press Goal in Studio, say GOAL using text-to-speech.";
   await withDesktop({
     interpret: [
       {outcome:"brainstorm", reply:"How should I announce a goal?", choices:[voice,"Play my recording"]},
       contractAnswer([{text:"When someone scores, say GOAL using text-to-speech.",outward:true}], "Goal Call"),
     ],
-    acceptance: [{source}, {source, expectPrompt:["the live runtime cannot deliver this custom input"]}],
-    delta: [{outcome:"delta", expectPrompt:[voice,action], reply:"I’ll add the Goal button.",
+    acceptance: [{ source }, {
+      outcome: "clarify", reply: "How will I know the home team scored?",
+      choices: [
+        { label: action, description: "I’ll mark each score myself." },
+        { label: "Let chat type !home", description: "Viewers can announce a goal." },
+      ],
+      expectPrompt: ["the live runtime cannot deliver this custom input", "outcome clarify"],
+    }],
+    delta: [{outcome:"delta", expectPrompt:[voice,action], expectSystem: ["## Review mode", "## Asking the streamer"],
+      excludeSystem: ["## New goof", "## Target-goof mode"], reply:"I’ll add the Goal button.",
       changes:[{id:"item-1",text:corrected,outward:true}], removals:[], additions:[]}],
   }, null, async desktop => {
     const {id:jobId} = await desktop.rpc("creation.start", {description:request});
@@ -767,7 +775,7 @@ async function caseUnknownTrigger() {
       const s = await desktop.rpc("ui.snapshot",{waitMs:80});
       return s.texts.includes(action) && s;
     },{label:"choose a real trigger after a rejected custom event"});
-    assert(recovery.texts.includes(voice) && recovery.texts.includes("Goal Call") &&
+    assert(recovery.texts.includes(voice) && recovery.texts.includes("Goal Call") && recovery.texts.includes("Viewers can announce a goal.") &&
       recovery.texts.filter(t=>t==="Recommended").length===1 && !hasElementKey(recovery,"creation-approve:"+jobId),
       "the trigger question retains the voice decision and shows exactly one recommendation");
     await desktop.rpc("ui.click",{target:"role:radio:"+action});
@@ -778,6 +786,16 @@ async function caseUnknownTrigger() {
     },{label:"corrected trigger awaits fresh approval"});
     assert(revised.contract.items[0].text===corrected && !revised.contract.approvedAt &&
       revised.stage==="awaiting_contract" && !revised.candidateId, "a trigger selection cannot approve the replacement plan");
+  });
+  await withDesktop({
+    interpret: [contractAnswer()], acceptance: [{ source }, { source }],
+  }, null, async desktop => {
+    const { id: jobId } = await desktop.rpc("creation.start", { description: request });
+    await waitStage(desktop, jobId, "awaiting_contract");
+    await desktop.rpc("creation.approve", { jobId });
+    const waiting = await waitStage(desktop, jobId, ["failed", "awaiting_contract"]);
+    assert(waiting.result.requiresAnswer && !waiting.result.review.at(-1).choices && !waiting.contract.approvedAt,
+      "two invalid triggers leave a written question rather than invented options");
   });
 }
 
@@ -2202,10 +2220,12 @@ async function caseCreationUi() {
       assertEqual(afterEdit.contract, beforeEdit.contract, "a direct edit cannot replace the plan awaiting an answer");
       await expectRpcError(desktop.rpc("creation.approve", { jobId: job.id }), "invalid_state");
       const alternative = "Count only weekend cheers.";
+      assert(!hasElementKey(clarified, feedbackKey), "review choices need no text box");
+      await desktop.rpc("ui.click", { target: "role:radio:Something else" });
       await desktop.rpc("ui.setInput", { key: feedbackKey, value: alternative });
       await desktop.rpc("ui.click", { target: "role:radio:Each cheer adds five points" });
       const reply = await waitUi(s => buttons(s, "Send answer")[0]?.disabled === false &&
-        s.texts.includes("Your answer: Each cheer adds five points"), "selected answer is editable");
+        !hasElementKey(s, feedbackKey) && s.texts.includes("Your answer: Each cheer adds five points"), "the selected answer replaces the editor");
       assert(!buttons(reply, "Approve & build").length && !buttons(reply, "Update plan").length,
         "choosing a clarification is not approval");
       const unsent = await desktop.rpc("creation.get", { jobId: job.id });
@@ -2213,14 +2233,14 @@ async function caseCreationUi() {
         "selecting a radio leaves the question open");
       await desktop.rpc("ui.click", { target: "role:button:Send answer" });
       await waitUi(s => !s.pending.includes(feedbackAction) && s.texts.includes("Your answer: Each cheer adds five points") &&
-        buttons(s, "Send answer")[0]?.disabled === false, "a failed answer is restored for retry");
+        buttons(s, "Send answer")[0]?.disabled === false && !hasElementKey(s, feedbackKey), "a failed choice returns without a text box");
       assertEqual((await desktop.rpc("creation.get", { jobId: job.id })).result, beforeEdit.result,
         "failed feedback leaves the question and history unchanged");
       await desktop.rpc("ui.click", { target: "role:radio:Something else" });
       await waitUi(s => s.texts.includes("Your answer: " + alternative) && !buttons(s, "Approve & build").length,
         "a failed send preserves the alternate custom answer and approval lock");
       await desktop.rpc("ui.click", { target: "role:radio:Each cheer adds five points" });
-      await waitUi(s => s.texts.includes("Your answer: Each cheer adds five points"), "the selected answer is still editable");
+      await waitUi(s => s.texts.includes("Your answer: Each cheer adds five points"), "the choice is still available");
       await desktop.rpc("ui.click", { target: "role:button:Send answer" });
       const refined = await waitUi(
         (snap) =>

@@ -13,22 +13,17 @@ use crate::rune_ui::theme::Pal;
 use crate::rune_ui::widgets::Clickable;
 use crate::rune_ui::{Layout, Screen, Ui};
 
-#[derive(Default)]
-struct Answers {
-    selected: Option<usize>,
-    edits: HashMap<usize, TextEdit>,
-}
-
 struct PendingAnswer {
     updated_at: i64,
     text: String,
-    choices: Option<Answers>,
+    choice: Option<usize>,
+    draft: Option<TextEdit>,
 }
 
 #[derive(Default)]
 pub struct Workbench {
     recent_open: bool,
-    answers: HashMap<String, Answers>,
+    selected: HashMap<String, usize>,
     sent: HashMap<String, PendingAnswer>,
 }
 
@@ -43,9 +38,11 @@ impl Workbench {
 
     pub fn feedback_failed(&mut self, id: &str, inputs: &mut HashMap<String, TextEdit>) {
         if let Some(sent) = self.sent.remove(id) {
-            inputs.insert(feedback_key(id), TextEdit::new(sent.text));
-            if let Some(choices) = sent.choices {
-                self.answers.insert(id.to_owned(), choices);
+            if let Some(draft) = sent.draft {
+                inputs.insert(feedback_key(id), draft);
+            }
+            if let Some(index) = sent.choice {
+                self.selected.insert(id.to_owned(), index);
             }
         }
     }
@@ -59,21 +56,35 @@ impl Workbench {
             if job.stage != JobStage::Brainstorming || self.sending(job) {
                 continue;
             }
-            if let Some(text) = job.result_text("retryAnswer")
-                && let std::collections::hash_map::Entry::Vacant(field) =
-                    inputs.entry(feedback_key(&job.id))
-            {
-                // A cleared field is an edit too. Only seed an absent draft after a send or restart.
-                field.insert(TextEdit::new(text.to_owned()));
-                if let Some(choices) = self.sent.remove(&job.id).and_then(|sent| sent.choices) {
-                    self.answers.insert(job.id.clone(), choices);
+            let Some(text) = job.result_text("retryAnswer") else {
+                continue;
+            };
+            let key = feedback_key(&job.id);
+            if self.selected.contains_key(&job.id) || inputs.contains_key(&key) {
+                continue;
+            }
+            if self.sent.contains_key(&job.id) {
+                self.feedback_failed(&job.id, inputs);
+                continue;
+            }
+            // After a restart only the submitted string is durable.
+            let choices = job.choices();
+            if !choices.is_empty() {
+                let index = choices
+                    .iter()
+                    .position(|v| v.as_str() == Some(text))
+                    .unwrap_or(choices.len());
+                self.selected.insert(job.id.clone(), index);
+                if index < choices.len() {
+                    continue;
                 }
             }
+            inputs.insert(key, TextEdit::new(text.to_owned()));
         }
     }
 
     pub(super) fn selected(&self, id: &str) -> Option<usize> {
-        self.answers.get(id)?.selected
+        self.selected.get(id).copied()
     }
 
     pub(super) fn pending_reply(&self, job: &CreationRow) -> Option<&str> {
@@ -92,21 +103,22 @@ pub(super) fn feedback_key(id: &str) -> String {
     format!("creation.feedback.{id}")
 }
 
-pub(super) fn choose(state: &mut Ui, id: &str, index: usize, preset: &str, custom: usize) {
+pub(super) fn choose(state: &mut Ui, id: &str, index: usize) {
     pin(state, id);
-    let key = feedback_key(id);
-    let answers = state.workbench.answers.entry(id.to_owned()).or_default();
-    let previous = answers.selected.unwrap_or(custom);
-    answers.selected = Some(index);
-    if previous != index {
-        let old = state.inputs.remove(&key).unwrap_or_default();
-        answers.edits.insert(previous, old);
-        let edit = answers
-            .edits
-            .remove(&index)
-            .unwrap_or_else(|| TextEdit::new(preset.to_owned()));
-        state.inputs.insert(key, edit);
+    state.workbench.selected.insert(id.to_owned(), index);
+}
+
+pub(super) fn answer<'a>(state: &'a Ui, job: &'a CreationRow) -> &'a str {
+    let choices = job.choices();
+    if !choices.is_empty() {
+        let Some(index) = state.workbench.selected(&job.id) else {
+            return "";
+        };
+        if let Some(choice) = choices.get(index) {
+            return choice.as_str().unwrap_or_default();
+        }
     }
+    state.input(&feedback_key(&job.id)).text.trim()
 }
 
 // Background jobs can move to the front of Recent work while the streamer is editing.
@@ -116,19 +128,27 @@ pub(super) fn pin(state: &mut Ui, id: &str) {
     }
 }
 
-pub(super) fn submit(state: &mut Ui, id: &str) {
+pub(super) fn submit(state: &mut Ui, id: &str, updated_at: i64) {
     let Some(job) = state.creation_job(id) else {
         return;
     };
-    let text = state.input_text(&feedback_key(id));
-    if state.workbench.sending(job)
-        || state.is_pending(&format!("creation-feedback:{id}"))
-        || text.trim().is_empty()
-        || text.trim().chars().count() > 2000
-    {
+    let text = answer(state, job).to_owned();
+    if state.workbench.sending(job) || text.is_empty() || text.chars().count() > 2000 {
         return;
     }
-    let updated_at = job.updated_at;
+    if job.updated_at != updated_at {
+        return;
+    }
+    if !state.dispatch(
+        format!("creation-feedback:{id}"),
+        crate::rune_ui::Command::CreationFeedback {
+            job_id: id.to_owned(),
+            message: text.clone(),
+            updated_at,
+        },
+    ) {
+        return;
+    }
     state.workbench.sent.retain(|key, sent| {
         state
             .snapshot
@@ -136,17 +156,18 @@ pub(super) fn submit(state: &mut Ui, id: &str) {
             .iter()
             .any(|job| job.id == *key && job.updated_at == sent.updated_at)
     });
-    let choices = state.workbench.answers.remove(id);
+    let choice = state.workbench.selected.remove(id);
+    let draft = state.inputs.remove(&feedback_key(id));
     // A settled command can precede the revised snapshot. Keep the old plan locked until it changes.
     state.workbench.sent.insert(
         id.to_owned(),
         PendingAnswer {
             updated_at,
             text,
-            choices,
+            choice,
+            draft,
         },
     );
-    state.creation_feedback(id);
 }
 
 pub fn can_approve(state: &Ui, id: &str) -> bool {

@@ -82,6 +82,7 @@ pub enum Command {
     },
     CreationFeedback {
         job_id: String,
+        updated_at: i64,
         message: String,
     },
     KeepReviewedPlan {
@@ -90,9 +91,11 @@ pub enum Command {
     },
     CreationApprove {
         job_id: String,
+        updated_at: i64,
     },
     CreationNarrow {
         job_id: String,
+        updated_at: i64,
     },
     CreationCancel {
         job_id: String,
@@ -1023,8 +1026,12 @@ impl Worker {
             Command::SetSetting { key, value } => self.set_setting(&key, &value),
             Command::CreateGoof { source_id } => self.create_goof(&source_id),
             Command::CreationStart { description } => self.creation_start(&description),
-            Command::CreationFeedback { job_id, message } => {
-                let notices = self.creation_feedback(&job_id, &message);
+            Command::CreationFeedback {
+                job_id,
+                message,
+                updated_at,
+            } => {
+                let notices = self.creation_feedback(&job_id, &message, updated_at);
                 if !notices.is_empty() {
                     let _ = events.send(Event::CreationFeedbackFailed(job_id));
                 }
@@ -1042,8 +1049,12 @@ impl Worker {
                     Err(error) => vec![Notice::detailed_error(Op::RefineContract, error)],
                 }
             }
-            Command::CreationApprove { job_id } => self.creation_approve(&job_id),
-            Command::CreationNarrow { job_id } => self.creation_narrow(&job_id),
+            Command::CreationApprove { job_id, updated_at } => {
+                self.creation_approve(&job_id, updated_at)
+            }
+            Command::CreationNarrow { job_id, updated_at } => {
+                self.creation_narrow(&job_id, updated_at)
+            }
             Command::CreationCancel { job_id } => self.creation_cancel(&job_id),
             Command::CreationResume { job_id } => self.creation_resume(&job_id),
             Command::CreationRevise { goof_id, message } => {
@@ -1506,12 +1517,12 @@ impl Worker {
         }
     }
 
-    fn creation_feedback(&mut self, job_id: &str, message: &str) -> Vec<Notice> {
+    fn creation_feedback(&mut self, job_id: &str, message: &str, updated_at: i64) -> Vec<Notice> {
         match self
             .state
             .services()
             .creation
-            .refine_contract(job_id, message)
+            .refine_contract(job_id, message, Some(updated_at))
         {
             Ok(_) => {
                 self.invalidate();
@@ -1524,8 +1535,13 @@ impl Worker {
         }
     }
 
-    fn creation_approve(&mut self, job_id: &str) -> Vec<Notice> {
-        match self.state.services().creation.approve_contract(job_id) {
+    fn creation_approve(&mut self, job_id: &str, updated_at: i64) -> Vec<Notice> {
+        match self
+            .state
+            .services()
+            .creation
+            .approve_contract(job_id, Some(updated_at))
+        {
             Ok(_) => {
                 self.invalidate();
                 Vec::new()
@@ -1534,8 +1550,13 @@ impl Worker {
         }
     }
 
-    fn creation_narrow(&mut self, job_id: &str) -> Vec<Notice> {
-        match self.state.services().creation.choose_narrow(job_id) {
+    fn creation_narrow(&mut self, job_id: &str, updated_at: i64) -> Vec<Notice> {
+        match self
+            .state
+            .services()
+            .creation
+            .choose_narrow(job_id, Some(updated_at))
+        {
             Ok(_) => {
                 self.invalidate();
                 Vec::new()

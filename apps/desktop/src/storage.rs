@@ -659,29 +659,18 @@ impl Storage {
 
     /// Inserts or updates a creation job.
     pub fn upsert_creation_job(&self, record: &CreationJobRecord) -> StorageResult<()> {
-        self.with_writer(|conn| {
-            conn.execute(
-                "INSERT INTO creation_jobs (id, draft_id, goof_id, stage, contract_revision, request_json, contract_json, result_json, error_json, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-                 ON CONFLICT(id) DO UPDATE SET draft_id = excluded.draft_id, goof_id = excluded.goof_id,
-                    stage = excluded.stage, contract_revision = excluded.contract_revision,
-                    request_json = excluded.request_json, contract_json = excluded.contract_json,
-                    result_json = excluded.result_json, error_json = excluded.error_json,
-                    updated_at = excluded.updated_at",
-                params![
-                    record.id,
-                    record.draft_id,
-                    record.goof_id,
-                    record.stage,
-                    record.contract_revision,
-                    record.request_json,
-                    record.contract_json,
-                    record.result_json,
-                    record.error_json,
-                    record.created_at,
-                    record.updated_at
-                ],
-            )?;
+        self.with_writer(|conn| write_creation_job(conn, record))
+    }
+
+    pub(crate) fn commit_creation_step(
+        &self,
+        record: &CreationJobRecord,
+        kind: &str,
+        payload_json: &str,
+    ) -> StorageResult<()> {
+        self.with_transaction(|conn| {
+            write_creation_job(conn, record)?;
+            insert_creation_event(conn, &record.id, kind, payload_json, record.updated_at)?;
             Ok(())
         })
     }
@@ -759,25 +748,7 @@ impl Storage {
         payload_json: &str,
         created_at: i64,
     ) -> StorageResult<CreationEventRecord> {
-        self.with_writer(|conn| {
-            let seq: i64 = conn.query_row(
-                "SELECT COALESCE(MAX(seq), 0) + 1 FROM creation_events WHERE job_id = ?1",
-                params![job_id],
-                |row| row.get(0),
-            )?;
-            conn.execute(
-                "INSERT INTO creation_events (job_id, seq, kind, payload_json, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![job_id, seq, kind, payload_json, created_at],
-            )?;
-            Ok(CreationEventRecord {
-                job_id: job_id.to_string(),
-                seq,
-                kind: kind.to_string(),
-                payload_json: payload_json.to_string(),
-                created_at,
-            })
-        })
+        self.with_writer(|conn| insert_creation_event(conn, job_id, kind, payload_json, created_at))
     }
 
     /// Lists the events of a creation job, oldest first.
@@ -1648,6 +1619,58 @@ impl ProfileWriter<'_> {
             )
             .optional()
     }
+}
+
+fn write_creation_job(conn: &Connection, record: &CreationJobRecord) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO creation_jobs (id, draft_id, goof_id, stage, contract_revision, request_json, contract_json, result_json, error_json, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+         ON CONFLICT(id) DO UPDATE SET draft_id = excluded.draft_id, goof_id = excluded.goof_id,
+            stage = excluded.stage, contract_revision = excluded.contract_revision,
+            request_json = excluded.request_json, contract_json = excluded.contract_json,
+            result_json = excluded.result_json, error_json = excluded.error_json,
+            updated_at = excluded.updated_at",
+        params![
+            record.id,
+            record.draft_id,
+            record.goof_id,
+            record.stage,
+            record.contract_revision,
+            record.request_json,
+            record.contract_json,
+            record.result_json,
+            record.error_json,
+            record.created_at,
+            record.updated_at
+        ],
+    )?;
+    Ok(())
+}
+
+fn insert_creation_event(
+    conn: &Connection,
+    job_id: &str,
+    kind: &str,
+    payload_json: &str,
+    created_at: i64,
+) -> rusqlite::Result<CreationEventRecord> {
+    let seq: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(seq), 0) + 1 FROM creation_events WHERE job_id = ?1",
+        params![job_id],
+        |row| row.get(0),
+    )?;
+    conn.execute(
+        "INSERT INTO creation_events (job_id, seq, kind, payload_json, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![job_id, seq, kind, payload_json, created_at],
+    )?;
+    Ok(CreationEventRecord {
+        job_id: job_id.to_string(),
+        seq,
+        kind: kind.to_string(),
+        payload_json: payload_json.to_string(),
+        created_at,
+    })
 }
 
 /// Upserts one setting on an open connection.

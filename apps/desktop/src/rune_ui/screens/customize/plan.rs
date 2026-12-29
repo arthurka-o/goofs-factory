@@ -176,6 +176,7 @@ pub(super) fn proposal(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> El
     }
     let mut buttons = actions().gap(13.);
     if workbench::can_approve(state, &job.id) {
+        let updated_at = job.updated_at;
         let id = job.id.clone();
         let label = if job.mode == "revise" {
             tr("Approve change")
@@ -185,7 +186,7 @@ pub(super) fn proposal(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> El
         buttons = buttons.child(
             primary(p, label, true, l.compact)
                 .key(format!("creation-approve:{id}"))
-                .on_press(move |s: &mut Ui| s.creation_approve(&id)),
+                .on_press(move |s: &mut Ui| s.creation_approve(&id, updated_at)),
         );
     }
     let id = job.id.clone();
@@ -308,7 +309,7 @@ pub(super) fn card(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> El {
     } else {
         rules = contract(rules, p, l, job);
     }
-    let answer = state.input(&workbench::feedback_key(&job.id)).text.trim();
+    let answer = workbench::answer(state, job);
     if question(job) && !busy {
         rules = rules.child(if answer.is_empty() {
             line(p, l, Line::Waiting, tr("Waiting for your answer"))

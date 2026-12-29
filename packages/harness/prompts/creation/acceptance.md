@@ -40,4 +40,9 @@ changed or new ids, and drop scenarios for removed ids.
 
 ## Output
 
-Return only the TypeScript source for the test file.
+Return only the TypeScript source for the test file. When the correction explicitly
+allows clarification and the plan lacks a deliverable trigger, return a single JSON
+object instead. Set `outcome` to `clarify`, `reply` to one specific question in the
+language of the approved plan, and `choices` to two to four feasible live triggers.
+Give each a short, self-contained `label` and a brief `description`. Rank the best
+fit first. The app supplies the custom option and waits for a new approval.

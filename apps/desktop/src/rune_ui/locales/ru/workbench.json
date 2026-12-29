@@ -1,4 +1,6 @@
 {
+  "I couldn’t update the plan. Your answer is saved. Try sending it again.": "Не удалось обновить план. Ваш ответ сохранён. Попробуйте отправить его ещё раз.",
+  "I couldn’t turn that request into a plan. Try sending it again.": "Не удалось составить план по запросу. Попробуйте отправить его ещё раз.",
   "Recent work": "Недавние задачи",
   "Describe your idea on Home, then review and approve it here.": "Опишите идею на Главной, а здесь проверьте и одобрите план сборки.",
   "Request changes": "Предложить изменения",
@@ -32,7 +34,6 @@
   "This replaces the Library version after checks pass.": "После проверки новая версия заменит текущую в Библиотеке.",
   "Goofs Factory": "Goofs Factory",
   "Something else": "Другой вариант",
-  "Pick an answer to edit, or write your own…": "Выберите и отредактируйте ответ или напишите свой…",
   "Describe what you’d like to change…": "Опишите, что хотите изменить…",
   "Shorten your message to 2,000 characters.": "Сократите сообщение до 2 000 символов.",
   "Discard edit": "Отменить правку",

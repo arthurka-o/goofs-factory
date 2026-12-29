@@ -310,6 +310,11 @@ impl CreationJob {
         Value::Object(fields)
     }
 
+    // Two replies can land in the same millisecond. A rendered action belongs to just one turn.
+    pub fn touch(&mut self, now: i64) {
+        self.updated_at = now.max(self.updated_at.saturating_add(1));
+    }
+
     /// Moves the job to another stage when the transition is allowed.
     pub fn transition(&mut self, next: JobStage, now: i64) -> GoofResult<()> {
         if !can_transition(self.stage, next) {
@@ -325,7 +330,7 @@ impl CreationJob {
         }
         let previous = self.stage.as_str();
         self.stage = next;
-        self.updated_at = now;
+        self.touch(now);
         let mut fields = self.diagnostic_fields();
         if let Some(object) = fields.as_object_mut() {
             object.insert("previousStage".to_string(), json!(previous));

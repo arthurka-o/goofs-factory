@@ -394,6 +394,7 @@ pub fn outcome_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         let buildable = job.result_text("buildable").unwrap_or("").to_string();
         let dropped = job.result_text("dropped").unwrap_or("").to_string();
         let job_id = job.id.clone();
+        let updated_at = job.updated_at;
         let narrow_pending = state.is_pending(&format!("creation-narrow:{}", job.id));
         let cancel_id = job.id.clone();
         let cancel_pending = state.is_pending(&format!("creation-cancel:{}", job.id));
@@ -461,7 +462,7 @@ pub fn outcome_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
                 .child(
                     button_state(pal, tr("Use that instead"), narrow_pending).on_press(
                         move |s: &mut Ui| {
-                            s.creation_narrow(&job_id);
+                            s.creation_narrow(&job_id, updated_at);
                         },
                     ),
                 ),
@@ -500,6 +501,9 @@ pub fn outcome_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
 
 fn failed_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let detail = match (job.error_tag.as_deref(), job.error.as_deref()) {
+        (Some("invalid_interpret"), _) => {
+            tr("I couldn’t turn that request into a plan. Try sending it again.")
+        }
         (Some("acceptance_invalid"), Some(reason))
             if reason.contains("the live runtime cannot deliver") =>
         {

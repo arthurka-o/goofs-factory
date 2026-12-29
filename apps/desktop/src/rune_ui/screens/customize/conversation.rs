@@ -125,13 +125,7 @@ pub(super) fn review(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, embedde
     };
     let mut list = messages(p, l, &turns);
     let n = l.size(15., 14., 14.);
-    let choices = job.result["review"]
-        .as_array()
-        .and_then(|turns| turns.last())
-        .filter(|turn| turn["role"] == "assistant")
-        .and_then(|turn| turn["choices"].as_array())
-        .map(|choices| choices.iter().filter_map(Value::as_str).collect::<Vec<_>>())
-        .unwrap_or_default();
+    let choices = job.choices();
     if asking && let Some(prompt) = latest {
         let q = if prompt.chars().count() > 140 {
             n + 1.
@@ -151,7 +145,7 @@ pub(super) fn review(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, embedde
                     .level(2),
             );
         if !choices.is_empty() {
-            content = content.child(radios(state, p, job, l, &choices));
+            content = content.child(radios(state, p, job, l, choices));
         }
         list = list.child(turn(p, l, true, content, true));
     } else if !asking {
@@ -169,18 +163,19 @@ pub(super) fn review(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, embedde
         col()
             .w_full()
             .min_w(0.)
+            .key("reply-controls")
             .pl(if l.stacked { 0. } else { l.indent() })
-            .child(editor(state, p, job, l, !choices.is_empty())),
+            .child(editor(state, p, job, l)),
     )
 }
 
-fn radios(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: &[&str]) -> El {
+fn radios(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: &[Value]) -> El {
     let key = workbench::feedback_key(&job.id);
+    let descriptions = job
+        .latest_reply()
+        .and_then(|turn| turn["choiceDescriptions"].as_array());
     let custom = choices.len();
-    let chosen = state
-        .workbench
-        .selected(&job.id)
-        .or_else(|| (!state.input(&key).text.is_empty()).then_some(custom));
+    let chosen = state.workbench.selected(&job.id);
     let h = if l.small {
         41.
     } else if l.short {
@@ -195,7 +190,7 @@ fn radios(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: &[&str]) 
         .label(tr("Your answer"));
     for (i, text) in choices
         .iter()
-        .copied()
+        .filter_map(Value::as_str)
         .chain([tr("Something else")])
         .enumerate()
     {
@@ -214,11 +209,6 @@ fn radios(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: &[&str]) 
             .a11y_hidden()
             .children(selected.then(|| el().size(10., 10.).radius(5.).fill(ring)));
         let id = job.id.clone();
-        let preset = if i == custom {
-            String::new()
-        } else {
-            text.to_owned()
-        };
         let index = if i == custom {
             "other".to_string()
         } else {
@@ -241,34 +231,57 @@ fn radios(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: &[&str]) 
                 state.workbench.sending(job) || state.is_pending(&format!("creation-cancel:{id}")),
             )
             .child(radio);
-        let mut caption = col().grow(1.).min_w(0.).gap(2.).child(
-            txt(
-                text,
-                14.,
-                if selected { 525. } else { 465. },
-                21.,
-                -0.168,
-                if selected {
-                    p.text
-                } else {
-                    p.text.mix(p.text_muted, 0.58)
-                },
-            )
+        let note = (i == 0).then(|| tr("Recommended"));
+        let mut title = row()
             .w_full()
-            .wrap(),
-        );
-        if i == 0 {
-            let note = tr("Recommended");
-            item = item.description(note);
-            caption = caption.child(small(note, p.text_accent).w_full().wrap().a11y_hidden());
+            .min_w(0.)
+            .items_center()
+            .gap(8.)
+            .flex_wrap()
+            .child(
+                txt(
+                    text,
+                    14.,
+                    if selected { 525. } else { 465. },
+                    21.,
+                    -0.168,
+                    if selected {
+                        p.text
+                    } else {
+                        p.text.mix(p.text_muted, 0.58)
+                    },
+                )
+                .min_w(0.)
+                .wrap(),
+            );
+        if let Some(note) = note {
+            title = title.child(small(note, p.text_accent).a11y_hidden());
+        }
+        let mut caption = col().grow(1.).min_w(0.).gap(2.).child(title);
+        let detail = descriptions
+            .and_then(|rows| rows.get(i))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        if let Some(detail) = detail {
+            caption = caption.child(small(detail, p.text_muted).w_full().wrap().a11y_hidden());
+        }
+        if note.is_some() || detail.is_some() {
+            item = item.description(
+                note.into_iter()
+                    .chain(detail)
+                    .collect::<Vec<_>>()
+                    .join(". "),
+            );
         }
         let item = item
             .child(caption)
             .on_press(move |s: &mut Ui, tx: &mut Tx| {
                 tx.instant();
-                workbench::choose(s, &id, i, &preset, custom);
+                workbench::choose(s, &id, i);
                 if i == custom {
-                    tx.focus(workbench::feedback_key(&id), false);
+                    let field = workbench::feedback_key(&id);
+                    tx.focus(field.clone(), false);
+                    tx.scroll_into_view(field);
                 }
             });
         if i > 0 {
@@ -279,60 +292,62 @@ fn radios(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: &[&str]) 
     list
 }
 
-fn editor(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: bool) -> El {
+fn editor(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> El {
     let id = job.id.clone();
     let key = workbench::feedback_key(&id);
     let asking = question(job);
-    let edit = state.input(&key);
-    let ready = !edit.text.trim().is_empty();
-    let long = edit.text.trim().chars().count() > 2000;
+    let answer = workbench::answer(state, job);
+    let ready = !answer.is_empty();
+    let long = answer.chars().count() > 2000;
     let locked = state.is_pending(&format!("creation-approve:{id}"))
         || state.is_pending(&format!("creation-cancel:{id}"));
-    let n = if l.small { 13.5 } else { 14. };
-    let (label, placeholder) = if asking {
-        (
-            tr("Your answer"),
-            if choices {
-                tr("Pick an answer to edit, or write your own…")
-            } else {
-                tr("Type your reply")
-            },
+    let mut out = col().w_full().min_w(0.).gap(16.);
+    let choices = job.choices();
+    if choices.is_empty() || state.workbench.selected(&id) == Some(choices.len()) {
+        let n = if l.small { 13.5 } else { 14. };
+        let (label, placeholder) = if asking {
+            (tr("Your answer"), tr("Type your reply"))
+        } else {
+            (
+                tr("Ask for a change"),
+                tr("Describe what you’d like to change…"),
+            )
+        };
+        let editing = id.clone();
+        let area = styled_area(
+            state.input(&key),
+            TextStyle::new(n, 450.).lh(n * 1.5).tracking(-0.168),
+            if asking { 72. } else { 26. + 3. * n },
         )
-    } else {
-        (
-            tr("Ask for a change"),
-            tr("Describe what you’d like to change…"),
-        )
-    };
-    let editing = id.clone();
-    let area = styled_area(
-        edit,
-        TextStyle::new(n, 450.).lh(n * 1.5).tracking(-0.168),
-        if asking { 72. } else { 26. + 3. * n },
-    )
-    .key(key.clone())
-    .w_full()
-    .min_w(0.)
-    .max_h(180.)
-    .px(15.)
-    .py(13.)
-    .fill(p.layer1)
-    .border(1., p.border_base)
-    .radius(9.)
-    .color(p.text)
-    .placeholder(placeholder, p.text_faint)
-    .role("textbox")
-    .label(label)
-    .focus_ring(1.5, 0., p.border_focus)
-    .disabled(locked)
-    .on_edit(move |s: &mut Ui| {
-        workbench::pin(s, &editing);
-        s.input_mut(&key)
-    });
-    let mut out = col().w_full().min_w(0.).gap(16.).child(area);
+        .key(key.clone())
+        .w_full()
+        .min_w(0.)
+        .max_h(180.)
+        .px(15.)
+        .py(13.)
+        .fill(p.layer1)
+        .border(1., p.border_base)
+        .radius(9.)
+        .color(p.text)
+        .placeholder(placeholder, p.text_faint)
+        .role("textbox")
+        .label(label)
+        .focus_ring(1.5, 0., p.border_focus)
+        .disabled(locked)
+        .on_edit(move |s: &mut Ui| {
+            workbench::pin(s, &editing);
+            s.input_mut(&key)
+        });
+        out = out.child(area);
+    }
     if job.stage == JobStage::Brainstorming
         && let Some(message) = job.error.as_deref()
     {
+        let message = if job.error_tag.as_deref() == Some("invalid_interpret") {
+            tr("I couldn’t update the plan. Your answer is saved. Try sending it again.")
+        } else {
+            message
+        };
         out = out.child(small(message, p.warning_fg).w_full().wrap().role("alert"));
     }
     if long {
@@ -357,6 +372,7 @@ fn editor(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: bool) -> 
                 s.inputs.remove(&field);
             })
     };
+    let updated_at = job.updated_at;
     let mut send = primary(
         p,
         if asking {
@@ -381,8 +397,9 @@ fn editor(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: bool) -> 
     }
     out.child(
         actions()
+            .key("reply-actions")
             .child(secondary)
             .child(el().grow(1.))
-            .child(send.on_press(move |s: &mut Ui| workbench::submit(s, &id))),
+            .child(send.on_press(move |s: &mut Ui| workbench::submit(s, &id, updated_at))),
     )
 }

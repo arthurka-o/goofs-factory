@@ -185,20 +185,24 @@ impl CreationModelBroker for ScriptedCreationModelBroker {
                 format!("the scripted creation broker has no {key} answer left"),
             ));
         };
-        if let Some(expected) = entry
-            .as_object_mut()
-            .and_then(|object| object.remove("expectPrompt"))
-        {
+        for (key, source, include) in [
+            ("expectPrompt", &request.prompt, true),
+            ("expectSystem", &request.system, true),
+            ("excludeSystem", &request.system, false),
+        ] {
+            let Some(expected) = entry.as_object_mut().and_then(|object| object.remove(key)) else {
+                continue;
+            };
             for part in expected
                 .as_array()
                 .into_iter()
                 .flatten()
                 .filter_map(Value::as_str)
             {
-                if !request.prompt.contains(part) {
+                if source.contains(part) != include {
                     return Err(GoofError::new(
                         "script_mismatch",
-                        "missing conversation context",
+                        format!("unexpected creation context: {key}"),
                     ));
                 }
             }
@@ -272,15 +276,35 @@ impl CreationModelBroker for ScriptedCreationModelBroker {
 }
 
 pub fn interpret_system(kind: super::interpret::AnswerKind) -> String {
+    use super::interpret::AnswerKind;
     let policy = include_str!("../../../../packages/harness/prompts/creation/interpret.md");
-    let creative = if matches!(kind, super::interpret::AnswerKind::Create) {
-        include_str!("../../../../packages/harness/prompts/creation/brainstorm.md")
-    } else {
-        ""
+    let question = include_str!("../../../../packages/harness/prompts/creation/question.md");
+    let visual = include_str!("../../../../packages/harness/prompts/creation/visual-change.md");
+    let (mode, questions, styling) = match kind {
+        AnswerKind::Create => (
+            include_str!("../../../../packages/harness/prompts/creation/brainstorm.md"),
+            question,
+            "",
+        ),
+        AnswerKind::Review => (
+            include_str!("../../../../packages/harness/prompts/creation/review.md"),
+            question,
+            visual,
+        ),
+        AnswerKind::Revise => (
+            include_str!("../../../../packages/harness/prompts/creation/revise.md"),
+            "",
+            visual,
+        ),
+        AnswerKind::Delta => (
+            "Judge only edited or added ids. Return one item per id. Set problem on each unclear, unsafe or unbuildable item.",
+            "",
+            "",
+        ),
     };
     let schema = super::interpret::answer_schema(kind);
     format!(
-        "You are the Goofs Factory creation interpreter.\n\n{policy}\n\n{creative}\n{}\n\nReturn a JSON object matching this schema:\n{schema}",
+        "You are the Goofs Factory creation interpreter.\n\n{policy}\n\n{mode}\n{questions}\n{styling}\n{}\n\nReturn only one JSON object. Include outcome at the top level and match this schema:\n{schema}",
         super::acceptance::live_input_reference()
     )
 }

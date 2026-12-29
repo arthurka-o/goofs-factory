@@ -26,8 +26,8 @@ use super::contract::{
     Contract, ContractEdit, ContractItemInput, apply_edit, validate_description,
 };
 use super::interpret::{
-    AnswerKind, InterpretAnswer, InterpretOutcome, RevisionAnswer, RevisionOutcome, normalize,
-    normalize_delta, normalize_revision,
+    AnswerKind, Choice, InterpretAnswer, InterpretOutcome, RevisionAnswer, RevisionOutcome,
+    normalize, normalize_delta, normalize_revision,
 };
 use super::jobs::{CreationEvent, CreationJob, CreationMode, CreationRequest, JobStage};
 use super::model::{self, CreationModelKind, CreationModelRequest, SharedCreationModel};
@@ -162,6 +162,15 @@ impl CreationService {
         Ok(())
     }
 
+    fn commit_step(&self, job: &CreationJob, kind: &str, payload: Value) -> GoofResult<()> {
+        self.storage().commit_creation_step(
+            &job.to_record()?,
+            kind,
+            &serde_json::to_string(&payload)?,
+        )?;
+        Ok(())
+    }
+
     fn add_event(&self, job_id: &str, kind: &str, payload: Value) -> GoofResult<()> {
         self.storage().append_creation_event(
             job_id,
@@ -223,8 +232,7 @@ impl CreationService {
             );
             job.result = Some(Value::Object(map));
             job.transition(JobStage::Interrupted, now_ms())?;
-            self.save_job(&job)?;
-            self.add_event(&job.id, "interrupted", json!({ "previousStage": previous }))?;
+            self.commit_step(&job, "interrupted", json!({ "previousStage": previous }))?;
         }
         Ok(())
     }
@@ -313,9 +321,8 @@ impl CreationService {
             },
         );
         job.result = Some(json!({"title":goof_title(&job.description)}));
-        self.save_job(&job)?;
-        self.add_event(
-            &job.id,
+        self.commit_step(
+            &job,
             "job_created",
             json!({
                 "stage": job.stage.as_str(),
@@ -396,9 +403,8 @@ impl CreationService {
         job.goof_id = Some(goof_id.clone());
         job.contract = Some(base.clone());
         job.contract_revision = base.revision;
-        self.save_job(&job)?;
-        self.add_event(
-            &job.id,
+        self.commit_step(
+            &job,
             "job_created",
             json!({
                 "stage": job.stage.as_str(),
@@ -444,9 +450,7 @@ impl CreationService {
                 job.result = Some(json!({ "outcome": "answer", "reply": reply }));
                 job.error = None;
                 job.transition(JobStage::Answered, now)?;
-                job.updated_at = now;
-                self.save_job(&job)?;
-                self.add_event(job_id, "answered", json!({ "length": length }))?;
+                self.commit_step(&job, "answered", json!({ "length": length }))?;
             }
             RevisionOutcome::Delta {
                 contract,
@@ -469,10 +473,8 @@ impl CreationService {
                 }));
                 job.error = None;
                 job.transition(JobStage::AwaitingContract, now)?;
-                job.updated_at = now;
-                self.save_job(&job)?;
-                self.add_event(
-                    job_id,
+                self.commit_step(
+                    &job,
                     "contract_ready",
                     json!({
                         "revision": job.contract_revision,
@@ -496,9 +498,7 @@ impl CreationService {
                 }));
                 job.error = None;
                 job.transition(JobStage::Blocked, now)?;
-                job.updated_at = now;
-                self.save_job(&job)?;
-                self.add_event(&job.id, "interpreted", json!({ "outcome": "narrow" }))?;
+                self.commit_step(&job, "interpreted", json!({ "outcome": "narrow" }))?;
             }
             RevisionOutcome::Blocked { reason, missing } => {
                 job.result = Some(json!({
@@ -508,9 +508,7 @@ impl CreationService {
                 }));
                 job.error = None;
                 job.transition(JobStage::Blocked, now)?;
-                job.updated_at = now;
-                self.save_job(&job)?;
-                self.add_event(&job.id, "interpreted", json!({ "outcome": "blocked" }))?;
+                self.commit_step(&job, "interpreted", json!({ "outcome": "blocked" }))?;
             }
         }
         Ok(job)
@@ -562,8 +560,7 @@ impl CreationService {
                 }
                 job.result = Some(Value::Object(result));
                 job.transition(JobStage::Brainstorming, now)?;
-                self.save_job(&job)?;
-                self.add_event(job_id, "interpreted", json!({"outcome": "brainstorm"}))?;
+                self.commit_step(&job, "interpreted", json!({"outcome": "brainstorm"}))?;
             }
             InterpretOutcome::Contract {
                 name,
@@ -596,7 +593,6 @@ impl CreationService {
                 job.result = (!review.is_empty()).then(|| json!({"review": review}));
                 job.error = None;
                 job.transition(JobStage::AwaitingContract, now)?;
-                self.save_job(&job)?;
                 let outward_count = job
                     .contract
                     .as_ref()
@@ -608,8 +604,8 @@ impl CreationService {
                             .count()
                     })
                     .unwrap_or(0);
-                self.add_event(
-                    &job.id,
+                self.commit_step(
+                    &job,
                     "contract_ready",
                     json!({
                         "revision": job.contract_revision,
@@ -635,8 +631,7 @@ impl CreationService {
                 }));
                 job.error = None;
                 job.transition(JobStage::Blocked, now)?;
-                self.save_job(&job)?;
-                self.add_event(&job.id, "interpreted", json!({ "outcome": "narrow" }))?;
+                self.commit_step(&job, "interpreted", json!({ "outcome": "narrow" }))?;
             }
             InterpretOutcome::Blocked { reason, missing } => {
                 job.contract = None;
@@ -649,8 +644,7 @@ impl CreationService {
                 }));
                 job.error = None;
                 job.transition(JobStage::Blocked, now)?;
-                self.save_job(&job)?;
-                self.add_event(&job.id, "interpreted", json!({ "outcome": "blocked" }))?;
+                self.commit_step(&job, "interpreted", json!({ "outcome": "blocked" }))?;
             }
         }
         Ok(job)
@@ -663,6 +657,18 @@ impl CreationService {
         inputs: Vec<ContractItemInput>,
     ) -> GoofResult<ContractEdit> {
         self.measure(job_id, "edit", || self.edit_inner(job_id, inputs))
+    }
+
+    fn reviewed_job(&self, job_id: &str, updated_at: Option<i64>) -> GoofResult<CreationJob> {
+        let job = self.load_job(job_id)?;
+        if updated_at.is_some_and(|version| version != job.updated_at) {
+            return Err(GoofError::new(
+                "conflict",
+                "the plan or conversation changed during review",
+            )
+            .with_path("updatedAt"));
+        }
+        Ok(job)
     }
 
     fn unchanged_review(&self, base: &CreationJob) -> GoofResult<CreationJob> {
@@ -740,10 +746,9 @@ impl CreationService {
                         "problems": validation.problems,
                     }));
                     job.error = None;
-                    job.updated_at = now_ms();
-                    self.save_job(&job)?;
-                    self.add_event(
-                        job_id,
+                    job.touch(now_ms());
+                    self.commit_step(
+                        &job,
                         "contract_parked",
                         json!({
                             "revision": base_contract.revision,
@@ -772,10 +777,9 @@ impl CreationService {
             let review = review_messages(&job.result);
             job.result = (!review.is_empty()).then(|| json!({"review":review}));
             job.error = None;
-            job.updated_at = now_ms();
-            self.save_job(&job)?;
-            self.add_event(
-                &job.id,
+            job.touch(now_ms());
+            self.commit_step(
+                &job,
                 "contract_edited",
                 json!({
                     "revision": edit.contract.revision,
@@ -789,11 +793,23 @@ impl CreationService {
     }
 
     /// Continues a brainstorm or refines a contract before approval.
-    pub fn refine_contract(&self, job_id: &str, message: &str) -> GoofResult<CreationJob> {
-        self.measure(job_id, "review", || self.refine_inner(job_id, message))
+    pub fn refine_contract(
+        &self,
+        job_id: &str,
+        message: &str,
+        updated_at: Option<i64>,
+    ) -> GoofResult<CreationJob> {
+        self.measure(job_id, "review", || {
+            self.refine_inner(job_id, message, updated_at)
+        })
     }
 
-    fn refine_inner(&self, job_id: &str, message: &str) -> GoofResult<CreationJob> {
+    fn refine_inner(
+        &self,
+        job_id: &str,
+        message: &str,
+        updated_at: Option<i64>,
+    ) -> GoofResult<CreationJob> {
         let message = message.trim();
         if message.is_empty() {
             return Err(
@@ -808,7 +824,7 @@ impl CreationService {
         }
         let base = {
             let guard = self.lock();
-            let mut job = self.load_job(job_id)?;
+            let mut job = self.reviewed_job(job_id, updated_at)?;
             if job.stage == JobStage::Brainstorming {
                 self.ensure_background_capacity()?;
                 let mut review = review_messages(&job.result);
@@ -917,10 +933,9 @@ impl CreationService {
                 job.contract = Some(*contract);
                 job.result = Some(Value::Object(map));
                 job.error = None;
-                job.updated_at = now_ms();
-                self.save_job(&job)?;
-                self.add_event(
-                    job_id,
+                job.touch(now_ms());
+                self.commit_step(
+                    &job,
                     "contract_refined",
                     json!({
                         "outcome": "updated",
@@ -969,7 +984,7 @@ impl CreationService {
         message: &str,
         reply: &str,
         outcome: &str,
-        choices: &[String],
+        choices: &[Choice],
     ) -> GoofResult<CreationJob> {
         let _guard = self.lock();
         let mut job = self.unchanged_review(base)?;
@@ -983,10 +998,9 @@ impl CreationService {
         }
         job.result = Some(Value::Object(map));
         job.error = None;
-        job.updated_at = now_ms();
-        self.save_job(&job)?;
-        self.add_event(
-            &base.id,
+        job.touch(now_ms());
+        self.commit_step(
+            &job,
             "contract_clarified",
             json!({
                 "outcome": outcome,
@@ -1019,15 +1033,19 @@ impl CreationService {
                     .with_path("review")
             })?;
         result["requiresAnswer"] = json!(false);
-        job.updated_at = now_ms();
+        job.touch(now_ms());
         self.save_job(&job)
     }
 
     /// Approves the current contract and moves the job to acceptance.
-    pub fn approve_contract(&self, job_id: &str) -> GoofResult<CreationJob> {
+    pub fn approve_contract(
+        &self,
+        job_id: &str,
+        updated_at: Option<i64>,
+    ) -> GoofResult<CreationJob> {
         let job = {
             let _guard = self.lock();
-            let mut job = self.load_job(job_id)?;
+            let mut job = self.reviewed_job(job_id, updated_at)?;
             if job.stage != JobStage::AwaitingContract {
                 return Err(GoofError::new(
                     "invalid_state",
@@ -1050,10 +1068,8 @@ impl CreationService {
             let approved = contract.approve(now)?;
             job.contract = Some(approved);
             job.transition(JobStage::Accepting, now)?;
-            job.updated_at = now;
-            self.save_job(&job)?;
-            self.add_event(
-                &job.id,
+            self.commit_step(
+                &job,
                 "contract_approved",
                 json!({ "revision": job.contract_revision }),
             )?;
@@ -1064,10 +1080,10 @@ impl CreationService {
     }
 
     /// Applies a narrower description from a blocked proposal and re-enters interpretation.
-    pub fn choose_narrow(&self, job_id: &str) -> GoofResult<CreationJob> {
+    pub fn choose_narrow(&self, job_id: &str, updated_at: Option<i64>) -> GoofResult<CreationJob> {
         let job = {
             let _guard = self.lock();
-            let mut job = self.load_job(job_id)?;
+            let mut job = self.reviewed_job(job_id, updated_at)?;
             if job.stage != JobStage::Blocked {
                 return Err(GoofError::new(
                     "invalid_state",
@@ -1113,8 +1129,7 @@ impl CreationService {
             }
             job.error = None;
             job.transition(JobStage::Interpreting, now)?;
-            self.save_job(&job)?;
-            self.add_event(&job.id, "narrowed", json!({ "stage": "interpreting" }))?;
+            self.commit_step(&job, "narrowed", json!({ "stage": "interpreting" }))?;
             job
         };
         self.spawn_interpret(job_id);
@@ -1133,8 +1148,7 @@ impl CreationService {
         }
         let now = now_ms();
         job.transition(JobStage::Cancelled, now)?;
-        self.save_job(&job)?;
-        self.add_event(&job.id, "cancelled", json!({ "stage": "cancelled" }))?;
+        self.commit_step(&job, "cancelled", json!({ "stage": "cancelled" }))?;
         let active = self
             .active_builds
             .lock()
@@ -1180,8 +1194,7 @@ impl CreationService {
             };
             job.error = None;
             job.transition(previous, now)?;
-            self.save_job(&job)?;
-            self.add_event(&job.id, "resumed", json!({ "stage": previous.as_str() }))?;
+            self.commit_step(&job, "resumed", json!({ "stage": previous.as_str() }))?;
             (job, previous)
         };
         match previous {
@@ -1324,10 +1337,9 @@ impl CreationService {
         let frozen = acceptance::freeze(&contract, source)?;
         job.contract_revision = frozen.revision;
         job.contract = Some(frozen);
-        job.updated_at = now_ms();
-        self.save_job(&job)?;
-        self.add_event(
-            &job.id,
+        job.touch(now_ms());
+        self.commit_step(
+            &job,
             "acceptance_frozen",
             json!({ "revision": job.contract_revision }),
         )?;
@@ -1629,9 +1641,8 @@ impl CreationService {
         }
         crate::diagnostics::record("creation.error", fields);
         job.error = Some(error);
-        self.save_job(&job).ok();
-        self.add_event(
-            job_id,
+        self.commit_step(
+            &job,
             "failed",
             json!({
                 "tag": tag,
@@ -1707,22 +1718,34 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
                 prompt.clone(),
                 16_384,
             )?;
-            let parsed = parse_interpret_answer(&text).and_then(|answer| {
-                normalize(answer.clone())?;
-                Ok(answer)
-            });
-            match parsed {
-                Ok(answer) => return self.apply_interpret(job_id, answer).map(|_| ()),
-                Err(error) if attempt == 0 => {
-                    if self.job(job_id)?.stage != JobStage::Interpreting {
-                        return Ok(());
-                    }
-                    self.add_event(job_id, "interpret_rejected", json!({"tag":error.tag}))?;
-                    let reason: String = error.message.chars().take(400).collect();
-                    prompt.push_str(&format!("\n\nYour previous answer was rejected: {reason}. Return only a corrected JSON object."));
-                }
-                Err(error) => return Err(error),
+            let (error, outcome) = match parse_interpret_answer(&text) {
+                Ok(answer) => match normalize(answer.clone()) {
+                    Ok(_) => return self.apply_interpret(job_id, answer).map(|_| ()),
+                    Err(error) => (error, Some(answer.outcome)),
+                },
+                Err(error) => (error, None),
+            };
+            if self.job(job_id)?.stage != JobStage::Interpreting {
+                return Ok(());
             }
+            let mut details = json!({"tag":error.tag,"path":error.path,"attempt":attempt});
+            if error.path.as_deref() == Some("outcome")
+                && let Some(outcome) = outcome
+            {
+                // Model output can contain private text. Log only known mode mismatches.
+                details["outcome"] = json!(match outcome.trim().to_ascii_lowercase().as_str() {
+                    "" => "empty",
+                    "delta" => "delta",
+                    "answer" => "answer",
+                    _ => "other",
+                });
+            }
+            self.add_event(job_id, "interpret_rejected", details)?;
+            if attempt == 1 {
+                return Err(error);
+            }
+            let reason: String = error.message.chars().take(400).collect();
+            prompt.push_str(&format!("\n\nYour previous answer was rejected: {reason}. Return only a corrected JSON object. Use outcome brainstorm with reply for another question, contract with items for a complete plan, narrow for a feasible alternative or blocked for an impossible request."));
         }
         unreachable!()
     }
@@ -1776,6 +1799,7 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
             Value::Null
         };
         let mut last_errors = String::new();
+        let mut trigger_retry = false;
         let mut candidate_id: Option<String> = None;
         let mut allocated_goof_id: Option<String> = job.goof_id.clone();
         let mut model_fields = job.diagnostic_fields();
@@ -1793,7 +1817,7 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
                         Some(base) => {
                             revision_acceptance_prompt(&contract, base, &job, &controls, correction)
                         }
-                        None => acceptance_prompt(&contract, &job, correction),
+                        None => acceptance_prompt(&contract, &job, correction, trigger_retry),
                     };
                     let text = self.call_model(
                         job_id,
@@ -1803,6 +1827,15 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
                         prompt,
                         32_768,
                     )?;
+                    if trigger_retry
+                        && let Ok(answer) =
+                            serde_json::from_str::<RevisionAnswer>(model::strip_fences(text.trim()))
+                        && answer.outcome == "clarify"
+                        && !answer.reply.trim().is_empty()
+                        && answer.reply.chars().count() <= 1000
+                    {
+                        return self.clarify_trigger(&job, answer.reply.trim(), &answer.choices);
+                    }
                     model::extract_acceptance_source(&text)
                 }
             };
@@ -1856,12 +1889,23 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
                     if reusable_source.is_some() {
                         return Err(error);
                     }
-                    if attempt == 1
-                        && !revision
+                    trigger_retry = !revision
                         && candidate_id.is_none()
-                        && error.expected.as_deref() == Some(acceptance::LIVE_TRIGGER)
-                    {
-                        return self.clarify_trigger(&job);
+                        && error.expected.as_deref() == Some(acceptance::LIVE_TRIGGER);
+                    if attempt == 1 && trigger_retry {
+                        let question = match self
+                            .storage()
+                            .setting(crate::core::UI_LANGUAGE)?
+                            .as_deref()
+                        {
+                            Some("ru") => {
+                                "Я не могу определить это событие автоматически. Как запускать действие?"
+                            }
+                            _ => {
+                                "I can’t detect that event automatically. What should trigger the action?"
+                            }
+                        };
+                        return self.clarify_trigger(&job, question, &[]);
                     }
                     continue;
                 }
@@ -1994,30 +2038,19 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
         ))
     }
 
-    fn clarify_trigger(&self, base: &CreationJob) -> GoofResult<()> {
+    fn clarify_trigger(
+        &self,
+        base: &CreationJob,
+        question: &str,
+        choices: &[Choice],
+    ) -> GoofResult<()> {
         let _guard = self.lock();
         let mut job = self.load_job(&base.id)?;
         if job.stage != JobStage::Accepting || job.contract_revision != base.contract_revision {
             return Ok(());
         }
-        let (question, button, chat) =
-            match self.storage().setting(crate::core::UI_LANGUAGE)?.as_deref() {
-                Some("ru") => (
-                    "Я не могу определить это событие автоматически. Как запускать действие?",
-                    "Я нажму кнопку в Студии",
-                    "По команде в чате",
-                ),
-                _ => (
-                    "I can’t detect that event automatically. What should trigger the action?",
-                    "I’ll press a button in Studio",
-                    "Use a chat command",
-                ),
-            };
         let mut review = review_messages(&job.result);
-        review.push(assistant_reply(
-            question,
-            &[button.to_owned(), chat.to_owned()],
-        ));
+        review.push(assistant_reply(question, choices));
         let mut result = review_result(job.result.take(), review, "clarify");
         result.insert("requiresAnswer".into(), json!(true));
         job.result = Some(Value::Object(result));
@@ -2025,9 +2058,8 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
             contract.approved_at = None;
         }
         job.transition(JobStage::AwaitingContract, now_ms())?;
-        self.save_job(&job)?;
-        self.add_event(
-            &job.id,
+        self.commit_step(
+            &job,
             "contract_clarified",
             json!({"outcome":"clarify","revision":job.contract_revision,"reason":"live_trigger"}),
         )?;
@@ -2071,10 +2103,8 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
         merge_result_value(&mut job.result, update);
         job.error = None;
         job.transition(JobStage::Building, now)?;
-        job.updated_at = now;
-        self.save_job(&job)?;
-        self.add_event(
-            job_id,
+        self.commit_step(
+            &job,
             "acceptance_frozen",
             json!({
                 "revision": job.contract_revision,
@@ -2241,7 +2271,7 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
                 return Ok(());
             }
             merge_result_value(&mut job.result, json!({ "sessionId": session_id }));
-            job.updated_at = now_ms();
+            job.touch(now_ms());
             self.save_job(&job)?;
             crate::diagnostics::record(
                 "creation.session",
@@ -2519,10 +2549,8 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
         );
         job.result = Some(Value::Object(map));
         job.transition(JobStage::Interrupted, now)?;
-        job.updated_at = now;
-        self.save_job(&job)?;
-        self.add_event(
-            job_id,
+        self.commit_step(
+            &job,
             "interrupted",
             json!({ "previousStage": previous, "reason": "waiting_approval" }),
         )?;
@@ -2645,10 +2673,9 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
             }),
         );
         job.error = None;
-        job.updated_at = now;
-        self.save_job(&job)?;
-        self.add_event(
-            job_id,
+        job.touch(now);
+        self.commit_step(
+            &job,
             "delivered",
             json!({
                 "goofId": goof_id,
@@ -2679,10 +2706,10 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
         if let Some(update) = update {
             merge_result_value(&mut job.result, update);
         }
-        job.updated_at = now;
-        self.save_job(&job)?;
         if let Some(kind) = event {
-            self.add_event(job_id, kind, payload)?;
+            self.commit_step(&job, kind, payload)?;
+        } else {
+            self.save_job(&job)?;
         }
         Ok(Some(job))
     }
@@ -2805,7 +2832,7 @@ fn interpret_prompt(job: &CreationJob, tts: &Value) -> String {
         )
     };
     format!(
-        "Streamer request:\n{}\n\nPlatforms: {}\n\nAvailable host bindings:\n{}\n\nAvailable TTS:\n{}\n\nReturn only the JSON interpret object.",
+        "New goof, before approval. Continue the same idea. Use outcome brainstorm for questions or contract for a plan.\n\nStreamer request:\n{}\n\nPlatforms: {}\n\nAvailable host bindings:\n{}\n\nAvailable TTS:\n{}\n\nReturn only the JSON interpret object.",
         request,
         serde_json::to_string(&job.platforms).unwrap_or_else(|_| "[]".to_string()),
         serde_json::to_string_pretty(&bindings_metadata()).unwrap_or_default(),
@@ -2968,10 +2995,15 @@ fn review_messages(result: &Option<Value>) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-fn assistant_reply(reply: &str, choices: &[String]) -> Value {
+fn assistant_reply(reply: &str, choices: &[Choice]) -> Value {
     let mut entry = json!({ "role": "assistant", "text": reply });
     if choices.len() >= 2 {
-        entry["choices"] = json!(choices);
+        // Keep stored answer labels readable by earlier desktops.
+        entry["choices"] = json!(choices.iter().map(|c| &c.label).collect::<Vec<_>>());
+        if choices.iter().any(|c| !c.description.is_empty()) {
+            entry["choiceDescriptions"] =
+                json!(choices.iter().map(|c| &c.description).collect::<Vec<_>>());
+        }
     }
     entry
 }
@@ -2980,7 +3012,7 @@ fn review_with_turn(
     result: &Option<Value>,
     message: &str,
     reply: &str,
-    choices: &[String],
+    choices: &[Choice],
 ) -> Vec<Value> {
     let mut review = review_messages(result);
     review.push(json!({ "role": "user", "text": message }));
@@ -3053,7 +3085,12 @@ fn delta_prompt(contract: &Contract, edited: &Contract, judged: &[String]) -> St
     )
 }
 
-fn acceptance_prompt(contract: &Contract, job: &CreationJob, correction: Option<&str>) -> String {
+fn acceptance_prompt(
+    contract: &Contract,
+    job: &CreationJob,
+    correction: Option<&str>,
+    trigger_retry: bool,
+) -> String {
     let items = contract
         .active_items()
         .into_iter()
@@ -3074,7 +3111,11 @@ fn acceptance_prompt(contract: &Contract, job: &CreationJob, correction: Option<
     if let Some(errors) = correction {
         prompt.push_str("\n\nYour previous acceptance source was rejected:\n");
         prompt.push_str(errors);
-        prompt.push_str("\nReturn the corrected TypeScript source only.");
+        if trigger_retry {
+            prompt.push_str("\nCheck the trigger first. If the approved plan lacks a deliverable trigger, ask the streamer with outcome clarify. Otherwise return the corrected TypeScript.");
+        } else {
+            prompt.push_str("\nReturn the corrected TypeScript source only.");
+        }
     }
     prompt
 }
@@ -3331,24 +3372,46 @@ pub fn register_test_methods(
         registry.register("creation.feedback", move |params| {
             let job_id = param_str(&params, "jobId")?;
             let message = param_str(&params, "message")?;
-            serde_json::to_value(service.refine_contract(&job_id, &message).map_err(to_rpc)?)
-                .map_err(|error| RpcError::new("invalid_json", error.to_string()))
+            serde_json::to_value(
+                service
+                    .refine_contract(
+                        &job_id,
+                        &message,
+                        params.as_ref().and_then(|v| v["ifUpdatedAt"].as_i64()),
+                    )
+                    .map_err(to_rpc)?,
+            )
+            .map_err(|error| RpcError::new("invalid_json", error.to_string()))
         });
     }
     {
         let service = service.clone();
         registry.register("creation.approve", move |params| {
             let job_id = param_str(&params, "jobId")?;
-            serde_json::to_value(service.approve_contract(&job_id).map_err(to_rpc)?)
-                .map_err(|error| RpcError::new("invalid_json", error.to_string()))
+            serde_json::to_value(
+                service
+                    .approve_contract(
+                        &job_id,
+                        params.as_ref().and_then(|v| v["ifUpdatedAt"].as_i64()),
+                    )
+                    .map_err(to_rpc)?,
+            )
+            .map_err(|error| RpcError::new("invalid_json", error.to_string()))
         });
     }
     {
         let service = service.clone();
         registry.register("creation.narrow", move |params| {
             let job_id = param_str(&params, "jobId")?;
-            serde_json::to_value(service.choose_narrow(&job_id).map_err(to_rpc)?)
-                .map_err(|error| RpcError::new("invalid_json", error.to_string()))
+            serde_json::to_value(
+                service
+                    .choose_narrow(
+                        &job_id,
+                        params.as_ref().and_then(|v| v["ifUpdatedAt"].as_i64()),
+                    )
+                    .map_err(to_rpc)?,
+            )
+            .map_err(|error| RpcError::new("invalid_json", error.to_string()))
         });
     }
     {
