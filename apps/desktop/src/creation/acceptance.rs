@@ -533,6 +533,8 @@ pub fn validate_detailed(contract: &Contract, source: &str) -> GoofResult<Accept
     Ok(report)
 }
 
+pub(super) const LIVE_TRIGGER: &str = "a live trigger";
+
 pub fn live_input_reference() -> String {
     format!(
         "Live inputs: chat, declared controls, custom events [{}] and OBS notifications (obs.<eventType> with obs.state.read; eventType: {}). Time advances the clock and delivers the timer events the goof schedules with ctx.clock.schedule; ctx.clock.cancel drops a pending timer. Delays, countdowns and autonomous wakeups are buildable. Injected tick, timer and scene inputs are simulation-only.",
@@ -608,6 +610,11 @@ pub fn validate_live_inputs(
                     {
                         return Err(invalid("OBS events require obs.state.read on obs"));
                     }
+                }
+                HostEvent::Custom { .. } => {
+                    return Err(invalid(
+                        "the live runtime cannot deliver this custom input. Use a listed live event, a control for a panel button, or a chat message matching the approved trigger.",
+                    ).with_expected(LIVE_TRIGGER));
                 }
                 _ => {
                     return Err(invalid(&format!(

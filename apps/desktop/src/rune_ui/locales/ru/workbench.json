@@ -1,7 +1,9 @@
 {
   "Recent work": "Недавние задачи",
   "Describe your idea on Home, then review and approve it here.": "Опишите идею на Главной, а здесь проверьте и одобрите план сборки.",
-  "Full conversation": "Вся переписка",
+  "Request changes": "Предложить изменения",
+  "I couldn’t detect that trigger. Try a button you press or a specific chat message.": "Не удалось определить событие. Попробуйте указать кнопку или конкретное сообщение в чате.",
+  "I couldn’t verify the plan. Try describing one action and what should trigger it.": "Не удалось проверить план. Опишите одно действие и что должно его запустить.",
   "Conversation": "Переписка",
   "recently": "недавно",
   "Cancel draft": "Отменить черновик",

@@ -65,6 +65,11 @@ export default async function run() {
       !building.texts.includes("AGENT SESSIONS") && !building.texts.includes("TRANSCRIPT"),
       "the in-flight job stays visible without agent sessions or transcripts");
     const progress = building.elements.find(e => e.key === "workbench-progress");
+    const card = snap => snap.elements.find(e => e.key === "workbench-plan");
+    const busy = building.elements.find(e => e.key === "workbench-card-busy");
+    assert(card(review) && card(building) && busy?.path.startsWith(card(building).path + "/") &&
+      Math.abs(card(review).target[0] - card(building).target[0]) < 2 && building.texts.includes(GOOF_NAME),
+      "the named plan stays put while its activity indicator runs");
     assert(progress && Math.abs(progress.target[0] - prompt.target[0]) < 2 &&
       building.texts.includes("Building your goof…") && !building.texts.includes("Working…") &&
       !building.texts.includes("Building"), "one build status replaces approval in the conversation");

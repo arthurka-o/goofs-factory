@@ -712,6 +712,7 @@ export async function caseOverlappingFeedback() {
       await desktop.rpc("ui.click", { target: "role:button:Workbench" });
       await waitFor(async () => hasElementKey(await desktop.rpc("ui.snapshot"), "creation-approve:" + jobId),
         { label: "original plan before concurrent feedback" });
+      await desktop.rpc("ui.click", { target: "key:creation-edit:" + jobId });
       await desktop.rpc("ui.setInput", { key: "creation.feedback." + jobId, value: message });
       await desktop.rpc("ui.click", { target: "key:creation-feedback:" + jobId });
       const events = async () => (await desktop.rpc("creation.events", { jobId })).events;
@@ -731,6 +732,53 @@ export async function caseOverlappingFeedback() {
       await expectRpcError(desktop.rpc("creation.approve", { jobId }), "invalid_state");
     });
   }
+}
+
+async function caseUnknownTrigger() {
+  const request = "Announce a goal when someone scores.";
+  const voice = "Use text-to-speech";
+  const event = { type: "custom", name: "game.goal" };
+  const source = "export const scenarios = " + JSON.stringify([{ id: "item-1", steps: [
+    {event, expect: [{path:"goals", equals: 1}]},
+  ]}]) + ";";
+  const action = "I’ll press a button in Studio";
+  const corrected = "When I press Goal in Studio, say GOAL using text-to-speech.";
+  await withDesktop({
+    interpret: [
+      {outcome:"brainstorm", reply:"How should I announce a goal?", choices:[voice,"Play my recording"]},
+      contractAnswer([{text:"When someone scores, say GOAL using text-to-speech.",outward:true}], "Goal Call"),
+    ],
+    acceptance: [{source}, {source, expectPrompt:["the live runtime cannot deliver this custom input"]}],
+    delta: [{outcome:"delta", expectPrompt:[voice,action], reply:"I’ll add the Goal button.",
+      changes:[{id:"item-1",text:corrected,outward:true}], removals:[], additions:[]}],
+  }, null, async desktop => {
+    const {id:jobId} = await desktop.rpc("creation.start", {description:request});
+    await waitStage(desktop, jobId, "brainstorming");
+    await desktop.rpc("creation.feedback", {jobId,message:voice});
+    await waitStage(desktop, jobId, "awaiting_contract");
+    await desktop.rpc("creation.approve", {jobId});
+    const waiting = await waitStage(desktop,jobId,["failed","awaiting_contract"]);
+    assert(waiting.result.requiresAnswer && !waiting.contract.approvedAt && !waiting.candidateId,
+      "an undeliverable event returns to the same conversation before any build");
+    await expectRpcError(desktop.rpc("creation.approve",{jobId}),"invalid_state");
+    await desktop.rpc("ui.start");
+    await desktop.rpc("ui.click", {target:"role:button:Workbench"});
+    const recovery = await waitFor(async () => {
+      const s = await desktop.rpc("ui.snapshot",{waitMs:80});
+      return s.texts.includes(action) && s;
+    },{label:"choose a real trigger after a rejected custom event"});
+    assert(recovery.texts.includes(voice) && recovery.texts.includes("Goal Call") &&
+      recovery.texts.filter(t=>t==="Recommended").length===1 && !hasElementKey(recovery,"creation-approve:"+jobId),
+      "the trigger question retains the voice decision and shows exactly one recommendation");
+    await desktop.rpc("ui.click",{target:"role:radio:"+action});
+    await desktop.rpc("ui.click",{target:"role:button:Send answer"});
+    const revised=await waitFor(async()=>{
+      const job=await desktop.rpc("creation.get",{jobId});
+      return job.contract.revision===2 && job;
+    },{label:"corrected trigger awaits fresh approval"});
+    assert(revised.contract.items[0].text===corrected && !revised.contract.approvedAt &&
+      revised.stage==="awaiting_contract" && !revised.candidateId, "a trigger selection cannot approve the replacement plan");
+  });
 }
 
 async function caseAcceptanceRetryFailure() {
@@ -1978,13 +2026,10 @@ async function caseRussianDelivery() {
       const done = await waitStage(desktop, id, "done", 60000);
       assert(done.result.summary === summary && done.result.caveats.includes(caveat), "diagnostics keep the builder notes");
       const delivered = await screen("Ваш гуф готов");
-      assert(delivered.includes(name) && !delivered.includes(behavior) && delivered.includes("Открыть гуф"),
-        "delivery keeps the way into Studio without repeating the plan");
+      assert(delivered.includes(name) && delivered.includes("Утверждённый план") && delivered.includes(behavior) &&
+        delivered.includes("Открыть гуф"), "the approved wording stays visible beside delivery in Russian");
       assert(!delivered.includes(summary) && !delivered.includes(caveat), "delivery omits technical notes");
       assert(delivered.includes(prompt), "Workbench keeps the original request");
-      await desktop.rpc("ui.click", { target: "key:workbench-conversation" });
-      assert((await screen("Утверждённый план")).includes(behavior), "the approved wording stays available in Russian");
-      await desktop.rpc("ui.key", { key: "Escape" });
       for (const [target, section] of [["Назад на Главную", "your"], ["Библиотека", "library"]]) {
         await desktop.rpc("ui.click", { target });
         const texts = await waitFor(async () => {
@@ -2129,6 +2174,8 @@ async function caseCreationUi() {
       assert(!returned.texts.includes("Add sentence"), "review does not ask the streamer to edit specification sentences");
       const feedbackKey = "creation.feedback." + job.id;
       const feedbackAction = "creation-feedback:" + job.id;
+      assert(!hasElementKey(returned,feedbackKey), "review hides the editor until requested");
+      await desktop.rpc("ui.click", { target: "key:creation-edit:" + job.id });
       const typed = await desktop.rpc("ui.setInput", { key: feedbackKey, value: "also make every cheer add five points" });
       assert(buttons(typed, "Update plan").length === 1 && !buttons(typed, "Approve & build").length, "typed feedback replaces approval with one update action");
       const updating = await desktop.rpc("ui.click", { target: "key:" + feedbackAction });
@@ -2194,6 +2241,7 @@ async function caseCreationUi() {
       );
       await waitUi(s => !s.pending.includes(feedbackAction) && buttons(s, "Approve & build").length === 1,
         "the updated plan is available for approval or another question");
+      await desktop.rpc("ui.click", { target: "key:creation-edit:" + job.id });
       await desktop.rpc("ui.setInput", { key: feedbackKey, value: "Does this include cheers?" });
       await desktop.rpc("ui.click", { target: "role:button:Update plan" });
       const explained = await waitUi(s => s.creation.some(item => item.id === job.id && item.revision === 2 &&
@@ -2210,13 +2258,12 @@ async function caseCreationUi() {
       const doneJob = done.creation.find((item) => item.id === job.id);
       assert(doneJob.items[0].text === "When someone chats or cheers, the goof raises its score.", "approving builds the updated contract");
       assert(done.texts.includes("Your goof is ready"), "the creation UI shows the delivered goof");
-      assert(!done.texts.includes(doneJob.items[0].text) && !done.texts.includes("built the counter") &&
-        !done.texts.includes("Viewers won’t see an overlay."), "delivery focuses on rehearsal rather than repeating the plan");
-      await desktop.rpc("ui.click", { target: "key:workbench-conversation" });
-      await waitUi(s => hasElementKey(s, "workbench-dialog") && s.texts.includes("Approved plan") &&
-        s.texts.includes(doneJob.items[0].text) && !s.texts.includes("built the counter"), "conversation preserves the approved behavior");
-      await desktop.rpc("ui.key", { key: "Escape" });
-      await waitUi(s => !hasElementKey(s, "workbench-dialog"), "back to delivery");
+      assert(done.texts.includes("Approved plan") && done.texts.includes(doneJob.items[0].text) &&
+        !done.texts.includes("built the counter") && !hasElementKey(done, "workbench-conversation"),
+        "delivery keeps the approved plan in view without a history dialog");
+      const turns = ["also make every cheer add five points", "Should every cheer add five points, or only once per stream?",
+        "Each cheer adds five points", "I made every cheer add five points.", "Does this include cheers?", "Yes, cheers count too."];
+      assertEqual(done.texts.filter(t => turns.includes(t)), turns, "all questions and answers survive delivery in order");
       assertEqual(buttons(done, "Open goof").length, 1, "delivery offers a single route into Studio");
       assert(buttons(done, "Back to Home").length === 1, "delivery keeps the return path");
       const namedManifest = JSON.parse(readFileSync(join(desktop.profile, "workspace", "goofs", "chats-raise-the-score", "goof.json"), "utf8"));
@@ -2293,10 +2340,12 @@ async function caseCreationUi() {
       assert(revisionReview.texts.includes("Review the plan"), "the Workbench shows the revision contract review");
       assert(revisionJob.items.find((item) => item.id === "item-1").text.includes("raises its score by two"), "the revision review shows the changed sentence");
       const revisionKey = "creation.feedback." + revisionJob.id;
+      await desktop.rpc("ui.click", { target: "key:creation-edit:" + revisionJob.id });
       const edit = await desktop.rpc("ui.setInput", { key: revisionKey, value: "make it three" });
       assert(buttons(edit, "Update plan").length === 1 && !buttons(edit, "Approve change").length, "a revision draft blocks approval");
       const cleared = await desktop.rpc("ui.setInput", { key: revisionKey, value: "   " });
-      assert(buttons(cleared, "Approve change").length === 1 && !buttons(cleared, "Update plan").length, "whitespace restores revision approval");
+      assert(!buttons(cleared, "Approve change").length && buttons(cleared, "Update plan")[0]?.disabled, "whitespace cannot send or approve");
+      await desktop.rpc("ui.click", { target: "key:creation-discard:" + revisionJob.id });
       await desktop.rpc("ui.click", { target: "key:creation-approve:" + revisionJob.id });
       const revisionDone = await waitUi(
         (snap) => snap.creation.some((item) => item.id === revisionJob.id && item.stage === "done"),
@@ -2477,6 +2526,7 @@ export default async function run() {
   await caseInterpretAndEdits();
   await caseOverlappingFeedback();
   await caseAcceptanceRetryFailure();
+  await caseUnknownTrigger();
   await caseBuildRepairAndDeniedTestWrite();
   await caseDraftConflict();
   await caseTwitchAcceptance();

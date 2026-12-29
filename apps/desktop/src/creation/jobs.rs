@@ -108,7 +108,11 @@ pub fn can_transition(from: JobStage, to: JobStage) -> bool {
         ),
         JobStage::Accepting => matches!(
             to,
-            JobStage::Building | JobStage::Failed | JobStage::Cancelled | JobStage::Interrupted
+            JobStage::AwaitingContract
+                | JobStage::Building
+                | JobStage::Failed
+                | JobStage::Cancelled
+                | JobStage::Interrupted
         ),
         JobStage::Building => matches!(
             to,

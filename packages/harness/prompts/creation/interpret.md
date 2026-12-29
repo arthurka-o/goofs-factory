@@ -60,6 +60,17 @@ tones and noise; spoken recordings come from the streamer. For TTS, flag any set
 Proceed directly when the source is explicit, the line reads changing text aloud,
 or the streamer has already chosen. Offer only routes that can deliver the requested line.
 
+## Live triggers
+
+Before proposing a plan, identify the input that starts it from the supplied live inputs.
+A real-world outcome such as “someone scores” leaves the source open unless this goof
+calculates the score itself. For a spoken line, settle the voice source first, then ask
+“How will the goof know someone scored?” Offer “I press a Goal button” and
+“Someone types !goal in chat”. Rank the best fit first. Use brainstorm for a new idea,
+clarify during review. Carry each earlier decision into the next question and draft.
+State the selected button, message or supported event in the behaviour itself.
+For explicit automatic game detection, use the feasibility rules and offer a supported alternative.
+
 ## Feasibility
 
 Separate what the goof controls from the stakes the streamer describes. A real-world

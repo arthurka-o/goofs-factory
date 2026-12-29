@@ -13,6 +13,10 @@ The test file is frozen after you write it; the builder will see it but cannot c
 - Give every scenario a short `description`, an optional `seed`, and `steps`.
 - Use the supplied scenario and event declarations. Expectation paths address state after
   the step; use dot-separated paths.
+- Match the approved trigger to a live input. For a streamer’s Goal button use
+  `{ type: "control", id: "goal", value: true }`. For a chat command use a chat event
+  with the approved message. Reserve custom events for exact names from the live input list.
+  Model a score earned within the goof by playing the steps that earn it.
 - Test a scheduled delay with a trigger followed by steps containing only `atMs` and `expect`
   just before and at the deadline. For a visible countdown, also assert a lower positive
   remaining time midway through it. The simulator delivers scheduled wakeups itself. Test

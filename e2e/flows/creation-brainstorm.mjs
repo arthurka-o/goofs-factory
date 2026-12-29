@@ -258,14 +258,13 @@ export default async function run() {
     assert(translated.elements.some(e => e.role === "radio" && e.name === "Другой вариант") &&
       hasButton(translated, "Отправить ответ") && !hasButton(translated, "Одобрить и собрать"),
       "Russian choices still require explicit submission");
-    await click("key:workbench-conversation");
-    const history = await waitUi(s => element(s, "workbench-dialog")?.name === "Переписка", "Russian full conversation");
-    const dialog = element(history, "workbench-dialog");
-    const messages = history.elements.filter(e => e.path.startsWith(dialog.path + "/")).map(e => e.text);
-    assert([PROMPT, FIRST_REPLY, PICK, SECOND_REPLY].every(t => messages.includes(t)) && !messages.some(t => t?.includes(custom)),
-      "the full conversation lists only submitted messages");
+    const thread = translated.elements.find(e => e.role === "region" && e.name === "Переписка");
+    const messages = translated.elements.filter(e => e.path.startsWith(thread.path + "/")).map(e => e.text);
+    assert([PROMPT, FIRST_REPLY, PICK, SECOND_REPLY].every(t => messages.includes(t)) &&
+      !element(translated, "workbench-conversation"), "all questions and replies are inline in Russian");
+    await click("key:workbench-recent");
     const modal = await key("cmd+k");
-    assert(!modal.palette && element(modal, "workbench-dialog"), "the dialog keeps shortcuts out of the main window");
+    assert(!modal.palette && element(modal, "workbench-dialog"), "recent work keeps shortcuts out of the main window");
     await key("Escape");
     await waitUi(s => !element(s, "workbench-dialog") && s.texts.includes("Ваш ответ: " + custom), "Escape keeps unsent work");
     await desktop.rpc("settings.set", { key: "ui.language", value: "en" });
@@ -284,12 +283,17 @@ export default async function run() {
     assert(!review.elements.some(e => e.role === "radio") && !hasButton(review, "Send answer") &&
       ![ALTERNATIVE, DECISION, "Every message", "Use a command"].some(label => hasButton(review, label)),
       "finished questions and generic chat triggers stay out of the contract");
+    assert(!element(review, feedbackKey) && hasButton(review, "Request changes") &&
+      [FIRST_REPLY, PICK, SECOND_REPLY, DECISION].every(text => review.texts.includes(text)), "review keeps every turn and hides the editor");
+    await click("key:creation-edit:" + jobId);
+    await waitUi(s => s.focusedKey === feedbackKey && !hasButton(s,"Approve & build") && send(s)?.disabled,
+      "request changes opens a focused reply above the actions");
     const editing = await answer("Make the total private.");
     assert(hasButton(editing, "Update plan") && !hasButton(editing, "Approve & build"), "an edit blocks approval");
     await click("key:" + feedbackKey);
     await key("cmd+a");
     await key("cmd+x");
-    await waitUi(s => hasButton(s, "Approve & build") && !hasButton(s, "Update plan"), "native cut clears the change");
+    await waitUi(s => !hasButton(s, "Approve & build") && send(s)?.disabled, "cut keeps the editor open for undo without allowing approval");
     await key("cmd+z");
     const draft = await waitUi(s => hasButton(s, "Update plan") && !hasButton(s, "Approve & build"), "native undo blocks approval again");
     assert(hasButton(draft, "Discard edit"), "the pending change can be discarded");

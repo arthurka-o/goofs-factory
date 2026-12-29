@@ -18,8 +18,6 @@ use crate::rune_ui::widgets::{
 };
 use crate::rune_ui::{Layout, Screen, Ui};
 
-pub(super) use conversation::conversation;
-
 #[derive(Clone, Copy)]
 struct Metrics {
     small: bool,
@@ -35,15 +33,6 @@ impl Metrics {
             compact: l.width <= 1020.,
             short: l.height <= 754.,
             stacked: l.width <= 680.,
-        }
-    }
-
-    fn embedded() -> Self {
-        Self {
-            small: true,
-            compact: true,
-            short: true,
-            stacked: true,
         }
     }
 
@@ -73,27 +62,22 @@ pub(super) fn plan_name(job: &CreationRow) -> Option<&str> {
         .filter(|s| !s.trim().is_empty())
 }
 
-pub(super) fn review(state: &Ui, p: &Pal, job: &CreationRow, layout: Layout) -> El {
+fn spread(layout: Layout, id: &str, thread: El, plan: Option<El>) -> El {
     let l = Metrics::new(layout);
-    let thread = conversation::thread(state, p, job, l, false);
-    if !question(job) {
-        return timeline(
-            format!("workbench-review:{}:{}", job.id, job.updated_at),
-            l,
-            thread,
-        );
-    }
     let width = layout.surface_width().min(1060.);
     let top = if l.short { 24. } else { 40. };
-    let plan = plan::draft_sheet(state, p, job, l);
     let scroll = |pane: &str| {
         col()
             .min_w(0.)
             .min_h(0.)
             .pt(top)
             .pb(32.)
-            .key(format!("workbench-{pane}:{}:{}", job.id, job.updated_at))
-            .scroll(ScrollSpec::default())
+            .key(format!("workbench-{pane}:{id}"))
+            .scroll(if pane == "thread" {
+                ScrollSpec::stick_bottom()
+            } else {
+                ScrollSpec::default()
+            })
     };
     if l.stacked {
         return scroll("stack")
@@ -102,14 +86,14 @@ pub(super) fn review(state: &Ui, p: &Pal, job: &CreationRow, layout: Layout) -> 
             .w_full()
             .gap(26.)
             .child(thread)
-            .child(plan);
+            .children(plan);
     }
     let gap = if l.compact {
         l.size(0., 34., 24.)
     } else {
         (layout.width * 0.06).clamp(40., 92.)
     };
-    let plan_width = (width - gap) / (1. + l.size(1.26, 1.16, 1.13));
+    let plan_width = ((width - gap) * 0.41).min(388.);
     row()
         .w_full()
         .min_w(0.)
@@ -119,18 +103,55 @@ pub(super) fn review(state: &Ui, p: &Pal, job: &CreationRow, layout: Layout) -> 
         .justify_center()
         .gap(gap)
         .child(scroll("thread").w(width - gap - plan_width).child(thread))
-        .child(scroll("plan").w(plan_width).child(plan))
+        .child(scroll("plan").w(plan_width).children(plan))
 }
 
-// Studio supplies the request above this embedded editor and owns the scroll area.
-pub fn contract_card(state: &Ui, p: &Pal, job: &CreationRow) -> El {
-    let l = Metrics::embedded();
+fn side_card(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> Option<El> {
+    let inline = l.stacked
+        && job.stage == JobStage::AwaitingContract
+        && !question(job)
+        && !state.workbench.sending(job);
+    (!inline).then(|| plan::card(state, p, job, l))
+}
+
+pub(super) fn changes(state: &Ui, p: &Pal, goof: &GoofRow, layout: Layout) -> El {
+    let thread = super::studio::changes(state, p, goof, layout);
+    let latest = state
+        .snapshot
+        .creation
+        .iter()
+        .filter(|job| job.goof_id.as_ref() == Some(&goof.id))
+        .max_by_key(|job| (job.created_at, &job.id));
+    if let Some(job) = latest {
+        return spread(
+            layout,
+            &goof.id,
+            thread,
+            side_card(state, p, job, Metrics::new(layout)),
+        );
+    }
     col()
         .w_full()
         .min_w(0.)
-        .gap(20.)
-        .child(conversation::thread(state, p, job, l, true))
-        .children(question(job).then(|| plan::draft_sheet(state, p, job, l)))
+        .min_h(0.)
+        .grow(1.)
+        .shrink()
+        .items_center()
+        .scroll(ScrollSpec::default())
+        .py(30.)
+        .child(
+            col()
+                .w_full()
+                .max_w(1060.)
+                .min_w(0.)
+                .gap(18.)
+                .child(surface::subheading(p, &goof.name))
+                .child(thread),
+        )
+}
+
+pub(super) fn contract_card(state: &Ui, p: &Pal, job: &CreationRow, layout: Layout) -> El {
+    conversation::review(state, p, job, Metrics::new(layout), true)
 }
 
 fn actions() -> El {
@@ -208,29 +229,9 @@ fn cancel(state: &Ui, p: &Pal, job: &CreationRow) -> El {
         })
 }
 
-fn timeline(key: String, l: Metrics, thread: El) -> El {
-    col()
-        .key(key)
-        .w_full()
-        .min_w(0.)
-        .min_h(0.)
-        .grow(1.)
-        .shrink()
-        .items_center()
-        .scroll(ScrollSpec::default())
-        .py(if l.short { 24. } else { 40. })
-        .child(
-            col()
-                .w_full()
-                .max_w(1060.)
-                .min_w(0.)
-                .items_start()
-                .child(thread.w_full().max_w(790.).min_w(0.)),
-        )
-}
-
 pub(super) fn detail(state: &Ui, p: &Pal, job: &CreationRow, layout: Layout) -> El {
     let l = Metrics::new(layout);
+    let card = side_card(state, p, job, l);
     let response = match job.stage {
         JobStage::Interpreting => progress(state, p, job, tr("Understanding your request…")),
         JobStage::Accepting => progress(state, p, job, tr("Preparing checks…")),
@@ -245,16 +246,17 @@ pub(super) fn detail(state: &Ui, p: &Pal, job: &CreationRow, layout: Layout) -> 
             titled_card(p, tr("Cancelled"), Some(tr("Nothing was changed."))).child(home(p))
         }
         JobStage::Brainstorming | JobStage::AwaitingContract => {
-            return review(state, p, job, layout);
+            return spread(
+                layout,
+                &job.id,
+                conversation::review(state, p, job, l, false),
+                card,
+            );
         }
     };
     let mut reply = col().w_full().min_w(0.).gap(12.);
     if job.stage == JobStage::Answered {
         reply = reply.child(surface::subheading(p, tr("Question")));
-    } else if job.stage != JobStage::Interpreting
-        && let Some(name) = plan_name(job).filter(|name| *name != job.description)
-    {
-        reply = reply.child(surface::subheading(p, name));
     }
     reply = reply.child(response);
     let mut links = actions();
@@ -266,33 +268,25 @@ pub(super) fn detail(state: &Ui, p: &Pal, job: &CreationRow, layout: Layout) -> 
         links =
             links.child(button(p, tr("Open goof")).on_press(move |s: &mut Ui| s.open_goof(&id)));
     }
-    if job.stage == JobStage::Done
-        || job.result["review"]
-            .as_array()
-            .is_some_and(|items| !items.is_empty())
-    {
-        links = links.child(workbench::conversation_button(p, &job.id));
-    }
-    timeline(
-        format!("workbench-thread:{}", job.id),
-        l,
-        conversation::exchange(p, l, &job.description, reply.child(links)),
-    )
+    let thread = conversation::transcript(p, l, job, reply.child(links));
+    spread(layout, &job.id, thread, card)
 }
 
 pub(super) fn starting(p: &Pal, layout: Layout, prompt: &str) -> El {
     let l = Metrics::new(layout);
-    timeline(
-        "workbench-start".to_owned(),
+    let thread = conversation::exchange(
+        p,
         l,
-        conversation::exchange(
-            p,
-            l,
-            prompt,
-            body(tr("Understanding your request…"), p.text_muted)
-                .w_full()
-                .wrap(),
-        ),
+        prompt,
+        body(tr("Understanding your request…"), p.text_muted)
+            .w_full()
+            .wrap(),
+    );
+    spread(
+        layout,
+        "starting",
+        thread,
+        Some(plan::starting(p, l, prompt)),
     )
 }
 
@@ -505,10 +499,17 @@ pub fn outcome_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
 }
 
 fn failed_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
-    let detail = job
-        .error
-        .as_deref()
-        .unwrap_or(tr("The build did not finish."));
+    let detail = match (job.error_tag.as_deref(), job.error.as_deref()) {
+        (Some("acceptance_invalid"), Some(reason))
+            if reason.contains("the live runtime cannot deliver") =>
+        {
+            tr("I couldn’t detect that trigger. Try a button you press or a specific chat message.")
+        }
+        (Some("acceptance_invalid"), _) => {
+            tr("I couldn’t verify the plan. Try describing one action and what should trigger it.")
+        }
+        (_, reason) => reason.unwrap_or(tr("The build did not finish.")),
+    };
     let mut out = titled_card(pal, tr("That did not finish"), Some(detail));
     if job.error_tag.as_deref() == Some("budget_exhausted") {
         out = out.child(status_dot(

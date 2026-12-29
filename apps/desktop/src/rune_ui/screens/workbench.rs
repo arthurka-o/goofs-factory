@@ -13,11 +13,6 @@ use crate::rune_ui::theme::Pal;
 use crate::rune_ui::widgets::Clickable;
 use crate::rune_ui::{Layout, Screen, Ui};
 
-enum Dialog {
-    Recent,
-    Conversation(String),
-}
-
 #[derive(Default)]
 struct Answers {
     selected: Option<usize>,
@@ -32,18 +27,18 @@ struct PendingAnswer {
 
 #[derive(Default)]
 pub struct Workbench {
-    dialog: Option<Dialog>,
+    recent_open: bool,
     answers: HashMap<String, Answers>,
     sent: HashMap<String, PendingAnswer>,
 }
 
 impl Workbench {
     pub fn is_open(&self) -> bool {
-        self.dialog.is_some()
+        self.recent_open
     }
 
     pub fn close(&mut self) {
-        self.dialog = None;
+        self.recent_open = false;
     }
 
     pub fn feedback_failed(&mut self, id: &str, inputs: &mut HashMap<String, TextEdit>) {
@@ -81,10 +76,15 @@ impl Workbench {
         self.answers.get(id)?.selected
     }
 
-    pub(super) fn sending(&self, job: &CreationRow) -> bool {
+    pub(super) fn pending_reply(&self, job: &CreationRow) -> Option<&str> {
         self.sent
             .get(&job.id)
-            .is_some_and(|sent| sent.updated_at == job.updated_at)
+            .filter(|sent| sent.updated_at == job.updated_at)
+            .map(|sent| sent.text.trim())
+    }
+
+    pub(super) fn sending(&self, job: &CreationRow) -> bool {
+        self.pending_reply(job).is_some()
     }
 }
 
@@ -154,7 +154,7 @@ pub fn can_approve(state: &Ui, id: &str) -> bool {
         job.stage == JobStage::AwaitingContract
             && !requires_answer(&job.result)
             && !state.workbench.sending(job)
-            && state.input(&feedback_key(id)).text.trim().is_empty()
+            && !state.inputs.contains_key(&feedback_key(id))
             && !state.is_pending(&format!("creation-approve:{id}"))
             && !state.is_pending(&format!("creation-cancel:{id}"))
     })
@@ -225,7 +225,7 @@ pub fn view(state: &Ui, p: &Pal, l: Layout) -> El {
                     .child(glyph(Glyph::Down, 13., p.text_muted))
                     .on_press(|s: &mut Ui, tx: &mut rune::Tx| {
                         tx.instant();
-                        s.workbench.dialog = Some(Dialog::Recent)
+                        s.workbench.recent_open = true
                     }),
             );
         }
@@ -246,32 +246,7 @@ pub fn view(state: &Ui, p: &Pal, l: Layout) -> El {
         .scroll(ScrollSpec::default())
         .py(30.);
     if let Some(goof) = changes {
-        let revision = state
-            .snapshot
-            .creation
-            .iter()
-            .filter(|job| job.mode == "revise" && job.goof_id.as_ref() == Some(&goof.id))
-            .max_by_key(|job| (job.created_at, &job.id));
-        if let Some(job) = revision.filter(|job| job.stage == JobStage::AwaitingContract)
-            && !state
-                .snapshot
-                .candidates
-                .iter()
-                .any(|c| c.goof_id == goof.id && c.status == "ready")
-        {
-            return page.child(customize::review(state, p, job, l));
-        }
-        return page.child(
-            scroll.key(format!("workbench-changes:{}", goof.id)).child(
-                col()
-                    .w_full()
-                    .max_w(1060.)
-                    .min_w(0.)
-                    .gap(18.)
-                    .child(surface::subheading(p, &goof.name))
-                    .child(super::studio::changes(state, p, goof)),
-            ),
-        );
+        return page.child(customize::changes(state, p, goof, l));
     }
     if let Some(title) = &state.creating_title {
         return page.child(customize::starting(p, l, title));
@@ -292,40 +267,12 @@ pub fn view(state: &Ui, p: &Pal, l: Layout) -> El {
     page.child(customize::detail(state, p, job, l))
 }
 
-pub(super) fn conversation_button(p: &Pal, id: &str) -> El {
-    let id = id.to_owned();
-    let label = tr("Full conversation");
-    row()
-        .min_h(28.)
-        .min_w(0.)
-        .gap(6.)
-        .items_center()
-        .radius(5.)
-        .hover(p.hover)
-        .press(p.pressed)
-        .clickable(p, label)
-        .key("workbench-conversation")
-        .child(glyph(Glyph::Clock, 15., p.text_muted))
-        .child(
-            txt(label, 12.5, 540., 16.25, -0.168, p.text_muted)
-                .min_w(0.)
-                .shrink()
-                .wrap(),
-        )
-        .on_press(move |s: &mut Ui| s.workbench.dialog = Some(Dialog::Conversation(id.clone())))
-}
-
 pub fn overlay(root: El, state: &Ui, p: &Pal, l: Layout) -> El {
-    let (title, list) = match &state.workbench.dialog {
-        Some(Dialog::Recent) => (tr("Recent work"), history_list(state, p)),
-        Some(Dialog::Conversation(id)) => {
-            let Some(job) = state.creation_job(id) else {
-                return root;
-            };
-            (tr("Conversation"), customize::conversation(p, job))
-        }
-        None => return root,
-    };
+    if !state.workbench.is_open() {
+        return root;
+    }
+    let title = tr("Recent work");
+    let list = history_list(state, p);
     let dialog = col()
         .key("workbench-dialog")
         .role("dialog")

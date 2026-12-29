@@ -4,46 +4,20 @@ use super::*;
 use crate::rune_ui::widgets::styled_area;
 
 fn history(job: &CreationRow) -> Vec<(bool, &str)> {
-    let mut turns = vec![(false, job.description.as_str())];
-    if let Some(review) = job.result["review"].as_array() {
-        for (i, turn) in review.iter().enumerate() {
-            let Some(text) = turn["text"].as_str().filter(|s| !s.trim().is_empty()) else {
-                continue;
-            };
-            let factory = turn["role"] == "assistant";
-            if i != 0 || factory || text != job.description {
-                turns.push((factory, text));
-            }
-        }
+    let mut turns: Vec<_> = job.result["review"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|turn| {
+            let text = turn["text"].as_str().filter(|s| !s.trim().is_empty())?;
+            Some((turn["role"] == "assistant", text))
+        })
+        .collect();
+    // Brainstorms and accepted alternatives already include the request; review-only jobs start with feedback.
+    if !turns.contains(&(false, job.description.as_str())) {
+        turns.insert(0, (false, job.description.as_str()));
     }
     turns
-}
-
-pub(in crate::rune_ui::screens) fn conversation(p: &Pal, job: &CreationRow) -> El {
-    let mut out = col().w_full().min_w(0.).gap(21.);
-    for (factory, text) in history(job) {
-        out = out.child(
-            col()
-                .w_full()
-                .min_w(0.)
-                .gap(5.)
-                .child(txt(author(factory), 13., 590., 19.5, -0.15, p.text_muted))
-                .child(body(text, p.text).w_full().wrap()),
-        );
-    }
-    if job.stage == JobStage::Done {
-        let mut plan = col()
-            .w_full()
-            .min_w(0.)
-            .gap(10.)
-            .child(surface::rule(p))
-            .child(surface::subheading(p, tr("Approved plan")));
-        if let Some(version) = job.result_text("version") {
-            plan = plan.child(small(version, p.text_muted));
-        }
-        out = out.child(plan.child(plan::approved(p, job, Metrics::embedded())));
-    }
-    out
 }
 
 fn author(factory: bool) -> &'static str {
@@ -69,15 +43,26 @@ fn paragraph(p: &Pal, l: Metrics, text: &str) -> El {
     .wrap()
 }
 
-pub(super) fn exchange(p: &Pal, l: Metrics, prompt: &str, response: El) -> El {
-    col()
+fn messages(p: &Pal, l: Metrics, turns: &[(bool, &str)]) -> El {
+    let mut list = col()
         .w_full()
         .min_w(0.)
-        .gap(if l.short { 18. } else { 27. })
+        .gap(l.size(if l.short { 18. } else { 27. }, 21., 19.))
         .role("region")
-        .label(tr("Conversation"))
-        .child(turn(p, l, false, paragraph(p, l, prompt), false))
-        .child(turn(p, l, true, response, false))
+        .label(tr("Conversation"));
+    for (i, &(factory, text)) in turns.iter().enumerate() {
+        list =
+            list.child(turn(p, l, factory, paragraph(p, l, text), false).key(format!("turn-{i}")));
+    }
+    list
+}
+
+pub(super) fn exchange(p: &Pal, l: Metrics, prompt: &str, response: El) -> El {
+    messages(p, l, &[(false, prompt)]).child(turn(p, l, true, response, false))
+}
+
+pub(super) fn transcript(p: &Pal, l: Metrics, job: &CreationRow, response: El) -> El {
+    messages(p, l, &history(job)).child(turn(p, l, true, response, false))
 }
 
 fn turn(p: &Pal, l: Metrics, factory: bool, content: El, asking: bool) -> El {
@@ -117,43 +102,29 @@ fn turn(p: &Pal, l: Metrics, factory: bool, content: El, asking: bool) -> El {
         )
 }
 
-pub(super) fn thread(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, embedded: bool) -> El {
+pub(super) fn review(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, embedded: bool) -> El {
     let asking = question(job);
     let mut turns = history(job);
-    let prompt = if asking && turns.last().is_some_and(|(factory, _)| *factory) {
+    if embedded {
+        turns.remove(0);
+    }
+    if let Some(sent) = state.workbench.pending_reply(job) {
+        turns.push((false, sent));
+        return messages(p, l, &turns).child(turn(
+            p,
+            l,
+            true,
+            body(tr("Updating the plan…"), p.text_muted).w_full().wrap(),
+            false,
+        ));
+    }
+    let latest = if turns.last().is_some_and(|(factory, _)| *factory) {
         turns.pop().map(|(_, text)| text)
     } else {
         None
     };
-    let gap = if l.small {
-        19.
-    } else if l.short {
-        18.
-    } else {
-        27.
-    };
-    let mut thread = col()
-        .w_full()
-        .min_w(0.)
-        .role("region")
-        .label(tr("Conversation"));
-    let mut messages = col().w_full().min_w(0.).gap(gap);
+    let mut list = messages(p, l, &turns);
     let n = l.size(15., 14., 14.);
-    for (index, &(factory, text)) in turns.iter().enumerate() {
-        if (index == 0 && embedded) || (index > 0 && index + 2 < turns.len() && !embedded) {
-            continue;
-        }
-        let mut content = paragraph(p, l, text);
-        if !asking && factory && index + 1 == turns.len() {
-            content = col()
-                .min_w(0.)
-                .w_full()
-                .gap(16.)
-                .child(content)
-                .child(plan::proposal(state, p, job, l));
-        }
-        messages = messages.child(turn(p, l, factory, content, false));
-    }
     let choices = job.result["review"]
         .as_array()
         .and_then(|turns| turns.last())
@@ -161,7 +132,7 @@ pub(super) fn thread(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, embedde
         .and_then(|turn| turn["choices"].as_array())
         .map(|choices| choices.iter().filter_map(Value::as_str).collect::<Vec<_>>())
         .unwrap_or_default();
-    if let Some(prompt) = prompt {
+    if asking && let Some(prompt) = latest {
         let q = if prompt.chars().count() > 140 {
             n + 1.
         } else {
@@ -182,31 +153,25 @@ pub(super) fn thread(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, embedde
         if !choices.is_empty() {
             content = content.child(radios(state, p, job, l, &choices));
         }
-        messages = messages.child(turn(p, l, true, content, true));
+        list = list.child(turn(p, l, true, content, true));
+    } else if !asking {
+        let mut content = col().w_full().min_w(0.).gap(14.);
+        if let Some(text) = latest {
+            content = content.child(paragraph(p, l, text));
+        }
+        content = content.child(plan::proposal(state, p, job, l));
+        list = list.child(turn(p, l, true, content, false));
+        if !state.inputs.contains_key(&workbench::feedback_key(&job.id)) {
+            return list;
+        }
     }
-    if !asking && !turns.last().is_some_and(|(factory, _)| *factory) {
-        messages = messages.child(turn(p, l, true, plan::proposal(state, p, job, l), false));
-    }
-    thread = thread.child(messages);
-    let mut reply = col()
-        .w_full()
-        .min_w(0.)
-        .pl(if l.stacked { 0. } else { l.indent() });
-    reply = reply.pt(if l.short { 17. } else { 23. }).child(editor(
-        state,
-        p,
-        job,
-        l,
-        !choices.is_empty(),
-    ));
-    if turns.len() > 1 && !embedded {
-        reply = reply.child(
-            row()
-                .pt(12.)
-                .child(workbench::conversation_button(p, &job.id)),
-        );
-    }
-    thread.child(reply)
+    list.child(
+        col()
+            .w_full()
+            .min_w(0.)
+            .pl(if l.stacked { 0. } else { l.indent() })
+            .child(editor(state, p, job, l, !choices.is_empty())),
+    )
 }
 
 fn radios(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: &[&str]) -> El {
@@ -321,9 +286,7 @@ fn editor(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: bool) -> 
     let edit = state.input(&key);
     let ready = !edit.text.trim().is_empty();
     let long = edit.text.trim().chars().count() > 2000;
-    let sending = state.workbench.sending(job);
-    let locked = sending
-        || state.is_pending(&format!("creation-approve:{id}"))
+    let locked = state.is_pending(&format!("creation-approve:{id}"))
         || state.is_pending(&format!("creation-cancel:{id}"));
     let n = if l.small { 13.5 } else { 14. };
     let (label, placeholder) = if asking {
@@ -367,8 +330,7 @@ fn editor(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: bool) -> 
         s.input_mut(&key)
     });
     let mut out = col().w_full().min_w(0.).gap(16.).child(area);
-    if !sending
-        && job.stage == JobStage::Brainstorming
+    if job.stage == JobStage::Brainstorming
         && let Some(message) = job.error.as_deref()
     {
         out = out.child(small(message, p.warning_fg).w_full().wrap().role("alert"));
@@ -382,18 +344,6 @@ fn editor(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: bool) -> 
             .w_full()
             .wrap(),
         );
-    }
-    if sending {
-        return out.child(
-            row()
-                .gap(8.)
-                .items_center()
-                .child(waiting_dots(p, "creation-sending"))
-                .child(body(tr("Working…"), p.text_muted)),
-        );
-    }
-    if !asking && !ready {
-        return out;
     }
     let enabled =
         ready && !long && !locked && !state.is_pending(&format!("creation-feedback:{id}"));

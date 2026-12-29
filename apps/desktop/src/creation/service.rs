@@ -544,7 +544,7 @@ impl CreationService {
                 summary,
                 viewer_overlay,
             } => {
-                let mut review = brainstorm_messages(&job.result);
+                let mut review = review_messages(&job.result);
                 if review.is_empty() {
                     review.push(json!({"role": "user", "text": job.description}));
                 }
@@ -592,7 +592,7 @@ impl CreationService {
                 let active_count = contract.active_count();
                 job.contract_revision = contract.revision;
                 job.contract = Some(contract);
-                let review = brainstorm_messages(&job.result);
+                let review = review_messages(&job.result);
                 job.result = (!review.is_empty()).then(|| json!({"review": review}));
                 job.error = None;
                 job.transition(JobStage::AwaitingContract, now)?;
@@ -627,6 +627,7 @@ impl CreationService {
                 job.contract = None;
                 job.contract_revision = 0;
                 job.result = Some(json!({
+                    "review": review_messages(&job.result),
                     "outcome": "narrow",
                     "reason": reason,
                     "dropped": dropped,
@@ -641,6 +642,7 @@ impl CreationService {
                 job.contract = None;
                 job.contract_revision = 0;
                 job.result = Some(json!({
+                    "review": review_messages(&job.result),
                     "outcome": "blocked",
                     "reason": reason,
                     "missing": missing,
@@ -733,6 +735,7 @@ impl CreationService {
                     let _guard = self.lock();
                     let mut job = self.unchanged_review(&base)?;
                     job.result = Some(json!({
+                        "review": review_messages(&job.result),
                         "outcome": "parked",
                         "problems": validation.problems,
                     }));
@@ -766,7 +769,8 @@ impl CreationService {
             let mut job = self.unchanged_review(&base)?;
             job.contract_revision = edit.contract.revision;
             job.contract = Some(edit.contract.clone());
-            job.result = None;
+            let review = review_messages(&job.result);
+            job.result = (!review.is_empty()).then(|| json!({"review":review}));
             job.error = None;
             job.updated_at = now_ms();
             self.save_job(&job)?;
@@ -1085,6 +1089,18 @@ impl CreationService {
                 .unwrap_or_default();
             let description = validate_description(buildable)?;
             let now = now_ms();
+            if job.mode == CreationMode::Create {
+                let mut review = review_messages(&job.result);
+                if review.is_empty() {
+                    review.push(json!({"role":"user","text":job.description}));
+                }
+                let reason = result["reason"].as_str().unwrap_or_default();
+                review.push(assistant_reply(&format!("{reason}\n{buildable}"), &[]));
+                review.push(json!({"role":"user","text":description}));
+                job.result = Some(json!({"review":review}));
+            } else {
+                job.result = None;
+            }
             job.description = description;
             if job.mode == CreationMode::Revise {
                 if let Some(base) = job.base_contract.clone() {
@@ -1095,7 +1111,6 @@ impl CreationService {
                 job.contract = None;
                 job.contract_revision = 0;
             }
-            job.result = None;
             job.error = None;
             job.transition(JobStage::Interpreting, now)?;
             self.save_job(&job)?;
@@ -1841,6 +1856,13 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
                     if reusable_source.is_some() {
                         return Err(error);
                     }
+                    if attempt == 1
+                        && !revision
+                        && candidate_id.is_none()
+                        && error.expected.as_deref() == Some(acceptance::LIVE_TRIGGER)
+                    {
+                        return self.clarify_trigger(&job);
+                    }
                     continue;
                 }
             };
@@ -1970,6 +1992,46 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. For 
             "acceptance_invalid",
             format!("the acceptance tests stayed invalid: {last_errors}"),
         ))
+    }
+
+    fn clarify_trigger(&self, base: &CreationJob) -> GoofResult<()> {
+        let _guard = self.lock();
+        let mut job = self.load_job(&base.id)?;
+        if job.stage != JobStage::Accepting || job.contract_revision != base.contract_revision {
+            return Ok(());
+        }
+        let (question, button, chat) =
+            match self.storage().setting(crate::core::UI_LANGUAGE)?.as_deref() {
+                Some("ru") => (
+                    "Я не могу определить это событие автоматически. Как запускать действие?",
+                    "Я нажму кнопку в Студии",
+                    "По команде в чате",
+                ),
+                _ => (
+                    "I can’t detect that event automatically. What should trigger the action?",
+                    "I’ll press a button in Studio",
+                    "Use a chat command",
+                ),
+            };
+        let mut review = review_messages(&job.result);
+        review.push(assistant_reply(
+            question,
+            &[button.to_owned(), chat.to_owned()],
+        ));
+        let mut result = review_result(job.result.take(), review, "clarify");
+        result.insert("requiresAnswer".into(), json!(true));
+        job.result = Some(Value::Object(result));
+        if let Some(contract) = &mut job.contract {
+            contract.approved_at = None;
+        }
+        job.transition(JobStage::AwaitingContract, now_ms())?;
+        self.save_job(&job)?;
+        self.add_event(
+            &job.id,
+            "contract_clarified",
+            json!({"outcome":"clarify","revision":job.contract_revision,"reason":"live_trigger"}),
+        )?;
+        Ok(())
     }
 
     fn finish_acceptance(
@@ -2849,7 +2911,8 @@ fn review_prompt(
         serde_json::to_string(&job.platforms).unwrap_or_else(|_| "[]".to_string()),
         viewer_overlay_context(contract),
         serde_json::to_string_pretty(&items).unwrap_or_default(),
-        serde_json::to_string_pretty(history).unwrap_or_default(),
+        serde_json::to_string_pretty(&history[history.len().saturating_sub(MAX_REVIEW_MESSAGES)..])
+            .unwrap_or_default(),
         message,
         serde_json::to_string_pretty(&bindings_metadata()).unwrap_or_default(),
         serde_json::to_string_pretty(tts).unwrap_or_default(),
@@ -2888,9 +2951,10 @@ fn restore_brainstorm_answer(job: &mut CreationJob) -> bool {
 
 fn brainstorm_messages(result: &Option<Value>) -> Vec<Value> {
     let mut review = review_messages(result);
-    // Trim only for the prompt and successful response. A failed send restores the whole thread.
+    // Keep the first decision and recent pairs in the model context, and every turn in Workbench.
     if review.len() > MAX_REVIEW_MESSAGES {
-        review.drain(4..6);
+        let excess = review.len() - MAX_REVIEW_MESSAGES;
+        review.drain(4..4 + excess.next_multiple_of(2));
     }
     review
 }
@@ -2921,9 +2985,6 @@ fn review_with_turn(
     let mut review = review_messages(result);
     review.push(json!({ "role": "user", "text": message }));
     review.push(assistant_reply(reply, choices));
-    if review.len() > MAX_REVIEW_MESSAGES {
-        review.drain(..review.len() - MAX_REVIEW_MESSAGES);
-    }
     review
 }
 

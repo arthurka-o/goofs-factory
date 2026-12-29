@@ -237,6 +237,8 @@ pub struct CreationItemRow {
 /// One creation or revision job shown by the window.
 #[derive(Debug, Clone)]
 pub struct CreationRow {
+    pub card_description: Option<String>,
+    pub approved: bool,
     pub id: String,
     pub draft_id: String,
     pub goof_id: Option<String>,

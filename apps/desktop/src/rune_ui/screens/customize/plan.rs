@@ -133,15 +133,6 @@ fn contract(mut rules: El, p: &Pal, l: Metrics, job: &CreationRow) -> El {
     rules
 }
 
-pub(super) fn approved(p: &Pal, job: &CreationRow, l: Metrics) -> El {
-    let rules = col().w_full().min_w(0.).gap(12.);
-    let mut rules = contract(rules, p, l, job);
-    if let Some(visible) = job.viewer_overlay {
-        rules = rules.child(overlay(p, l, visible));
-    }
-    rules
-}
-
 fn overlay(p: &Pal, l: Metrics, visible: bool) -> El {
     line(
         p,
@@ -156,18 +147,20 @@ fn overlay(p: &Pal, l: Metrics, visible: bool) -> El {
 }
 
 pub(super) fn proposal(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> El {
-    let label = tr("Review the plan");
-    let title = plan_name(job).unwrap_or(label);
     let mut plan = col()
         .w_full()
         .min_w(0.)
         .gap(14.)
-        .key("workbench-plan")
-        .role("region")
-        .label(label)
-        .children((title != label).then(|| small(label, p.text_muted)))
-        .child(surface::subheading(p, title).key("workbench-plan-title"))
-        .child(approved(p, job, l));
+        .child(surface::subheading(p, tr("Review the plan")));
+    if l.stacked {
+        plan = plan.child(card(state, p, job, l));
+    } else if let Some(summary) = job
+        .card_description
+        .as_deref()
+        .filter(|s| !job.active_items().any(|i| i.text == *s))
+    {
+        plan = plan.child(body(summary, p.text).w_full().wrap());
+    }
     if job.mode == "revise" {
         plan = plan.child(
             small(
@@ -178,7 +171,10 @@ pub(super) fn proposal(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> El
             .wrap(),
         );
     }
-    let mut buttons = actions().gap(18.);
+    if state.inputs.contains_key(&workbench::feedback_key(&job.id)) {
+        return plan;
+    }
+    let mut buttons = actions().gap(13.);
     if workbench::can_approve(state, &job.id) {
         let id = job.id.clone();
         let label = if job.mode == "revise" {
@@ -192,79 +188,142 @@ pub(super) fn proposal(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> El
                 .on_press(move |s: &mut Ui| s.creation_approve(&id)),
         );
     }
-    plan.child(buttons.child(cancel(state, p, job)))
+    let id = job.id.clone();
+    let change = surface::secondary(p, tr("Request changes"), None)
+        .key(format!("creation-edit:{id}"))
+        .disabled(!workbench::can_approve(state, &id))
+        .on_press(move |s: &mut Ui, tx: &mut rune::Tx| {
+            workbench::pin(s, &id);
+            let key = workbench::feedback_key(&id);
+            s.input_mut(&key);
+            tx.focus(key.clone(), true);
+            tx.scroll_into_view(key);
+        });
+    plan.child(buttons.child(change).child(cancel(state, p, job)))
 }
 
-pub(super) fn draft_sheet(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> El {
-    let brainstorm = job.stage == JobStage::Brainstorming;
-    let pad = l.size(29., 22., 18.);
-    let n = l.size(26., 23., 22.);
-    let title = if brainstorm {
-        job.result["draftPlan"]["name"]
-            .as_str()
-            .unwrap_or(tr("Your idea"))
-    } else {
-        plan_name(job).unwrap_or_else(|| {
-            if job.mode == "revise" {
-                tr("Change")
-            } else {
-                tr("Your idea")
-            }
-        })
-    };
-    let label = tr("Draft plan");
-    let mut body = col()
+static STICKER: rune::Icon = rune::Icon {
+    name: "gf-idea-sticker",
+    view: 64.,
+    body: r##"<g transform="rotate(-9 32 32)" stroke="#192139" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="12" y="12" width="42" height="46" rx="8" fill="#627df4"/>
+    <rect x="9" y="6" width="42" height="46" rx="8" fill="#fbfcff"/>
+    <rect x="14" y="11" width="32" height="29" rx="6" fill="#a5e9b5" stroke-width="2"/>
+    <path d="M22 22v4m15-4v4" stroke-width="4"/><path d="M26 30q4 5 8 0M18 46h13m7 0h3" fill="none"/>
+    <path d="M49 1l3 8 8 3-8 3-3 8-3-8-8-3 8-3Z" fill="#ffdb6b"/>
+    </g>"##,
+};
+
+fn frame(p: &Pal, l: Metrics, label: &str, title: &str, busy: bool, details: El) -> El {
+    let n = l.size(23., 21., 19.);
+    let pad = l.size(22., 18., 15.);
+    let border = if busy { p.border_focus } else { p.border_base };
+    let header = row()
         .w_full()
         .min_w(0.)
-        .px(pad)
-        .py(l.size(27., 22., 18.))
+        .gap(12.)
+        .items_center()
+        .child(rune::icon(&STICKER, if l.small { 42. } else { 53. }).a11y_hidden())
         .child(
-            row()
-                .w_full()
+            col()
+                .grow(1.)
                 .min_w(0.)
-                .items_center()
-                .gap(9.)
-                .child(glyph(Glyph::Work, 17., p.text_muted))
+                .gap(3.)
                 .child(
-                    txt(label, 13., 525., 19.5, -0.168, p.text_muted)
+                    row()
+                        .w_full()
                         .min_w(0.)
-                        .shrink()
+                        .gap(10.)
+                        .items_center()
+                        .child(small(label, p.text_muted).min_w(0.).wrap())
+                        .children(busy.then(|| waiting_dots(p, "workbench-card-busy"))),
+                )
+                .child(
+                    txt(title, n, 605., 1.24 * n, -0.037 * n, p.text)
+                        .key("workbench-plan-title")
+                        .role("heading")
+                        .level(2)
+                        .w_full()
                         .wrap(),
                 ),
-        )
-        .child(el().h(if l.compact { 13. } else { 18. }))
-        .child(
-            txt(title, n, 605., 1.4 * n, -0.04 * n, p.text)
-                .key("workbench-plan-title")
-                .role("heading")
-                .level(2)
-                .w_full()
-                .wrap(),
-        )
-        .child(el().h(if l.small { 16. } else { 21. }));
-    let rules = col()
+        );
+    col()
         .w_full()
         .min_w(0.)
-        .gap(if l.small { 14. } else { 17. });
-    let mut rules = if brainstorm {
-        draft(rules, p, l, job)
-    } else {
-        contract(rules, p, l, job)
-    };
-    let answer = state.input(&workbench::feedback_key(&job.id)).text.trim();
-    rules = rules.child(if state.workbench.sending(job) {
-        line(p, l, Line::Waiting, tr("Updating the plan…"))
-    } else if answer.is_empty() {
-        line(p, l, Line::Waiting, tr("Waiting for your answer"))
-    } else {
-        line(
-            p,
-            l,
-            Line::Rule(Glyph::Edit),
-            &message("Your answer: {answer}", &[&answer]),
+        .padding(4.)
+        .radius(17.)
+        .fill(p.layer1.mix(p.accent, if busy { 0.14 } else { 0.06 }))
+        .border(1., border)
+        .key("workbench-plan")
+        .role("region")
+        .label(label)
+        .child(
+            col()
+                .w_full()
+                .min_w(0.)
+                .radius(13.)
+                .border(1., p.border_muted)
+                .fill(p.layer1)
+                .padding(pad)
+                .gap(pad * 0.8)
+                .child(header)
+                .child(surface::rule(p))
+                .child(details),
         )
-    });
+}
+
+pub(super) fn starting(p: &Pal, l: Metrics, prompt: &str) -> El {
+    frame(
+        p,
+        l,
+        tr("Draft plan"),
+        tr("Your idea"),
+        true,
+        body(prompt, p.text).w_full().wrap(),
+    )
+}
+
+pub(super) fn card(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> El {
+    let busy = job.stage.is_active() || state.workbench.sending(job);
+    let brainstorm = job.items.is_empty();
+    let title = if job.mode == "revise"
+        && let Some(goof) = installed(state, job)
+    {
+        &goof.name
+    } else if brainstorm && job.mode == "create" {
+        job.result["draftPlan"]["name"]
+            .as_str()
+            .unwrap_or_else(|| tr("Your idea"))
+    } else {
+        plan_name(job).unwrap_or_else(|| tr("Your idea"))
+    };
+    let label = if job.approved {
+        tr("Approved plan")
+    } else {
+        tr("Draft plan")
+    };
+    let mut rules = col().w_full().min_w(0.).gap(14.);
+    if brainstorm {
+        rules = draft(rules, p, l, job);
+    } else {
+        rules = contract(rules, p, l, job);
+    }
+    let answer = state.input(&workbench::feedback_key(&job.id)).text.trim();
+    if question(job) && !busy {
+        rules = rules.child(if answer.is_empty() {
+            line(p, l, Line::Waiting, tr("Waiting for your answer"))
+        } else {
+            line(
+                p,
+                l,
+                Line::Rule(Glyph::Edit),
+                &message("Your answer: {answer}", &[&answer]),
+            )
+        });
+    }
+
     if !brainstorm
+        && question(job)
         && answer.is_empty()
         && !state.workbench.sending(job)
         && crate::creation::service::ambiguous_reply(&job.result)
@@ -288,28 +347,18 @@ pub(super) fn draft_sheet(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) ->
                 }),
         );
     }
-    body = body.child(rules);
     let overlay = if brainstorm {
         job.result["draftPlan"]["viewerOverlay"].as_bool()
     } else {
         job.viewer_overlay
     };
     if let Some(visible) = overlay {
-        body = body
-            .child(el().h(if l.small { 19. } else { 24. }))
+        rules = rules
             .child(surface::rule(p))
-            .child(el().h(if l.small { 16. } else { 20. }))
             .child(self::overlay(p, l, visible));
     }
-    col()
-        .w_full()
-        .min_w(0.)
-        .padding(1.)
-        .radius(12.)
-        .fill(p.layer1)
-        .border(1., p.border_muted)
-        .key("workbench-plan")
-        .role("region")
-        .label(label)
-        .child(body)
+    if let Some(version) = job.result_text("version") {
+        rules = rules.child(small(version, p.text_muted));
+    }
+    frame(p, l, label, title, busy, rules)
 }

@@ -112,9 +112,10 @@ export default async function run() {
       assert(!conversation.result.review.at(-1).choices, "an unusable choice list falls back to a written reply");
     }
     const history = conversation.result.review.map(m => m.text);
-    assertEqual(history.length, 24, "long brainstorms keep a bounded context");
+    assertEqual(history.length, 30, "the transcript keeps turns outside the model context");
+    assert(history.includes("Variation 2") && history.includes("Option 2"), "earlier exchanges survive later questions");
     assertEqual(history.slice(1, 4), [ideas.result.review[1].text, choice, "Option 1"], "the initial choice stays with its pitches");
-    assertEqual(history.slice(-2), ["Variation 14", "Option 14"], "the latest exchange survives trimming");
+    assertEqual(history.slice(-2), ["Variation 14", "Option 14"], "the latest exchange follows the earlier decisions");
     await desktop.rpc("creation.cancel", { jobId: idea.id });
     await expectRpcError(desktop.rpc("creation.feedback", { jobId: idea.id, message: "game" }), "invalid_state");
 
@@ -131,7 +132,9 @@ export default async function run() {
     });
     assert(narrowed.stage === "blocked" && narrowed.result.outcome === "narrow", "a partial request parks as a narrower proposal");
     const chosen = await desktop.rpc("creation.narrow", { jobId: narrowJob.id });
-    assert(chosen.stage === "interpreting" && chosen.description === "Show a recording indicator on the overlay" && !chosen.result, "choosing the narrower proposal updates the description and re-enters interpret");
+    assert(chosen.stage === "interpreting" && chosen.description === "Show a recording indicator on the overlay", "choosing the narrower proposal updates the description and re-enters interpret");
+    assertEqual(chosen.result.review.map(m => m.text), [narrowJob.description, narrowed.result.reason + "\n" + narrowed.result.buildable, chosen.description],
+      "the first request and the narrower alternative remain in order");
     await desktop.rpc("creation.cancel", { jobId: narrowJob.id });
 
     const blockedJob = await desktop.rpc("creation.start", { description: "Do something disallowed" });

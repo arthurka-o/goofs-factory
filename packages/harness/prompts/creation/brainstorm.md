@@ -4,7 +4,7 @@ Read the latest request in context. Once the trigger, action and any spoken line
 “Every chat message raises the score” is enough. So is “show a five-minute break timer”. Take a direct
 route when the streamer asks you to pick. Use the feasibility rules for unsupported requests.
 
-Infer the trigger from the request. “Chats raise the score” means each message counts.
+Infer a trigger only when the request identifies a live input. “Chats raise the score” means each message counts.
 When different triggers would materially change an unclear idea, ask one short question
 in `reply` with `outcome: "brainstorm"`.
 Start with simple, legible graphics. Save

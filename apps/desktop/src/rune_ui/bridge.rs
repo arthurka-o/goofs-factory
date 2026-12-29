@@ -3150,6 +3150,11 @@ fn creation_row(job: CreationJob) -> CreationRow {
         None => (None, None),
     };
     CreationRow {
+        card_description: job
+            .contract
+            .as_ref()
+            .and_then(|c| c.card_description.clone()),
+        approved: job.contract.as_ref().is_some_and(|c| c.is_approved()),
         id: job.id,
         draft_id: job.draft_id,
         goof_id: job.goof_id,
