@@ -260,7 +260,7 @@ async function checkChosenEdit() {
   const confirmation = { reply: "Done, the star now disappears automatically." };
   const conversationScript = [
     plan, ask, confirmation,
-    { changes: [changed], expectPrompt: ["Correction for reply", ask.choices[0].description] },
+    { changes: [changed], expectPrompt: ["Correction for reply", `chosenDetail: ${ask.choices[0].description}`] },
     ask, confirmation, confirmation,
   ];
   const d = await startDesktop({ profile, env: writeScripts(profile, { conversation: conversationScript }) });
@@ -273,7 +273,7 @@ async function checkChosenEdit() {
       !edited.result.requiresAnswer && !edited.contract.approvedAt, "a selected edit must change the plan, not just the reply");
     const again = await c.feedback(edited, "Change the duration.");
     const failed = await c.feedback(again, "Longer", 1);
-    assertEqual(failed.contract, edited.contract, "two empty confirmations keep the last valid plan");
+    assertEqual(failed.contract, edited.contract, "two unsupported confirmations keep the last valid plan");
     assert(failed.error?.tag === "invalid_interpret" && failed.result.retryChoice === 1,
       "the selection survives a failed correction");
     await expectRpcError(c.approve(failed), "invalid_state");
