@@ -1,3 +1,4 @@
+import { scoreFixture } from "./creation-flow.mjs";
 import { change, collect } from "../../scripts/generate-release-notes.mjs";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -17,6 +18,8 @@ export default async function run() {
   let activated = false, redirects = 0, checks = 0, refreshes = 0, logouts = 0;
   let nextFailure = 307;
   const reports = [];
+  const ratings = [];
+  let ratingBuild, ratingAccount = "twitch:12345";
   const errors = [];
   let failProvider = false, speechCalls = 0, speechMetadata;
   let rejectErrors = true;
@@ -30,7 +33,7 @@ export default async function run() {
     const body = JSON.parse(raw || "{}");
     const auth = req.headers.authorization;
     const session = {
-      accountId: "twitch:12345", sessionToken: "beta-session", refreshToken: "beta-refresh",
+      accountId: ratingAccount, sessionToken: "beta-session", refreshToken: "beta-refresh",
       expiresAtMs: Date.now() + 3600000,
     };
     if (req.url === "/redirect") redirects++;
@@ -41,6 +44,11 @@ export default async function run() {
     }
     if (req.method !== "POST") return reply(405);
     if (req.url === "/v1/beta/reports") {
+      if (body.rating) {
+        assertEqual(auth, "Bearer beta-session", "account-bound rating");
+        ratings.push(body);
+        return reply(ratings.length === 1 ? 503 : 200, { reportId: body.reportId });
+      }
       if (body.kind === "error") {
         assertEqual(auth, "Bearer beta-session", "automatic report uses the signed-in session");
         errors.push(body);
@@ -67,6 +75,23 @@ export default async function run() {
     if (req.url === "/v1/auth/refresh" && body.refreshToken === "beta-refresh") {
       refreshes++;
       return reply(200, { ...session, sessionToken: "rotated", refreshToken: "rotated-refresh" });
+    }
+    if (ratingBuild && /^\/v[12]\/gateway\/llm\/complete$/.test(req.url)) {
+      const system = body.input.messages.find(m => m.role === "system")?.content || "";
+      const output = { _tag: "llm.complete", text: "" };
+      if (system.includes("frozen acceptance tests")) output.text = ratingBuild.tests;
+      else if (body.input.tools?.length) output.toolCalls = [
+        { id: "counter_logic", name: "write_file", arguments: { path: "logic.ts", content: ratingBuild.logic } },
+        { id: "counter_done", name: "finish", arguments: { summary: "Ready", caveats: [] } },
+      ];
+      else if (req.url.startsWith("/v2/")) output.text = JSON.stringify({
+        input: { kind: "chat", value: "", quote: "chats" }, viewerOverlay: false,
+        name: ratingBuild.contract.name, items: ratingBuild.contract.items,
+      });
+      else output.text = JSON.stringify(ratingBuild.contract);
+      return reply(200, {
+        requestId: body.requestId, output, usage: { inputTokens: 10, outputTokens: 2, estimated: false }, finishReason: "stop",
+      });
     }
     if (req.url === "/v1/gateway/tts/speak") {
       speechCalls++;
@@ -428,7 +453,118 @@ export default async function run() {
     assertEqual(readFileSync(other, "utf8"), otherMarker, "retry and opt-out leave another account's sample untouched");
     assert(queued.every(file => !existsSync(file)), "no automatic collection while opted out");
     await desktop.close({ keepProfile: true });
+    ratingBuild = scoreFixture();
+    const startRating = async () => {
+      await start();
+      await desktop.rpc("ui.resize", { width: 1280, height: 800 });
+      await ready();
+    };
+    await startRating();
+    const key = name => desktop.rpc("ui.click", { target: "key:" + name });
+    const set = (key, value) => desktop.rpc("ui.setInput", { key, value });
+    const button = name => desktop.rpc("ui.click", { target: "role:button:" + name });
+    const request = "chats raise the score";
+    await set("dashboard.prompt", request);
+    await key("dashboard-build");
+    const plan = await text("Approve & build");
+    const jobId = plan.creation.find(j => j.stage === "awaiting_contract").id;
+    await key("creation-approve:" + jobId);
+    const delivered = await text("Open goof");
+    assert(!delivered.texts.includes("Rate goof"), "delivery is too early to ask");
+    await button("Open goof");
+    const rehearse = async () => {
+      const studio = await screen("opened score", s => s.screen === "Goof Studio" && s.focus.goofId === "chats-raise-the-score");
+      if (studio.workspace === "Configure") await key("cancel-setup");
+      await screen("private rehearsal", s => s.rehearsal && s.elements.some(e => e.key === "practice.message"));
+    };
+    await rehearse();
+    for (const n of [1, 2]) {
+      await set("practice.message", "private-rehearsal-" + n);
+      await button("Send test message");
+      const used = await screen("rehearsal input " + n, s => s.rehearsal?.messages === n);
+      assertEqual(used.texts.includes("Rate goof"), n === 2, "prompt only after repeated use");
+    }
+    await key("rating-later");
+    await screen("quiet rehearsal", s => !s.texts.includes("Rate goof"));
+    assertEqual(ratings.length, 0, "dismissal sends nothing");
+    await desktop.close({ keepProfile: true });
+    await startRating();
+    const reopen = async () => {
+      await button("Library");
+      await screen("installed score", s => s.elements.some(e => e.name === "Open Score Counter"));
+      await button("Open Score Counter");
+      await rehearse();
+    };
+    await reopen();
+    assert(!(await desktop.rpc("ui.snapshot")).texts.includes("Rate goof"), "dismissal survives restart");
+    await key("studio-options");
+    await click("Rate goof");
+    const emptyRating = await text("Loved it");
+    assert(emptyRating.elements.some(e => e.key === "rating-send" && e.disabled), "no default rating");
+    assertEqual(emptyRating.elements.filter(e => e.role === "radio").length, 4, "four rating choices");
+    await key("rating-changes");
+    await set("rating.comment", "Let me undo the last point");
+    await key("rating-send");
+    await text("Try again");
+    await key("rating-send");
+    await text("Rating sent");
+    assertEqual(ratings.length, 2, "one manual retry");
+    assert(!ratings[1].screenshotPng, "no screenshot attached to a rating");
+    assertEqual(ratings[1], ratings[0], "same report ID and exact evidence on retry");
+    const { message, rating, diagnostics } = ratings[1];
+    const job = await desktop.rpc("creation.get", { jobId });
+    assertEqual(message, "Let me undo the last point", "optional rating comment");
+    assertEqual(rating.jobId, jobId, "source job");
+    assertEqual(rating.treeSha256, job.result.treeSha256, "exact installed version");
+    assertEqual(rating.request, request, "creation prompt");
+    assertEqual(rating.context, "rehearsal", "private use");
+    assertEqual(rating.interactions, 2, "actual inputs");
+    assertEqual(rating.approved, job.contract.items.map(i => i.text), "approved specification");
+    assert(rating.calls.length && rating.stages.includes("model_call") && diagnostics.version, "generation and version evidence");
+    assert(rating.harness && !rating.isRevision && rating.contractRevision === job.contractRevision &&
+      rating.checks.some(c => c.kind === "verification" && c.ok && c.testsOk && c.digestMatches) &&
+      rating.checks.some(c => c.kind === "workspace.write"), "harness, builder and independent verification evidence");
+    const logicFile = rating.source.find(f => f.path === "logic.ts");
+    assertEqual(logicFile.content.join(""), readFileSync(join(profile, "workspace", "goofs", rating.goofId, "logic.ts"), "utf8"), "generated logic");
+    assert(!/private-rehearsal|beta-session|BetaAccess|screenshotPng/.test(JSON.stringify(ratings)), "no rehearsal chat, credentials or screenshot");
+    const instanceId = "rated-counter";
+    await desktop.rpc("instances.create", { goofId: rating.goofId, id: instanceId });
+    await desktop.rpc("instances.start", { instanceId });
+    for (const text of ["first-private-input", "second-private-input"]) {
+      await desktop.rpc("instances.event", { instanceId, event: { type: "chat", user: "private-name", text } });
+    }
+    await screen("simulated Live interaction", s => s.instances.some(i => i.id === instanceId && i.state.score === 2));
+    await key("studio-options");
+    const running = await screen("options while running", s => s.elements.some(e => e.key === "studio-options-list"));
+    assert(!running.texts.includes("Change rating") && !running.texts.includes("Rate goof"), "never interrupt a run");
+    await desktop.rpc("ui.key", { key: "Escape" });
+    await desktop.rpc("instances.stop", { instanceId });
+    await screen("live run stopped", s => s.instances.some(i => i.id === instanceId && i.status !== "running"));
+    await key("studio-options");
+    await click("Change rating");
+    await key("rating-loved");
+    await key("rating-send");
+    await waitFor(() => ratings.length === 3, { label: "second opinion" });
+    assertEqual(ratings[2].rating.context, "live", "Live use supersedes rehearsal");
+    assert(!JSON.stringify(ratings[2]).includes("private-"), "live chat stays local");
+    assert(ratings[2].rating.verdict === "loved" && ratings[2].reportId !== ratings[0].reportId, "new rating keeps history");
+    await screen("rating update finished", s => !s.elements.some(e => e.key === "rating-dialog"));
+    await desktop.close({ keepProfile: true });
+    ratingAccount = "twitch:54321";
+    await startRating();
+    await reopen();
+    for (const n of [1, 2]) {
+      await button("Send example");
+      await screen("new account rehearsal " + n, s => s.rehearsal?.messages === n);
+    }
+    await key("studio-options");
+    const switched = await screen("another account", s => s.elements.some(e => e.key === "studio-options-list"));
+    assert(!switched.texts.includes("Rate goof") && !switched.texts.includes("Change rating"),
+      "another signed-in streamer cannot send this job's request and source");
+    ratingAccount = "twitch:12345";
+    await desktop.close({ keepProfile: true });
     desktop = null;
+    ratingBuild = null;
     pg = await startPostgres();
     backend = await startServer({
       databaseUrl: pg.url("beta_connected"),

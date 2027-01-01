@@ -39,6 +39,7 @@ impl Report {
                 message: Some(message),
                 screenshot_png,
                 diagnostics: Some(diagnostics),
+                rating: None,
             }),
         }
     }

@@ -1109,6 +1109,7 @@ dependencies = [
  "png",
  "psychoscript",
  "rand 0.9.5",
+ "regex",
  "reqwest",
  "rodio",
  "rune",

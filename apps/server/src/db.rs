@@ -245,4 +245,5 @@ const MIGRATIONS: &[&str] = &[
     include_str!("db/002_invites.sql"),
     include_str!("db/003_limits.sql"),
     include_str!("db/004_reports.sql"),
+    include_str!("db/005_goof_ratings.sql"),
 ];

@@ -653,12 +653,66 @@ export interface BetaDiagnostics {
   readonly events: Array<string>
 }
 
+export interface BetaRatingFile {
+  readonly path: string
+  readonly content: Array<string>
+}
+
+export interface BetaRatingTurn {
+  readonly role: string
+  readonly text: string
+}
+
+export interface BetaRatingCheck {
+  readonly kind: string
+  readonly ok: boolean
+  readonly durationMs?: number
+  readonly failures?: number
+  readonly testsOk?: boolean
+  readonly checksOk?: boolean
+  readonly digestMatches?: boolean
+}
+
+export interface BetaRatingCall {
+  readonly stage: string
+  readonly model?: string
+  readonly inputTokens?: number
+  readonly outputTokens?: number
+  readonly cachedInputTokens?: number
+  readonly durationMs?: number
+  readonly estimated?: boolean
+}
+
+export interface BetaGoofRating {
+  readonly jobId: string
+  readonly goofId: string
+  readonly version: string
+  readonly treeSha256: string
+  readonly verdict: string
+  readonly context: string
+  readonly interactions: number
+  readonly failures: number
+  readonly request: string
+  readonly conversation: Array<BetaRatingTurn>
+  readonly approved: Array<string>
+  readonly source: Array<BetaRatingFile>
+  readonly harness: string
+  readonly isRevision: boolean
+  readonly contractRevision: number
+  readonly viewerOverlay?: boolean
+  readonly checks: Array<BetaRatingCheck>
+  readonly calls: Array<BetaRatingCall>
+  readonly stages: Array<string>
+  readonly partial: boolean
+}
+
 export interface BetaReportRequest {
   readonly reportId: string
   readonly kind: string
   readonly message?: string
   readonly screenshotPng?: Array<string>
   readonly diagnostics?: BetaDiagnostics
+  readonly rating?: BetaGoofRating
 }
 
 export interface BetaReportResponse {
@@ -1295,7 +1349,12 @@ export const schemas: Readonly<Record<string, SchemaDescriptor>> = {
   "AuthAuthorizeQuery": { kind: "object", fields: [{ name: "redirectUri", schema: { kind: "string", minLength: 1, maxLength: 512 }, optional: false }, { name: "codeChallenge", schema: { kind: "string", minLength: 1, maxLength: 128 }, optional: false }, { name: "codeChallengeMethod", schema: { kind: "literal", value: "S256" }, optional: false }, { name: "state", schema: { kind: "string", minLength: 1, maxLength: 256 }, optional: true }], maxProperties: 4 },
   "AuthAuthorizeResponse": { kind: "object", fields: [{ name: "authorizationUrl", schema: { kind: "string", minLength: 1, maxLength: 2048 }, optional: false }, { name: "state", schema: { kind: "string", minLength: 1, maxLength: 256 }, optional: false }, { name: "codeChallenge", schema: { kind: "string", minLength: 1, maxLength: 128 }, optional: false }], maxProperties: 3 },
   "BetaDiagnostics": { kind: "object", fields: [{ name: "version", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: false }, { name: "platform", schema: { kind: "string", minLength: 1, maxLength: 16 }, optional: false }, { name: "screen", schema: { kind: "string", minLength: 1, maxLength: 48 }, optional: false }, { name: "events", schema: { kind: "array", items: { kind: "string", minLength: 1, maxLength: 64 }, minItems: 0, maxItems: 20 }, optional: false }], maxProperties: 4 },
-  "BetaReportRequest": { kind: "object", fields: [{ name: "reportId", schema: { kind: "string", minLength: 1, maxLength: 36 }, optional: false }, { name: "kind", schema: { kind: "string", minLength: 1, maxLength: 16 }, optional: false }, { name: "message", schema: { kind: "string", minLength: 1, maxLength: 4000 }, optional: true }, { name: "screenshotPng", schema: { kind: "array", items: { kind: "string", minLength: 1, maxLength: 65536 }, minItems: 0, maxItems: 43 }, optional: true }, { name: "diagnostics", schema: { kind: "ref", name: "BetaDiagnostics" }, optional: true }], maxProperties: 5 },
+  "BetaRatingFile": { kind: "object", fields: [{ name: "path", schema: { kind: "string", minLength: 1, maxLength: 256 }, optional: false }, { name: "content", schema: { kind: "array", items: { kind: "string", minLength: 1, maxLength: 65536 }, minItems: 0, maxItems: 16 }, optional: false }], maxProperties: 2 },
+  "BetaRatingTurn": { kind: "object", fields: [{ name: "role", schema: { kind: "string", minLength: 1, maxLength: 16 }, optional: false }, { name: "text", schema: { kind: "string", minLength: 1, maxLength: 16384 }, optional: false }], maxProperties: 2 },
+  "BetaRatingCheck": { kind: "object", fields: [{ name: "kind", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: false }, { name: "ok", schema: { kind: "boolean" }, optional: false }, { name: "durationMs", schema: { kind: "number", minimum: 0, maximum: 1000000000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: true }, { name: "failures", schema: { kind: "number", minimum: 0, maximum: 1000000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: true }, { name: "testsOk", schema: { kind: "boolean" }, optional: true }, { name: "checksOk", schema: { kind: "boolean" }, optional: true }, { name: "digestMatches", schema: { kind: "boolean" }, optional: true }], maxProperties: 7 },
+  "BetaRatingCall": { kind: "object", fields: [{ name: "stage", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: false }, { name: "model", schema: { kind: "string", minLength: 1, maxLength: 128 }, optional: true }, { name: "inputTokens", schema: { kind: "number", minimum: 0, maximum: 1000000000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: true }, { name: "outputTokens", schema: { kind: "number", minimum: 0, maximum: 1000000000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: true }, { name: "cachedInputTokens", schema: { kind: "number", minimum: 0, maximum: 1000000000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: true }, { name: "durationMs", schema: { kind: "number", minimum: 0, maximum: 1000000000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: true }, { name: "estimated", schema: { kind: "boolean" }, optional: true }], maxProperties: 7 },
+  "BetaGoofRating": { kind: "object", fields: [{ name: "jobId", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: false }, { name: "goofId", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: false }, { name: "version", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: false }, { name: "treeSha256", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: false }, { name: "verdict", schema: { kind: "string", minLength: 1, maxLength: 24 }, optional: false }, { name: "context", schema: { kind: "string", minLength: 1, maxLength: 16 }, optional: false }, { name: "interactions", schema: { kind: "number", minimum: 1, maximum: 1000000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: false }, { name: "failures", schema: { kind: "number", minimum: 0, maximum: 1000000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: false }, { name: "request", schema: { kind: "string", minLength: 1, maxLength: 16384 }, optional: false }, { name: "conversation", schema: { kind: "array", items: { kind: "ref", name: "BetaRatingTurn" }, minItems: 0, maxItems: 128 }, optional: false }, { name: "approved", schema: { kind: "array", items: { kind: "string", minLength: 1, maxLength: 4096 }, minItems: 0, maxItems: 64 }, optional: false }, { name: "source", schema: { kind: "array", items: { kind: "ref", name: "BetaRatingFile" }, minItems: 0, maxItems: 96 }, optional: false }, { name: "harness", schema: { kind: "string", minLength: 1, maxLength: 96 }, optional: false }, { name: "isRevision", schema: { kind: "boolean" }, optional: false }, { name: "contractRevision", schema: { kind: "number", minimum: 1, maximum: 1000000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: false }, { name: "viewerOverlay", schema: { kind: "boolean" }, optional: true }, { name: "checks", schema: { kind: "array", items: { kind: "ref", name: "BetaRatingCheck" }, minItems: 0, maxItems: 128 }, optional: false }, { name: "calls", schema: { kind: "array", items: { kind: "ref", name: "BetaRatingCall" }, minItems: 0, maxItems: 96 }, optional: false }, { name: "stages", schema: { kind: "array", items: { kind: "string", minLength: 1, maxLength: 64 }, minItems: 0, maxItems: 256 }, optional: false }, { name: "partial", schema: { kind: "boolean" }, optional: false }], maxProperties: 20 },
+  "BetaReportRequest": { kind: "object", fields: [{ name: "reportId", schema: { kind: "string", minLength: 1, maxLength: 36 }, optional: false }, { name: "kind", schema: { kind: "string", minLength: 1, maxLength: 16 }, optional: false }, { name: "message", schema: { kind: "string", minLength: 1, maxLength: 4000 }, optional: true }, { name: "screenshotPng", schema: { kind: "array", items: { kind: "string", minLength: 1, maxLength: 65536 }, minItems: 0, maxItems: 43 }, optional: true }, { name: "diagnostics", schema: { kind: "ref", name: "BetaDiagnostics" }, optional: true }, { name: "rating", schema: { kind: "ref", name: "BetaGoofRating" }, optional: true }], maxProperties: 6 },
   "BetaReportResponse": { kind: "object", fields: [{ name: "reportId", schema: { kind: "string", minLength: 1, maxLength: 36 }, optional: false }], maxProperties: 1 },
   "BetaTwitchRequest": { kind: "object", fields: [{ name: "inviteCode", schema: { kind: "string", minLength: 1, maxLength: 256 }, optional: true }], maxProperties: 1 },
   "AuthTokenRequest": { kind: "object", fields: [{ name: "code", schema: { kind: "string", minLength: 1, maxLength: 512 }, optional: false }, { name: "codeVerifier", schema: { kind: "string", minLength: 1, maxLength: 256 }, optional: false }, { name: "redirectUri", schema: { kind: "string", minLength: 1, maxLength: 512 }, optional: false }], maxProperties: 3 },

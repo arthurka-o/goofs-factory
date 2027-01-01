@@ -219,6 +219,15 @@ fn options(
                 ));
         }
     }
+    if let Some(target) = s.snapshot.rating.as_ref().filter(|t| t.goof == g.id) {
+        let label = tr(if target.verdict().is_some() {
+            "Change rating"
+        } else {
+            "Rate goof"
+        });
+        list = list
+            .child(entry(p, Glyph::Chat, label).on_press(crate::rune_ui::rating::dialog::begin));
+    }
     list = list.children(viewer_instructions(s, p, g));
     if i.is_some_and(|i| i.live_only.is_some()) {
         return list;

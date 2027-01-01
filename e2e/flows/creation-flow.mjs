@@ -563,6 +563,10 @@ export function writeScripts(profile, creation, agent) {
   };
 }
 
+export function scoreFixture() {
+  return { contract: contractAnswer(), tests: TWO_CHAT_TEST, logic: FIXED_LOGIC };
+}
+
 export function scoreBuildScripts(profile, delayMs, view) {
   const contract = { ...contractAnswer(), viewerOverlay: !!view };
   return writeScripts(profile, { interpret: [contract], acceptance: [{ source: TWO_CHAT_TEST }] }, [{

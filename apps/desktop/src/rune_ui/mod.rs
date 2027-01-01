@@ -18,6 +18,7 @@ mod panel_actions;
 mod panel_host;
 mod placement;
 mod preview;
+mod rating;
 mod reports;
 mod screens;
 pub(crate) mod shortcuts;
@@ -196,6 +197,7 @@ pub struct Ui {
     pub inputs: HashMap<String, TextEdit>,
     notes: changelog::Notes,
     feedback: Option<feedback::Draft>,
+    rating: Option<rating::dialog::Draft>,
     /// The notices the window shows, oldest first.
     pub toasts: Vec<Toast>,
     /// The confirmation the window waits on.
@@ -268,6 +270,7 @@ impl Ui {
             panel_inputs: HashMap::new(),
             notes: Default::default(),
             feedback: None,
+            rating: None,
             inputs: HashMap::from([
                 ("library.search".to_string(), TextEdit::default()),
                 ("library.importPath".to_string(), TextEdit::default()),
@@ -984,6 +987,7 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                     state.library_menu = None;
                 }
                 state.snapshot = *snapshot;
+                rating::dialog::sync(state);
                 if state.studio_sheet == Some(screens::Sheet::Obs)
                     && state.snapshot.integrations.obs.online
                 {
@@ -1067,6 +1071,7 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                 state.workbench.feedback_failed(&id, &mut state.inputs);
                 changed = true;
             }
+            Event::RatingSubmitted(id, success) => rating::dialog::submitted(state, &id, success),
             Event::ReportSubmitted(success) => {
                 state.pending.remove("feedback-submit");
                 feedback::submitted(state, success);
@@ -1324,6 +1329,13 @@ fn setup(state: &mut Ui, waker: Waker) {
 fn on_key(state: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
     if changelog::open(state) {
         return changelog::on_key(state, &event.key, tx);
+    }
+    if state.rating.is_some() {
+        if event.key == Key::Escape {
+            rating::dialog::dismiss(state);
+            return true;
+        }
+        return false;
     }
     if feedback::open(state) {
         if event.key == Key::Escape {

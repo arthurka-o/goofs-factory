@@ -66,6 +66,34 @@ export default async function run() {
     assert.deepEqual(rows[0].diagnostics, diagnostics);
     assert.equal(rows[0].screenshot_png.toString("base64"), png);
     assert.equal((await send({ reportId, kind: "feedback", message: "other" }, 2)).status, 200);
+    const rating = {
+      jobId: randomUUID(), goofId: "vote", version: "0.1.0", treeSha256: "a".repeat(64),
+      verdict: "changes", context: "rehearsal", interactions: 3, failures: 0,
+      request: "Count votes", conversation: [{ role: "user", text: "Only once" }],
+      approved: ["Count each vote once"], source: [{ path: "logic.ts", content: ["export {}", "\n"] }],
+      harness: "1.0-c0ffee1", isRevision: false, contractRevision: 1, checks: [{ kind: "verification", ok: true }],
+      calls: [{ stage: "builder", model: "mock", estimated: false }], stages: ["delivered"], partial: false,
+    };
+    const rated = { reportId: randomUUID(), kind: "feedback", message: "Too small", diagnostics, rating };
+    for (const change of [
+      { rating: null }, { screenshotPng: [png] }, { diagnostics: undefined },
+      { rating: { ...rating, verdict: "unknown" } }, { rating: { ...rating, interactions: 0 } },
+      { rating: { ...rating, context: "created" } }, { rating: { ...rating, failures: 4 } },
+      { rating: { ...rating, calls: [{ stage: "builder", inputTokens: 10, cachedInputTokens: 11 }] } },
+      { rating: { ...rating, request: "\0" } }, { rating: { ...rating, token: "secret" } },
+      { rating: { ...rating, source: [{ path: "../logic.ts", content: [] }] } },
+      { rating: { ...rating, source: [{ path: ".env", content: [] }] } },
+      { rating: { ...rating, source: [...rating.source, ...rating.source] } },
+    ]) assert.equal((await send({ ...rated, ...change }, 2)).status, 400);
+    assert.equal((await send({ ...crash, rating }, 2)).status, 400);
+    assert.equal((await send(rated, 0)).status, 403);
+    for (const response of await Promise.all([send(rated, 2), send(rated, 2)])) assert.equal(response.status, 200);
+    const updated = { ...rated, rating: { ...rating, verdict: "loved" } };
+    assert.equal((await send(updated, 2)).status, 409);
+    assert.equal((await send({ ...updated, reportId: randomUUID() }, 2)).status, 200);
+    const saved = await db`SELECT rating FROM beta_reports WHERE account_id = 'twitch:2' AND rating IS NOT NULL`;
+    assert.equal(saved.length, 2);
+    assert.deepEqual(saved.find(r => r.rating.verdict === "changes").rating, rating);
     assert.equal((await send(crash)).status, 200);
     const error = () => send({ ...crash, kind: "error", reportId: randomUUID() });
     for (let i = 0; i < 7; i++) assert.equal((await error()).status, 200);
@@ -75,7 +103,7 @@ export default async function run() {
     assert.equal((await send(feedback)).status, 401);
     await server.stop();
     assert(!server.stderr().includes(message));
-    await db`UPDATE beta_reports SET created_at_ms = ${now - 30 * 86400000} WHERE account_id = 'twitch:1'`;
+    await db`UPDATE beta_reports SET created_at_ms = ${now - 30 * 86400000} WHERE account_id = 'twitch:1' OR rating IS NOT NULL`;
     server = await start();
     await waitFor(async () => (await db`SELECT account_id FROM beta_reports`).length === 1,
       { label: "expired report cleanup", timeout: 5000 });

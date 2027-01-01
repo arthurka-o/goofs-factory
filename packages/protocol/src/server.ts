@@ -207,12 +207,66 @@ export const BetaDiagnostics = Schema.Struct({
   events: BoundedArray(BoundedString(64), 20),
 }).annotate({ identifier: "BetaDiagnostics" })
 
+export const BetaRatingFile = Schema.Struct({
+  path: BoundedString(256),
+  content: Schema.Array(BoundedString(65_536)).check(Schema.isMaxLength(16)),
+}).annotate({ identifier: "BetaRatingFile" })
+
+export const BetaRatingTurn = Schema.Struct({
+  role: BoundedString(16),
+  text: BoundedString(16_384),
+}).annotate({ identifier: "BetaRatingTurn" })
+
+export const BetaRatingCall = Schema.Struct({
+  stage: BoundedString(64),
+  model: Optional(BoundedString(128)),
+  inputTokens: Optional(BoundedInt(0, 1000000000)),
+  outputTokens: Optional(BoundedInt(0, 1000000000)),
+  cachedInputTokens: Optional(BoundedInt(0, 1000000000)),
+  durationMs: Optional(BoundedInt(0, 1000000000)),
+  estimated: Optional(Schema.Boolean),
+}).annotate({ identifier: "BetaRatingCall" })
+
+export const BetaRatingCheck = Schema.Struct({
+  kind: BoundedString(64),
+  ok: Schema.Boolean,
+  durationMs: Optional(BoundedInt(0, 1000000000)),
+  failures: Optional(BoundedInt(0, 1000000)),
+  testsOk: Optional(Schema.Boolean),
+  checksOk: Optional(Schema.Boolean),
+  digestMatches: Optional(Schema.Boolean),
+}).annotate({ identifier: "BetaRatingCheck" })
+
+export const BetaGoofRating = Schema.Struct({
+  jobId: BoundedString(64),
+  goofId: Identifier(),
+  version: BoundedString(64),
+  treeSha256: Sha256(),
+  verdict: BoundedString(24),
+  context: BoundedString(16),
+  interactions: BoundedInt(1, 1000000),
+  failures: BoundedInt(0, 1000000),
+  request: BoundedString(16_384),
+  conversation: BoundedArray(BetaRatingTurn, 128),
+  approved: BoundedArray(BoundedString(4096), 64),
+  source: BoundedArray(BetaRatingFile, 96),
+  harness: BoundedString(96),
+  isRevision: Schema.Boolean,
+  contractRevision: BoundedInt(1, 1000000),
+  viewerOverlay: Optional(Schema.Boolean),
+  checks: BoundedArray(BetaRatingCheck, 128),
+  calls: BoundedArray(BetaRatingCall, 96),
+  stages: BoundedArray(BoundedString(64), 256),
+  partial: Schema.Boolean,
+}).annotate({ identifier: "BetaGoofRating" })
+
 export const BetaReportRequest = Schema.Struct({
   reportId: BoundedString(36),
   kind: BoundedString(16),
   message: Optional(BoundedString(4000)),
   screenshotPng: Optional(BoundedArray(BoundedString(65_536), 43)),
   diagnostics: Optional(BetaDiagnostics),
+  rating: Optional(BetaGoofRating),
 }).annotate({ identifier: "BetaReportRequest" })
 
 export const BetaReportResponse = Schema.Struct({

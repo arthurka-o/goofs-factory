@@ -183,6 +183,8 @@ pub enum Command {
         enabled: bool,
     },
     SubmitReport(super::reports::Report),
+    SubmitRating(Box<super::rating::Submission>),
+    DismissRating(Box<super::rating::Target>),
     BetaLogout,
     TwitchPoll,
     TwitchDisconnect,
@@ -281,6 +283,7 @@ pub enum Level {
 #[derive(Debug)]
 pub enum Event {
     ReportSubmitted(bool),
+    RatingSubmitted(String, bool),
     QuitAfterUpdate,
     RestartApp,
     Preview(Option<super::preview::Endpoint>),
@@ -770,6 +773,8 @@ impl Worker {
             }
         }
 
+        snapshot.rating =
+            super::rating::observe(&self.ctx.storage, &snapshot, self.rehearsal.as_ref());
         snapshot
     }
 
@@ -895,7 +900,13 @@ impl Worker {
                     Err(e) => vec![Notice::goof_error(Op::LiveControl, e)],
                 }
             }
-            Command::LoadRewards(_) | Command::SubmitReport(_) => Vec::new(),
+            Command::DismissRating(t) => {
+                super::rating::dismiss(&self.ctx.storage, &t);
+                Vec::new()
+            }
+            Command::LoadRewards(_) | Command::SubmitReport(_) | Command::SubmitRating(_) => {
+                Vec::new()
+            }
             Command::ToggleTrigger(draft, id) => {
                 if let Some(setup) = self.setup.as_mut().filter(|s| s.draft == draft) {
                     setup.toggle_trigger(&id);
@@ -1473,6 +1484,7 @@ impl Worker {
                 platforms: Vec::new(),
             }) {
             Ok(job) => {
+                super::rating::started(&self.state, &job.id);
                 self.focus.creation_id = Some(job.id);
                 self.focus.goof_id = job.goof_id;
                 self.focus.instance_id = None;
@@ -1497,6 +1509,7 @@ impl Worker {
                 message: message.to_string(),
             }) {
             Ok(job) => {
+                super::rating::started(&self.state, &job.id);
                 self.focus.creation_id = Some(job.id);
                 self.focus.goof_id = Some(goof_id.to_string());
                 self.invalidate();
@@ -3453,6 +3466,15 @@ async fn run(
                 let worker = worker.clone();
                 let events = events.clone();
                 let waker = waker.clone();
+                if let Command::SubmitRating(form) = command {
+                    tokio::task::spawn_blocking(move || {
+                        let state = worker.lock().expect("worker lock").state.clone();
+                        let success = super::rating::send(&state, &form);
+                        let _ = events.send(Event::RatingSubmitted(form.id, success));
+                        publish(&worker, &events, &waker);
+                    });
+                    continue;
+                }
                 if let Command::SubmitReport(report) = command {
                     // A slow upload must leave the worker free to stop a live goof.
                     tokio::task::spawn_blocking(move || {

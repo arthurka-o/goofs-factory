@@ -207,7 +207,7 @@ pub fn view(s: &Ui, p: &Pal, l: Layout) -> El {
         }
         Workspace::Live => (mode_header(s, p, g, l), live::view(s, p, g, i, l)),
     };
-    surface::page(l).child(header).child(rule(p)).child(
+    let page = surface::page(l).child(header).child(rule(p)).child(
         content
             .key(format!("studio:{:?}:{}", s.workspace, g.id))
             .scroll(rune::ScrollSpec::default())
@@ -216,7 +216,15 @@ pub fn view(s: &Ui, p: &Pal, l: Layout) -> El {
             .shrink()
             .min_h(0.)
             .grow(1.),
-    )
+    );
+    if l.width < 850.
+        && s.workspace != Workspace::Configure
+        && let Some(prompt) = crate::rune_ui::rating::dialog::prompt(s, p, l.width)
+    {
+        page.child(rule(p)).child(prompt)
+    } else {
+        page
+    }
 }
 
 fn heading(p: &Pal, label: &str, size: f32) -> El {
@@ -382,6 +390,13 @@ fn mode_header(s: &Ui, p: &Pal, g: &GoofRow, l: Layout) -> El {
                 tx.instant();
                 s.select_workspace(Workspace::Configure)
             });
+        if l.width >= 850.
+            && let Some(prompt) = crate::rune_ui::rating::dialog::prompt(s, p, l.width)
+        {
+            tools = tools
+                .child(prompt)
+                .child(row().px(7.).child(el().w(1.).h(18.).fill(p.border_base)));
+        }
         tools = tools.child(config);
         let label = if s.workspace == Workspace::Live {
             tr("Live options")

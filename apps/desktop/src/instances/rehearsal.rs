@@ -422,6 +422,8 @@ pub struct Rehearsal {
     cursor: Option<(usize, usize)>,
     url: String,
     inputs: usize,
+    pub(crate) attempts: i64,
+    pub(crate) failed_attempts: i64,
 }
 
 fn error(message: &str) -> GoofError {
@@ -591,6 +593,8 @@ impl InstanceManager {
             bus: self.bus.clone(),
             cursor: None,
             inputs: 0,
+            attempts: 0,
+            failed_attempts: 0,
         };
         session.start_runner(1)?;
         boot.initial_state = session.view.state.as_ref().clone();
@@ -671,6 +675,8 @@ impl Rehearsal {
         self.view.feed.clear();
         self.view.take = None;
         self.inputs = 0;
+        self.attempts = 0;
+        self.failed_attempts = 0;
         self.view.chatter = false;
         self.view.playing = false;
         self.view.feedback = "Ready for a test message.".into();
@@ -1014,6 +1020,9 @@ impl Rehearsal {
         };
         self.view.feedback = feedback.english();
         if let Some(last) = self.view.feed.back_mut() {
+            if failed.is_some() && !last.failed && step.event.is_some() {
+                self.failed_attempts += 1;
+            }
             last.failed |= failed.is_some();
             if last.body == label {
                 last.body = feedback;
@@ -1133,6 +1142,10 @@ impl Rehearsal {
         if let Some(reason) = live_feed::task_failure(&errors, &self.runner.task_errors()) {
             self.view.changes = reason.into();
             line.fail(reason);
+        }
+        if !idle {
+            self.attempts += 1;
+            self.failed_attempts += i64::from(line.failed);
         }
         self.record(line.clone());
         Ok(())

@@ -515,6 +515,177 @@ impl BetaDiagnostics {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct BetaRatingFile {
+    pub path: String,
+    pub content: Vec<String>,
+}
+
+impl BetaRatingFile {
+    pub fn validate(&self) -> Result<(), ContractError> {
+        check_string(&self.path, "path", 1, 256)?;
+        check_array_len(&self.content, "content", 16)?;
+        for item in self.content.iter() {
+            check_string(item, "content", 1, 65536)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct BetaRatingTurn {
+    pub role: String,
+    pub text: String,
+}
+
+impl BetaRatingTurn {
+    pub fn validate(&self) -> Result<(), ContractError> {
+        check_string(&self.role, "role", 1, 16)?;
+        check_string(&self.text, "text", 1, 16384)?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct BetaRatingCheck {
+    pub kind: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failures: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests_ok: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks_ok: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest_matches: Option<bool>,
+}
+
+impl BetaRatingCheck {
+    pub fn validate(&self) -> Result<(), ContractError> {
+        check_string(&self.kind, "kind", 1, 64)?;
+        if let Some(value) = &self.duration_ms {
+            check_integer(value, "durationMs", 0, 1000000000)?;
+        }
+        if let Some(value) = &self.failures {
+            check_integer(value, "failures", 0, 1000000)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct BetaRatingCall {
+    pub stage: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_input_tokens: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated: Option<bool>,
+}
+
+impl BetaRatingCall {
+    pub fn validate(&self) -> Result<(), ContractError> {
+        check_string(&self.stage, "stage", 1, 64)?;
+        if let Some(value) = &self.model {
+            check_string(value, "model", 1, 128)?;
+        }
+        if let Some(value) = &self.input_tokens {
+            check_integer(value, "inputTokens", 0, 1000000000)?;
+        }
+        if let Some(value) = &self.output_tokens {
+            check_integer(value, "outputTokens", 0, 1000000000)?;
+        }
+        if let Some(value) = &self.cached_input_tokens {
+            check_integer(value, "cachedInputTokens", 0, 1000000000)?;
+        }
+        if let Some(value) = &self.duration_ms {
+            check_integer(value, "durationMs", 0, 1000000000)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct BetaGoofRating {
+    pub job_id: String,
+    pub goof_id: String,
+    pub version: String,
+    pub tree_sha256: String,
+    pub verdict: String,
+    pub context: String,
+    pub interactions: i64,
+    pub failures: i64,
+    pub request: String,
+    pub conversation: Vec<BetaRatingTurn>,
+    pub approved: Vec<String>,
+    pub source: Vec<BetaRatingFile>,
+    pub harness: String,
+    pub is_revision: bool,
+    pub contract_revision: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewer_overlay: Option<bool>,
+    pub checks: Vec<BetaRatingCheck>,
+    pub calls: Vec<BetaRatingCall>,
+    pub stages: Vec<String>,
+    pub partial: bool,
+}
+
+impl BetaGoofRating {
+    pub fn validate(&self) -> Result<(), ContractError> {
+        check_string(&self.job_id, "jobId", 1, 64)?;
+        check_string(&self.goof_id, "goofId", 1, 64)?;
+        check_string(&self.version, "version", 1, 64)?;
+        check_string(&self.tree_sha256, "treeSha256", 1, 64)?;
+        check_string(&self.verdict, "verdict", 1, 24)?;
+        check_string(&self.context, "context", 1, 16)?;
+        check_integer(&self.interactions, "interactions", 1, 1000000)?;
+        check_integer(&self.failures, "failures", 0, 1000000)?;
+        check_string(&self.request, "request", 1, 16384)?;
+        check_array_len(&self.conversation, "conversation", 128)?;
+        for item in self.conversation.iter() {
+            item.validate()
+                .map_err(|error| error.prefix("conversation"))?;
+        }
+        check_array_len(&self.approved, "approved", 64)?;
+        for item in self.approved.iter() {
+            check_string(item, "approved", 1, 4096)?;
+        }
+        check_array_len(&self.source, "source", 96)?;
+        for item in self.source.iter() {
+            item.validate().map_err(|error| error.prefix("source"))?;
+        }
+        check_string(&self.harness, "harness", 1, 96)?;
+        check_integer(&self.contract_revision, "contractRevision", 1, 1000000)?;
+        check_array_len(&self.checks, "checks", 128)?;
+        for item in self.checks.iter() {
+            item.validate().map_err(|error| error.prefix("checks"))?;
+        }
+        check_array_len(&self.calls, "calls", 96)?;
+        for item in self.calls.iter() {
+            item.validate().map_err(|error| error.prefix("calls"))?;
+        }
+        check_array_len(&self.stages, "stages", 256)?;
+        for item in self.stages.iter() {
+            check_string(item, "stages", 1, 64)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct BetaReportRequest {
     pub report_id: String,
     pub kind: String,
@@ -524,6 +695,8 @@ pub struct BetaReportRequest {
     pub screenshot_png: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagnostics: Option<BetaDiagnostics>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<BetaGoofRating>,
 }
 
 impl BetaReportRequest {
@@ -543,6 +716,9 @@ impl BetaReportRequest {
             value
                 .validate()
                 .map_err(|error| error.prefix("diagnostics"))?;
+        }
+        if let Some(value) = &self.rating {
+            value.validate().map_err(|error| error.prefix("rating"))?;
         }
         Ok(())
     }
