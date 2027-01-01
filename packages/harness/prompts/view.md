@@ -10,6 +10,10 @@ For requested graphics, render just the audience-facing content with room for th
 video around it. Keep the page transparent. Put the goof title, settings, arming state,
 connection status and diagnostic counters in the streamer panel, not on the broadcast.
 
+Show an effect through its shape, motion and timing. Give it a clear arrival, reaction and exit.
+Use words for requested copy or information the audience needs. Leave out captions that
+merely name the effect. Keep the action clear at stream size.
+
 Use the same state and coordinate system for the visible play area, targets and collision checks.
 Keep the full result legible inside the stage. Fit the largest approved list, not just its first row.
 

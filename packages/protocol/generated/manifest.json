@@ -43,8 +43,8 @@
       "bytes": 8907
     },
     "../harness/prompts/view.md": {
-      "sha256": "f1d69bbeed66db34541c24a7a0968eefe407e28f72e6e965c4cf5da91591977f",
-      "bytes": 1569
+      "sha256": "43a296b6da57177c50dc6e83e669a51feef47c6aae58cc37d3f82a4dd4c94998",
+      "bytes": 1817
     },
     "../harness/src/metadata.generated.ts": {
       "sha256": "548aa616b58ab96e51659ec6dc07217f20376670cd82bcbefccb7ae815c55ddd",
