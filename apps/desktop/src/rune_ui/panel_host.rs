@@ -24,6 +24,10 @@ use super::theme::{
     BADGE, CARD_RADIUS, H1, H2, H3, Pal, ROW_H, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL,
 };
 use super::widgets::{Clickable, keycap};
+use crate::goofs::panel::bindings::{
+    Bindings, bind_path, literal_bool, literal_num, node_state_path, value_text,
+};
+pub(super) use crate::goofs::panel::bindings::{literal_str, node_action};
 
 /// Most panel bytes the host reads.
 pub const MAX_PANEL_BYTES: usize = 512 * 1024;
@@ -31,8 +35,6 @@ pub const MAX_PANEL_BYTES: usize = 512 * 1024;
 pub const MAX_PANELS: usize = 32;
 /// Deepest tree the renderer walks.
 const MAX_RENDER_DEPTH: usize = 24;
-/// Deepest state path the host resolves.
-const MAX_PATH_SEGMENTS: usize = 8;
 
 /// Whether a panel contributes or was rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -266,16 +268,6 @@ pub fn discover(ctx: &CoreCtx) -> Vec<PanelEntry> {
     out
 }
 
-fn value_text(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        Value::Number(number) => number.to_string(),
-        Value::Bool(flag) => flag.to_string(),
-        Value::Null => "—".to_string(),
-        other => other.to_string(),
-    }
-}
-
 fn parse_list(value: &str) -> Vec<String> {
     let trimmed = value.trim();
     if trimmed.starts_with('[')
@@ -290,94 +282,10 @@ fn parse_list(value: &str) -> Vec<String> {
         .collect()
 }
 
-fn prop<'a>(node: &'a PanelUiNode, name: &str) -> Option<&'a PanelPropValue> {
-    node.props.get(name)
-}
-
-pub(super) fn literal_str(node: &PanelUiNode, name: &str) -> Option<String> {
-    match prop(node, name)? {
-        PanelPropValue::PanelPropValueMember0(value) => Some(value.clone()),
-        PanelPropValue::PanelPropValueMember1(value) => Some(value.to_string()),
-        PanelPropValue::PanelPropValueMember2(value) => Some(value.to_string()),
-        _ => None,
-    }
-}
-
-fn literal_num(node: &PanelUiNode, name: &str) -> Option<f64> {
-    match prop(node, name)? {
-        PanelPropValue::PanelPropValueMember1(value) => Some(*value),
-        PanelPropValue::PanelPropValueMember0(value) => value.parse().ok(),
-        _ => None,
-    }
-}
-
-fn literal_bool(node: &PanelUiNode, name: &str) -> Option<bool> {
-    match prop(node, name)? {
-        PanelPropValue::PanelPropValueMember2(value) => Some(*value),
-        _ => None,
-    }
-}
-
-fn bind_path(node: &PanelUiNode, name: &str) -> Option<String> {
-    match prop(node, name)? {
-        PanelPropValue::PanelPropValueMember3(bind) => Some(bind.bind.clone()),
-        _ => None,
-    }
-}
-
-fn action_prop(node: &PanelUiNode, name: &str) -> Option<String> {
-    match prop(node, name)? {
-        PanelPropValue::PanelPropValueMember4(action) => Some(action.action.clone()),
-        _ => None,
-    }
-}
-
-/// The action a node dispatches: its own prop first, then the node binding, then a control default.
-pub(super) fn node_action(node: &PanelUiNode) -> Option<String> {
-    action_prop(node, "action")
-        .or_else(|| {
-            node.binding
-                .as_ref()
-                .and_then(|binding| binding.action_id.clone())
-        })
-        .or_else(|| implicit_action(node))
-}
-
-fn implicit_action(node: &PanelUiNode) -> Option<String> {
-    if !matches!(
-        node.kind,
-        PanelNodeKind::UiToggle
-            | PanelNodeKind::UiSlider
-            | PanelNodeKind::UiSelect
-            | PanelNodeKind::UiInput
-    ) {
-        return None;
-    }
-    let control = node_state_path(node)
-        .and_then(|path| path.strip_prefix("state.").map(str::to_string))
-        .and_then(|rest| rest.rsplit('.').next().map(str::to_string))
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| node.id.clone());
-    Some(format!("action.{control}"))
-}
-
-fn node_state_path(node: &PanelUiNode) -> Option<String> {
-    bind_path(node, "bind").or_else(|| {
-        node.binding
-            .as_ref()
-            .and_then(|binding| binding.state_path.clone())
-    })
-}
-
 #[derive(Clone, Debug)]
 pub enum PanelTarget {
     Live(String),
     Rehearsal(String),
-}
-
-pub(super) struct Bindings<'a> {
-    pub state: &'a Value,
-    pub item: Option<&'a Value>,
 }
 
 pub(super) struct Deck {
@@ -433,66 +341,6 @@ impl<'a> std::ops::Deref for RenderCtx<'a> {
     }
 }
 
-impl<'a> Bindings<'a> {
-    fn resolve(&self, path: &str) -> Option<&'a Value> {
-        let (root, rest) = path.split_once('.')?;
-        let mut current = match root {
-            "state" => self.state,
-            "item" => self.item?,
-            _ => return None,
-        };
-        for (depth, segment) in rest.split('.').enumerate() {
-            if depth >= MAX_PATH_SEGMENTS || segment.is_empty() {
-                return None;
-            }
-            current = match current {
-                Value::Object(map) => map.get(segment)?,
-                Value::Array(items) => items.get(segment.parse::<usize>().ok()?)?,
-                _ => return None,
-            };
-        }
-        Some(current)
-    }
-
-    fn text_value(&self, node: &PanelUiNode, name: &str) -> Option<String> {
-        if let Some(path) = bind_path(node, name) {
-            return self.resolve(&path).map(value_text);
-        }
-        literal_str(node, name)
-    }
-
-    pub(super) fn button_payload(&self, node: &PanelUiNode) -> Option<Value> {
-        let value = match prop(node, "value")? {
-            PanelPropValue::PanelPropValueMember0(s) => Value::String(s.clone()),
-            PanelPropValue::PanelPropValueMember1(n) => json!(n),
-            PanelPropValue::PanelPropValueMember2(b) => Value::Bool(*b),
-            PanelPropValue::PanelPropValueMember3(b) => self.resolve(&b.bind)?.clone(),
-            _ => return None,
-        };
-        if !matches!(value, Value::String(_) | Value::Bool(_) | Value::Number(_)) {
-            return None;
-        }
-        Some(json!({"value":value}))
-    }
-
-    fn prop_bool(&self, node: &PanelUiNode, name: &str) -> Option<bool> {
-        if let Some(path) = bind_path(node, name) {
-            return self.resolve(&path).and_then(|value| value.as_bool());
-        }
-        literal_bool(node, name)
-    }
-
-    pub(super) fn visible(&self, node: &PanelUiNode) -> bool {
-        !node.props.contains_key("visible") || self.prop_bool(node, "visible") == Some(true)
-    }
-    pub(super) fn disabled(&self, node: &PanelUiNode, payload: &Option<Value>) -> bool {
-        (node.props.contains_key("disabled") && self.prop_bool(node, "disabled") != Some(false))
-            || (node.props.contains_key("value") && payload.is_none())
-            || self
-                .text_value(node, "label")
-                .is_none_or(|s| s.trim().is_empty())
-    }
-}
 impl<'a> RenderCtx<'a> {
     fn text_value(&self, node: &PanelUiNode, name: &str) -> Option<String> {
         let value = self.bindings.text_value(node, name)?;

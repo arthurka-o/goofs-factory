@@ -71,7 +71,7 @@ fn meter(pal: &Pal, label: &str, used: u64, limit: u64) -> El {
         .child(bar)
 }
 
-fn usage(state: &Ui, pal: &Pal) -> El {
+fn usage(state: &Ui, pal: &Pal, refresh: String) -> El {
     let pending = state.is_pending("beta-usage");
     let mut out = col().w_full().gap(12.).child(
         row()
@@ -80,9 +80,11 @@ fn usage(state: &Ui, pal: &Pal) -> El {
             .child(text(tr("Daily tokens")).font(H3).color(pal.text))
             .child(el().grow(1.))
             .child(
-                neutral_button_state(pal, tr("Refresh usage"), pending).on_press(|s: &mut Ui| {
-                    s.dispatch("beta-usage", Command::BetaUsage);
-                }),
+                neutral_button_state(pal, tr("Refresh usage"), pending)
+                    .key(refresh)
+                    .on_press(|s: &mut Ui| {
+                        s.dispatch("beta-usage", Command::BetaUsage);
+                    }),
             ),
     );
     let now = crate::storage::now_ms();
@@ -125,10 +127,17 @@ fn usage(state: &Ui, pal: &Pal) -> El {
     out
 }
 
-pub(super) fn account(state: &Ui, pal: &Pal) -> El {
+pub(super) fn account(state: &Ui, pal: &Pal, refresh: String, sign_out: String) -> El {
     let integrations = &state.snapshot.integrations;
-    card(pal)
-        .child(text(tr("Closed beta")).font(H3).color(pal.text))
+    col()
+        .w_full()
+        .min_w(0.)
+        .gap(11.)
+        .on_visible(|s: &mut Ui, visible, _| {
+            if visible {
+                s.dispatch("beta-usage", Command::BetaUsage);
+            }
+        })
         .child(
             text(integrations.server.account_id.clone())
                 .font(UI)
@@ -139,10 +148,11 @@ pub(super) fn account(state: &Ui, pal: &Pal) -> El {
                 .font(UI)
                 .color(pal.success_fg),
         )
-        .child(usage(state, pal))
+        .child(usage(state, pal, refresh))
         .child(
             row().child(
                 neutral_button_state(pal, tr("Sign out"), state.is_pending("beta-logout"))
+                    .key(sign_out)
                     .on_press(logout),
             ),
         )

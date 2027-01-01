@@ -4,34 +4,23 @@ use super::*;
 use crate::rune_ui::widgets::styled_area;
 
 fn history(job: &CreationRow) -> Vec<(bool, &str)> {
-    let mut turns = vec![(false, job.description.as_str())];
-    if let Some(review) = job.result["review"].as_array() {
-        for (i, turn) in review.iter().enumerate() {
-            let Some(text) = turn["text"].as_str().filter(|s| !s.trim().is_empty()) else {
-                continue;
-            };
-            let factory = turn["role"] == "assistant";
-            if i != 0 || factory || text != job.description {
-                turns.push((factory, text));
-            }
-        }
+    let mut turns: Vec<_> = job.result["review"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|turn| {
+            let text = turn["text"].as_str().filter(|s| !s.trim().is_empty())?;
+            Some((turn["role"] == "assistant", text))
+        })
+        .collect();
+    // Brainstorms and accepted alternatives already include the request; review-only jobs start with feedback.
+    if !turns.contains(&(false, job.description.as_str())) {
+        turns.insert(0, (false, job.description.as_str()));
+    }
+    if let Some(pending) = job.result_text("pendingAnswer") {
+        turns.push((false, pending));
     }
     turns
-}
-
-pub(in crate::rune_ui::screens) fn conversation(p: &Pal, job: &CreationRow) -> El {
-    let mut out = col().w_full().min_w(0.).gap(21.);
-    for (factory, text) in history(job) {
-        out = out.child(
-            col()
-                .w_full()
-                .min_w(0.)
-                .gap(5.)
-                .child(txt(author(factory), 13., 590., 19.5, -0.15, p.text_muted))
-                .child(body(text, p.text).w_full().wrap()),
-        );
-    }
-    out
 }
 
 fn author(factory: bool) -> &'static str {
@@ -40,6 +29,43 @@ fn author(factory: bool) -> &'static str {
     } else {
         tr("You")
     }
+}
+
+fn paragraph(p: &Pal, l: Metrics, text: &str) -> El {
+    let n = l.size(15., 14., 14.);
+    txt(
+        text,
+        n,
+        450.,
+        n * 1.55,
+        -0.014 * n,
+        p.text.mix(p.text_muted, 0.27),
+    )
+    .w_full()
+    .min_w(0.)
+    .wrap()
+}
+
+fn messages(p: &Pal, l: Metrics, turns: &[(bool, &str)]) -> El {
+    let mut list = col()
+        .w_full()
+        .min_w(0.)
+        .gap(l.size(if l.short { 18. } else { 27. }, 21., 19.))
+        .role("region")
+        .label(tr("Conversation"));
+    for (i, &(factory, text)) in turns.iter().enumerate() {
+        list =
+            list.child(turn(p, l, factory, paragraph(p, l, text), false).key(format!("turn-{i}")));
+    }
+    list
+}
+
+pub(super) fn exchange(p: &Pal, l: Metrics, prompt: &str, response: El) -> El {
+    messages(p, l, &[(false, prompt)]).child(turn(p, l, true, response, false))
+}
+
+pub(super) fn transcript(p: &Pal, l: Metrics, job: &CreationRow, response: El) -> El {
+    messages(p, l, &history(job)).child(turn(p, l, true, response, false))
 }
 
 fn turn(p: &Pal, l: Metrics, factory: bool, content: El, asking: bool) -> El {
@@ -79,53 +105,31 @@ fn turn(p: &Pal, l: Metrics, factory: bool, content: El, asking: bool) -> El {
         )
 }
 
-pub(super) fn thread(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, embedded: bool) -> El {
+pub(super) fn review(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, embedded: bool) -> El {
     let asking = question(job);
     let mut turns = history(job);
-    let prompt = if asking && turns.last().is_some_and(|(factory, _)| *factory) {
+    if embedded {
+        turns.remove(0);
+    }
+    if let Some(sent) = state.workbench.pending_reply(job) {
+        turns.push((false, sent));
+        return messages(p, l, &turns).child(turn(
+            p,
+            l,
+            true,
+            body(tr("Updating the plan…"), p.text_muted).w_full().wrap(),
+            false,
+        ));
+    }
+    let latest = if turns.last().is_some_and(|(factory, _)| *factory) {
         turns.pop().map(|(_, text)| text)
     } else {
         None
     };
-    let gap = if l.small {
-        19.
-    } else if l.short {
-        18.
-    } else {
-        27.
-    };
-    let mut thread = col()
-        .w_full()
-        .min_w(0.)
-        .role("region")
-        .label(tr("Conversation"));
-    let mut messages = col().w_full().min_w(0.).gap(gap);
+    let mut list = messages(p, l, &turns);
     let n = l.size(15., 14., 14.);
-    for (index, &(factory, text)) in turns.iter().enumerate() {
-        if (index == 0 && embedded) || (index > 0 && index + 2 < turns.len() && !embedded) {
-            continue;
-        }
-        let para = txt(
-            text,
-            n,
-            450.,
-            n * 1.55,
-            -0.014 * n,
-            p.text.mix(p.text_muted, 0.27),
-        )
-        .w_full()
-        .min_w(0.)
-        .wrap();
-        messages = messages.child(turn(p, l, factory, para, false));
-    }
-    let choices = job.result["review"]
-        .as_array()
-        .and_then(|turns| turns.last())
-        .filter(|turn| turn["role"] == "assistant")
-        .and_then(|turn| turn["choices"].as_array())
-        .map(|choices| choices.iter().filter_map(Value::as_str).collect::<Vec<_>>())
-        .unwrap_or_default();
-    if let Some(prompt) = prompt {
+    let choices = job.choices();
+    if asking && let Some(prompt) = latest {
         let q = if prompt.chars().count() > 140 {
             n + 1.
         } else {
@@ -144,71 +148,37 @@ pub(super) fn thread(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, embedde
                     .level(2),
             );
         if !choices.is_empty() {
-            content = content.child(radios(state, p, job, l, &choices));
+            content = content.child(radios(state, p, job, l, choices));
         }
-        messages = messages.child(turn(p, l, true, content, true));
+        list = list.child(turn(p, l, true, content, true));
+    } else if !asking {
+        let mut content = col().w_full().min_w(0.).gap(14.);
+        if let Some(text) = latest {
+            content = content.child(paragraph(p, l, text));
+        }
+        content = content.child(plan::proposal(state, p, job, l));
+        list = list.child(turn(p, l, true, content, false));
+        if !state.inputs.contains_key(&workbench::feedback_key(&job.id)) {
+            return list;
+        }
     }
-    thread = thread.child(messages);
-    let mut reply = col()
-        .w_full()
-        .min_w(0.)
-        .pl(if l.stacked { 0. } else { l.indent() });
-    if asking {
-        reply = reply.pt(if l.small {
-            19.
-        } else if l.short {
-            17.
-        } else {
-            23.
-        });
-    } else {
-        let mut labels = row()
+    list.child(
+        col()
             .w_full()
             .min_w(0.)
-            .items_center()
-            .flex_wrap()
-            .gap(4.)
-            .child(
-                txt(tr("Ask for a change"), 14., 560., 21., -0.168, p.text)
-                    .min_w(0.)
-                    .wrap(),
-            );
-        if !embedded {
-            labels = labels
-                .child(el().grow(1.))
-                .child(workbench::conversation_button(p, &job.id));
-        }
-        reply = reply
-            .pt(if l.short { 22. } else { 30. })
-            .child(surface::rule(p))
-            .child(el().h(if l.small {
-                14.
-            } else if l.short {
-                16.
-            } else {
-                22.
-            }))
-            .child(labels)
-            .child(el().h(10.));
-    }
-    reply = reply.child(editor(state, p, job, l, !choices.is_empty()));
-    if asking && turns.len() > 1 && !embedded {
-        reply = reply.child(
-            row()
-                .pt(12.)
-                .child(workbench::conversation_button(p, &job.id)),
-        );
-    }
-    thread.child(reply)
+            .key("reply-controls")
+            .pl(if l.stacked { 0. } else { l.indent() })
+            .child(editor(state, p, job, l)),
+    )
 }
 
-fn radios(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: &[&str]) -> El {
+fn radios(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: &[Value]) -> El {
     let key = workbench::feedback_key(&job.id);
+    let descriptions = job
+        .latest_reply()
+        .and_then(|turn| turn["choiceDescriptions"].as_array());
     let custom = choices.len();
-    let chosen = state
-        .workbench
-        .selected(&job.id)
-        .or_else(|| (!state.input(&key).text.is_empty()).then_some(custom));
+    let chosen = state.workbench.selected(&job.id);
     let h = if l.small {
         41.
     } else if l.short {
@@ -223,7 +193,7 @@ fn radios(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: &[&str]) 
         .label(tr("Your answer"));
     for (i, text) in choices
         .iter()
-        .copied()
+        .filter_map(Value::as_str)
         .chain([tr("Something else")])
         .enumerate()
     {
@@ -242,17 +212,12 @@ fn radios(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: &[&str]) 
             .a11y_hidden()
             .children(selected.then(|| el().size(10., 10.).radius(5.).fill(ring)));
         let id = job.id.clone();
-        let preset = if i == custom {
-            String::new()
-        } else {
-            text.to_owned()
-        };
         let index = if i == custom {
             "other".to_string()
         } else {
             i.to_string()
         };
-        let item = row()
+        let mut item = row()
             .w_full()
             .min_w(0.)
             .gap(12.)
@@ -268,7 +233,14 @@ fn radios(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: &[&str]) 
             .disabled(
                 state.workbench.sending(job) || state.is_pending(&format!("creation-cancel:{id}")),
             )
-            .child(radio)
+            .child(radio);
+        let note = (i == 0).then(|| tr("Recommended"));
+        let mut title = row()
+            .w_full()
+            .min_w(0.)
+            .items_center()
+            .gap(8.)
+            .flex_wrap()
             .child(
                 txt(
                     text,
@@ -282,15 +254,37 @@ fn radios(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: &[&str]) 
                         p.text.mix(p.text_muted, 0.58)
                     },
                 )
-                .grow(1.)
                 .min_w(0.)
                 .wrap(),
-            )
+            );
+        if let Some(note) = note {
+            title = title.child(small(note, p.text_accent).a11y_hidden());
+        }
+        let mut caption = col().grow(1.).min_w(0.).gap(2.).child(title);
+        let detail = descriptions
+            .and_then(|rows| rows.get(i))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        if let Some(detail) = detail {
+            caption = caption.child(small(detail, p.text_muted).w_full().wrap().a11y_hidden());
+        }
+        if note.is_some() || detail.is_some() {
+            item = item.description(
+                note.into_iter()
+                    .chain(detail)
+                    .collect::<Vec<_>>()
+                    .join(". "),
+            );
+        }
+        let item = item
+            .child(caption)
             .on_press(move |s: &mut Ui, tx: &mut Tx| {
                 tx.instant();
-                workbench::choose(s, &id, i, &preset, custom);
+                workbench::choose(s, &id, i);
                 if i == custom {
-                    tx.focus(workbench::feedback_key(&id), false);
+                    let field = workbench::feedback_key(&id);
+                    tx.focus(field.clone(), false);
+                    tx.scroll_into_view(field);
                 }
             });
         if i > 0 {
@@ -301,63 +295,61 @@ fn radios(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: &[&str]) 
     list
 }
 
-fn editor(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: bool) -> El {
+fn editor(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> El {
     let id = job.id.clone();
     let key = workbench::feedback_key(&id);
     let asking = question(job);
-    let edit = state.input(&key);
-    let ready = !edit.text.trim().is_empty();
-    let long = edit.text.trim().chars().count() > 2000;
-    let sending = state.workbench.sending(job);
-    let locked = sending
+    let answer = workbench::answer(state, job);
+    let ready = !answer.is_empty();
+    let long = answer.chars().count() > 2000;
+    let locked = state.is_pending(&format!("creation-discard:{id}"))
         || state.is_pending(&format!("creation-approve:{id}"))
         || state.is_pending(&format!("creation-cancel:{id}"));
-    let n = if l.small { 13.5 } else { 14. };
-    let (label, placeholder) = if asking {
-        (
-            tr("Your answer"),
-            if choices {
-                tr("Pick an answer to edit, or write your own…")
-            } else {
-                tr("Type your reply")
-            },
+    let mut out = col().w_full().min_w(0.).gap(16.);
+    let choices = job.choices();
+    if choices.is_empty() || state.workbench.selected(&id) == Some(choices.len()) {
+        let n = if l.small { 13.5 } else { 14. };
+        let (label, placeholder) = if asking {
+            (tr("Your answer"), tr("Type your reply"))
+        } else {
+            (
+                tr("Ask for a change"),
+                tr("Describe what you’d like to change…"),
+            )
+        };
+        let editing = id.clone();
+        let area = styled_area(
+            state.input(&key),
+            TextStyle::new(n, 450.).lh(n * 1.5).tracking(-0.168),
+            if asking { 72. } else { 26. + 3. * n },
         )
-    } else {
-        (
-            tr("Ask for a change"),
-            tr("Describe what you’d like to change…"),
-        )
-    };
-    let editing = id.clone();
-    let area = styled_area(
-        edit,
-        TextStyle::new(n, 450.).lh(n * 1.5).tracking(-0.168),
-        if asking { 72. } else { 26. + 4.5 * n },
-    )
-    .key(key.clone())
-    .w_full()
-    .min_w(0.)
-    .max_h(180.)
-    .px(15.)
-    .py(13.)
-    .fill(p.layer1)
-    .border(1., p.border_base)
-    .radius(9.)
-    .color(p.text)
-    .placeholder(placeholder, p.text_faint)
-    .role("textbox")
-    .label(label)
-    .focus_ring(1.5, 0., p.border_focus)
-    .disabled(locked)
-    .on_edit(move |s: &mut Ui| {
-        workbench::pin(s, &editing);
-        s.input_mut(&key)
-    });
-    let mut out = col().w_full().min_w(0.).gap(16.).child(area);
-    if !sending
-        && job.stage == JobStage::Brainstorming
-        && let Some(message) = job.error.as_deref()
-    {
+        .key(key.clone())
+        .w_full()
+        .min_w(0.)
+        .max_h(180.)
+        .px(15.)
+        .py(13.)
+        .fill(p.layer1)
+        .border(1., p.border_base)
+        .radius(9.)
+        .color(p.text)
+        .placeholder(placeholder, p.text_faint)
+        .role("textbox")
+        .label(label)
+        .focus_ring(1.5, 0., p.border_focus)
+        .disabled(locked)
+        .on_edit(move |s: &mut Ui| {
+            workbench::pin(s, &editing);
+            s.input_mut(&key)
+        });
+        out = out.child(area);
+    }
+    if let Some(message) = job.error.as_deref() {
+        let message = if job.error_tag.as_deref() == Some("invalid_interpret") {
+            tr("I couldn’t update the plan. Your answer is saved. Try sending it again.")
+        } else {
+            message
+        };
         out = out.child(small(message, p.warning_fg).w_full().wrap().role("alert"));
     }
     if long {
@@ -370,30 +362,33 @@ fn editor(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: bool) -> 
             .wrap(),
         );
     }
-    if sending {
-        return out.child(
-            row()
-                .gap(8.)
-                .items_center()
-                .child(waiting_dots(p, "creation-sending"))
-                .child(body(tr("Working…"), p.text_muted)),
-        );
-    }
-    if !asking && !ready {
-        return out;
-    }
     let enabled =
         ready && !long && !locked && !state.is_pending(&format!("creation-feedback:{id}"));
     let secondary = if asking {
         cancel(state, p, job)
     } else {
         let field = workbench::feedback_key(&id);
+        let discard = id.clone();
+        let persisted = job.result_text("retryAnswer").is_some();
+        let updated_at = job.updated_at;
         muted(p, tr("Discard edit"))
             .key(format!("creation-discard:{id}"))
+            .disabled(locked)
             .on_press(move |s: &mut Ui| {
-                s.inputs.remove(&field);
+                if persisted {
+                    s.dispatch(
+                        format!("creation-discard:{discard}"),
+                        crate::rune_ui::Command::KeepReviewedPlan {
+                            job_id: discard.clone(),
+                            updated_at,
+                        },
+                    );
+                } else {
+                    s.inputs.remove(&field);
+                }
             })
     };
+    let updated_at = job.updated_at;
     let mut send = primary(
         p,
         if asking {
@@ -418,8 +413,9 @@ fn editor(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics, choices: bool) -> 
     }
     out.child(
         actions()
+            .key("reply-actions")
             .child(secondary)
             .child(el().grow(1.))
-            .child(send.on_press(move |s: &mut Ui| workbench::submit(s, &id))),
+            .child(send.on_press(move |s: &mut Ui| workbench::submit(s, &id, updated_at))),
     )
 }

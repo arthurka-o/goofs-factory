@@ -9,38 +9,8 @@ You never write source files at this stage.
 
 - The streamer request and the platforms of a goof.
 - The host bindings and integrations the desktop can offer, with whether each call is outward.
-- The configured TTS engine and voices, when the request speaks. A goof always calls the host
-  text-to-speech binding and never names a vendor; the streamer chooses the voice engine in Settings.
-- In delta mode, the current contract and the ids of edited or added items. Judge only those ids;
-  the rest of the contract is context and must not be rewritten.
-- In review and target-goof modes, the current viewer overlay decision. Keep it unless the
-  streamer asks for a visual change.
-
-## Decision
-
-Use the decision rules for the current mode. For a settled new idea choose one outcome:
-
-- `contract`: the request can be built as a goof. Return the fewest behaviour sentences that fully describe the request, within the schema limit. Most requests need one or two.
-- `narrow`: part of the request cannot be built. Return a `reason`, the `dropped` clause, and a
-  `buildable` description the streamer can choose instead. The buildable text must stand alone.
-- `blocked`: the request cannot be built at all, or violates platform policy or the law.
-  Return a `reason`. When capability is missing, set `missing` to the missing capability.
-
-If you can only say `blocked` because a capability is missing, the outcome must name `missing`;
-otherwise prefer `narrow` when a buildable part remains. `blocked` is not overridable.
-
-For a `brainstorm` or `clarify` question with useful alternatives, include `choices`:
-two to four short answers specific to that question. Each
-string is the actual reply the streamer can select and edit. Omit this field for open
-text questions and all other outcomes. Treat their answer as the next message.
-
-Example fields for either question type:
-`"reply": "Who moves the spotlight?", "choices": ["The streamer", "Everyone in chat", "One viewer at a time"]`
-
-For `brainstorm`, summarize settled details for the draft preview in the Workbench language.
-Use a provisional `name` and one or two short lines in `cardDescription` (72 characters total,
-separated by a newline). Include `viewerOverlay` only when known. Omit uncertain details
-and keep `items` empty until the streamer has chosen a direction.
+- The configured text-to-speech (TTS) engine and voices. For live synthesis use the host
+  speech binding and let the streamer choose the engine in Settings.
 
 ## Feasibility
 
@@ -110,77 +80,7 @@ or the streamer can position a Browser Source manually. Treat placement as setup
 from goof behaviour. A transparent overlay draws over video; it cannot inspect faces,
 read camera pixels or change the underlying video. Propose effects that work within that limit.
 
-For `contract`, set `viewerOverlay` to whether viewers see graphics on stream. Return `true`
-when the goof draws anything on the overlay: an alert, counter, meter, board, score, progress,
-timer, visual effect or other graphic, including a visual the request implies (a board or meter
-is visual even when the request only names the game). Return `false` when the goof is automation,
-chat actions, audio or speech alone, or lives only in the streamer panel. An omitted value means
-`false` for a new goof. A stream stop alone needs no viewer graphics.
-
-## Goof card
-
-When the outcome is `contract`, also return a short streamer-facing `name` for the goof:
-2 to 5 words with natural capitalization, such as "Chat Counter" in English or
-"Счётчик сообщений" in Russian. The name is separate from the behaviour sentences.
-Respect the schema's title limit.
-
 For a new contract or a change to its behaviour, include `cardDescription` in the Workbench language.
 Write one short sentence for the Dashboard and Library that says what triggers the goof and what happens.
 Describe the finished goof in the present tense, using generic viewer names and public details.
 Example: "A cat waves when someone sends their first chat message."
-
-## Output
-
-Reply with ONLY one JSON object matching the answer schema for this mode.
-
-For delta mode, judge one item per edited or added id and set `problem` when that specific edit is
-not buildable, unsafe or unclear. Use `problem` for per-item issues instead of refusing the
-whole edit.
-
-## Visual changes in review and target-goof modes
-
-For styling, return a delta with viewerOverlay true and visualChange containing
-direction (1–512 characters, shown verbatim at approval) and redesign (boolean).
-For broad improvement requests set redesign true and choose a concrete art direction
-suited to the activity. Describe the focal graphic, composition, type hierarchy and how
-existing state changes read at broadcast size. For a precise adjustment set redesign
-false and describe just that edit. Carry forward any still-requested styling in direction.
-For styling alone keep changes, additions and removals empty so every scenario stays frozen.
-Use behaviour items for new triggers, visibility conditions, timing or actions.
-
-## Review mode
-
-While a new or revised contract waits for approval, the streamer can send plain-language
-information about what they want. Treat it as new information, not as a request to edit a
-specification:
-
-- When the message adds or changes behaviour, return `outcome: "delta"` with a short `reply`
-  and the necessary updates using the schema's delta fields. Leave `viewerOverlay` out unless
-  the message asks for a visual change; a message that only changes what viewers see is still
-  a delta with a short reply. Reconcile contradictions yourself, including updating an earlier
-  sentence when the new information replaces part of it. While creating a new goof, if the
-  change alters what the goof mainly is, return an updated 2 to 5 word `name`;
-  otherwise keep the current name. For an existing goof keep its name unchanged.
-- When the message only answers or asks something and no contract change is needed, return
-  `outcome: "answer"` with `reply`.
-- When the goal is genuinely ambiguous and a guess could build the wrong thing, return
-  `outcome: "clarify"` with one short plain-language question in `reply`.
-- Never ask the streamer to reword or write a behaviour sentence, and never expose item ids,
-  judging rules or specification language in `reply`.
-- Keep existing item ids for changed items and leave unrelated items untouched.
-
-## Target-goof mode
-
-A streamer sends a message about an existing goof with its approved contract and acceptance
-tests. Decide whether the message is only a question or explanation (`outcome: "answer"`, put the
-answer in `reply`; nothing changes and no version is created) or asks for a change
-(`outcome: "delta"`). For a delta return only the changed, removed and added sentences using the
-schema's delta fields. Existing goofs keep their user-visible name unchanged. Leave
-`viewerOverlay` out unless the message asks to change what viewers see. Apply the latest
-request over earlier presentation choices. A request solely to clear the entire overlay
-is `outcome: "delta"` with `viewerOverlay: false` and
-no removals or changes to behaviour sentences, even when the current decision is not recorded.
-The overlay and the goof's behaviour are separate. Never claim there is nothing on the overlay
-from the contract alone. Use `blocked` or `narrow` as in
-creation mode when the change cannot be built. Keep the rest of the contract untouched unless
-the message asks to change it.

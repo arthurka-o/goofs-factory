@@ -21,8 +21,7 @@ use super::extensions::ExtensionStore;
 use super::fingerprint::{self, HostSurfaceSource, SurfaceCheck};
 use super::fsutil::{self, Skip};
 use super::hooks::{
-    GoofTestHost, PreviewCapture, PreviewCaptureRequest, PreviewState, ScenarioResult,
-    ScenarioRunRequest,
+    GoofTestHost, PreviewCapture, PreviewCaptureRequest, ScenarioResult, ScenarioRunRequest,
 };
 use super::literal;
 use super::manifest::{AuthoringManifest, extract_scenarios, tree_skip};
@@ -93,6 +92,9 @@ pub struct TestDiff {
 pub struct CandidateReport {
     pub checks: CheckSummary,
     pub tests: Vec<ScenarioResult>,
+    // Raw requests stay in the current verifier run, out of saved reports and model feedback.
+    #[serde(skip)]
+    pub(crate) traces: Vec<crate::runner::ScenarioReport>,
     /// "ok", "unavailable" or "failed".
     pub test_host: String,
     pub preview: Option<PreviewCapture>,
@@ -129,6 +131,8 @@ pub struct Candidate {
     pub artifacts: PathBuf,
     pub scratch: PathBuf,
     pub base_tree_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) base_permissions: Vec<goofs_protocol::PermissionGrant>,
     pub base_version: Option<String>,
     pub report: CandidateReport,
 }
@@ -138,6 +142,7 @@ pub struct Candidate {
 pub struct StageOptions {
     /// Installed Studio previews render the actual view rather than capturing Workbench screenshots.
     pub(crate) studio_only: bool,
+    pub(crate) verify_buttons: bool,
     pub base_contract: Option<StateContract>,
     pub approved_test: Option<(String, String)>,
     pub seed: u64,
@@ -191,6 +196,7 @@ impl CandidateStore {
             scratch: root.join("scratch"),
             root,
             base_tree_sha256: None,
+            base_permissions: Vec::new(),
             base_version: None,
             report: CandidateReport::default(),
         }
@@ -723,6 +729,8 @@ impl Pipeline {
                     source: test_source.as_deref(),
                     controls: report.controls_contract.as_ref().unwrap_or(&Value::Null),
                     permissions: &authoring.permissions,
+                    panel: report.checks.panel.as_ref(),
+                    verify_buttons: options.verify_buttons,
                     scenarios: &report.scenarios,
                     initial_state: &initial_state,
                     seed: options.seed,
@@ -736,12 +744,7 @@ impl Pipeline {
                     Ok(run) => {
                         report.test_host = "ok".to_string();
                         report.tests = run.results;
-                        let mut states = vec![PreviewState {
-                            label: "initial".to_string(),
-                            source: "initial".to_string(),
-                            state: initial_state.clone(),
-                        }];
-                        states.extend(run.preview_states);
+                        report.traces = run.traces;
                         let capture = host.capture_preview(&PreviewCaptureRequest {
                             candidate_id: candidate.id.clone(),
                             goof_id: candidate.goof_id.clone(),
@@ -751,12 +754,9 @@ impl Pipeline {
                                 .view_bundle
                                 .as_ref()
                                 .map(|bundle| bundle.out_file.clone()),
-                            states,
-                            panel: report
-                                .checks
-                                .panel
-                                .as_ref()
-                                .and_then(|manifest| serde_json::to_value(manifest).ok()),
+                            states: run.preview_states,
+                            panel: report.checks.panel.clone(),
+                            omitted_steps: run.omitted_steps,
                         });
                         match capture {
                             Ok(capture) => {

@@ -343,12 +343,12 @@ pub(super) fn overlay(root: El, s: &Ui, p: &Pal, l: Layout) -> El {
                     .w_full()
                     .gap(12.)
                     .child(super::obs::setup(s, p))
-                    .child(
-                        surface::link(p, tr("Open OBS settings")).on_press(|s: &mut Ui| {
+                    .child(surface::link(p, tr("Open OBS settings")).on_press(
+                        |s: &mut Ui, tx: &mut rune::Tx| {
                             dismiss(s);
-                            s.goto_settings(crate::rune_ui::SettingsPage::Obs);
-                        }),
-                    )
+                            s.goto_settings(crate::rune_ui::SettingsPage::Obs, tx);
+                        },
+                    ))
             };
             (tr("Connect OBS"), content)
         }

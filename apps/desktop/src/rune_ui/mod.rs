@@ -218,8 +218,9 @@ pub struct Ui {
     pub editing_media: Option<String>,
     /// What the window looks at.
     pub focus: Focus,
-    /// The selected Settings page.
     pub settings_page: SettingsPage,
+    pub settings_top: f32,
+    pub settings_menu: bool,
     /// Whether the Settings TTS page shows the model catalog.
     pub tts_catalog_open: bool,
     /// How the local TTS catalog is sorted.
@@ -299,6 +300,8 @@ impl Ui {
             editing_media: None,
             focus: Focus::default(),
             settings_page: SettingsPage::General,
+            settings_top: 0.,
+            settings_menu: false,
             tts_catalog_open: false,
             tts_sort: model::TtsSort::Resources,
             runs_open: false,
@@ -386,14 +389,11 @@ impl Ui {
         self.media_open = false;
         self.editing_media = None;
         self.picker = None;
-        if screen == Screen::Settings
-            && matches!(
-                self.settings_page,
-                SettingsPage::Twitch | SettingsPage::Models
-            )
-            && crate::integrations::server::beta_url().is_some()
-        {
-            self.dispatch("beta-usage", Command::BetaUsage);
+        self.settings_menu = false;
+        self.inputs.remove("settings.search");
+        if screen == Screen::Settings && self.screen != Screen::Settings {
+            self.settings_page = SettingsPage::General;
+            self.tts_catalog_open = false;
         }
         self.screen = screen;
         self.runs_open = false;
@@ -507,13 +507,12 @@ impl Ui {
         }
     }
 
-    /// Opens one page of the settings.
-    pub fn goto_settings(&mut self, page: SettingsPage) {
-        self.settings_page = page;
-        if page != SettingsPage::Tts {
-            self.tts_catalog_open = false;
-        }
+    pub fn goto_settings(&mut self, page: SettingsPage, tx: &mut Tx) {
         self.goto(Screen::Settings);
+        self.tts_catalog_open = false;
+        self.settings_page = page.destination();
+        tx.scroll_key_to(self.settings_page.anchor(), 0.);
+        tx.scroll_into_view(self.settings_page.nav_key());
     }
 
     /// Opens the available TTS catalog inside the TTS settings page.
@@ -738,22 +737,8 @@ impl Ui {
         });
     }
 
-    /// Sends a reply in a brainstorm or plain-language feedback about a contract.
-    pub fn creation_feedback(&mut self, job_id: &str) {
-        let key = format!("creation.feedback.{job_id}");
-        let message = self.input_text(&key).trim().to_string();
-        if message.is_empty() || !self.begin_action(format!("creation-feedback:{job_id}")) {
-            return;
-        }
-        self.inputs.remove(&key);
-        self.send(Command::CreationFeedback {
-            job_id: job_id.to_string(),
-            message,
-        });
-    }
-
     /// Approves the contract of one creation or revision job.
-    pub fn creation_approve(&mut self, job_id: &str) {
+    pub fn creation_approve(&mut self, job_id: &str, updated_at: i64) {
         if !screens::workbench::can_approve(self, job_id) {
             return;
         }
@@ -761,16 +746,18 @@ impl Ui {
             format!("creation-approve:{job_id}"),
             Command::CreationApprove {
                 job_id: job_id.to_string(),
+                updated_at,
             },
         );
     }
 
     /// Chooses the narrower request of a blocked job.
-    pub fn creation_narrow(&mut self, job_id: &str) {
+    pub fn creation_narrow(&mut self, job_id: &str, updated_at: i64) {
         self.dispatch(
             format!("creation-narrow:{job_id}"),
             Command::CreationNarrow {
                 job_id: job_id.to_string(),
+                updated_at,
             },
         );
     }
@@ -1063,6 +1050,15 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                 let key = Ui::change_key(&id);
                 if state.input(&key).text.trim() == message {
                     state.inputs.remove(&key);
+                    changed = true;
+                }
+            }
+            Event::ReviewedPlanKept(id, updated_at) => {
+                if state
+                    .creation_job(&id)
+                    .is_some_and(|row| row.updated_at == updated_at)
+                {
+                    state.inputs.remove(&screens::workbench::feedback_key(&id));
                     changed = true;
                 }
             }
@@ -1382,6 +1378,14 @@ fn on_key(state: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.key == Key::Escape {
         if state.palette {
             state.close_palette();
+            return true;
+        }
+        if state.screen == Screen::Settings
+            && (state.settings_menu || !state.input("settings.search").text.is_empty())
+        {
+            state.settings_menu = false;
+            state.inputs.remove("settings.search");
+            tx.focus("settings.search", true);
             return true;
         }
         if !state.toasts.is_empty() {

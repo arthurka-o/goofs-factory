@@ -14,6 +14,6 @@ export interface SceneEvent extends GoofEventBase { readonly type: "scene"; read
 export interface GoofCustomEvent extends GoofEventBase { readonly type: "custom"; readonly name: string; readonly payload?: JsonValue; }
 export type GoofEvent = ChatEvent | ControlEvent | TimerEvent | TickEvent | SceneEvent | GoofCustomEvent;
 export interface Expectation { readonly path: string; readonly equals?: JsonValue; readonly exists?: boolean; readonly gt?: number; readonly lt?: number; }
-export interface ScenarioStep { /** Advances the simulated clock to this time, running every timer deadline in order first. */ readonly atMs?: number; readonly event?: GoofEvent; readonly expect?: readonly Expectation[]; }
+export interface ScenarioStep { /** Advances the simulated clock to this time, running every timer deadline in order first. */ readonly atMs?: number; readonly event?: GoofEvent; readonly expect?: readonly Expectation[]; /** Ordered simulated speech requests since the previous step; [] asserts silence. */ readonly expectSpeech?: readonly string[]; }
 export interface Scenario { readonly id: string; readonly description?: string; readonly seed?: number; readonly steps: readonly ScenarioStep[]; }
 ```

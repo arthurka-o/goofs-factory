@@ -12,6 +12,7 @@ const HEX = /^[0-9a-f]{64}$/;
 const TERMINAL = new Set(["done", "answered", "failed", "blocked", "cancelled", "interrupted"]);
 const APPROVE = { create: "Approve & build", revise: "Approve change" };
 const CHECKS = {
+  review: "repro.review", approval: "repro.approval", writes: "repro.writes",
   base: "repro.base", contract: "repro.contract", digest: "repro.digest", verifier: "repro.verifier",
   candidate: "repro.candidate", outcome: "repro.outcome", delivery: "repro.delivery", running: "repro.running",
 };
@@ -43,7 +44,7 @@ function activeItems(contract) {
   const items = Array.isArray(contract?.items) ? contract.items : [];
   return items
     .filter((item) => object(item) && item.status !== "removed")
-    .map((item) => ({ id: typeof item.id === "string" ? item.id : "", outward: item.outward === true, text: typeof item.text === "string" ? item.text : "" }))
+    .map((item) => ({ id: typeof item.id === "string" ? item.id : "", outward: item.outward === true, text: typeof item.text === "string" ? item.text : "", example: item.example }))
     .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
 }
 
@@ -53,7 +54,15 @@ function verification(events, root) {
     if (!payload) return null;
     const failures = payload.failures?.map(message => message.replaceAll(root, "<candidate>"));
     return [payload.round, payload.ok, payload.checksOk, payload.testsOk, payload.digestMatches,
-      payload.failureCount, failures, payload.missingCount, payload.missing];
+      payload.failureCount, failures, payload.missingCount, payload.missing, payload.observations ?? []];
+  });
+}
+
+function operations(messages) {
+  return messages.filter(row => row.role === "tool").map(row => {
+    const { tool, ok, tag, resource, value } = JSON.parse(row.content);
+    const evidence = tool === "workspace.write" ? [value?.path, value?.bytes, value?.digest] : [];
+    return [tool, ok, resource, tag ?? null, ...evidence];
   });
 }
 
@@ -132,16 +141,152 @@ const blocked = (jobId, substitutions, reason) => ({
   report: { schemaVersion: 1, mode: "reconstructed", jobId, status: "blocked", firstIssue: stage(reason), checks: [], substitutions },
 });
 
+async function language(rpc, turn) {
+  if (turn) await rpc("settings.set", { key: "ui.language", value: turn.ru ? "ru" : "en" });
+}
+
+function approvalHistory(events) {
+  return events.flatMap(row => {
+    const data = parse(row.payload ?? row.payload_json);
+    if (row.kind === "contract_approved" || row.kind === "acceptance_frozen" || row.kind === "edit_discarded") {
+      return [[row.kind, data?.revision]];
+    }
+    if (row.kind === "acceptance_rejected") return [[row.kind, data?.attempt, data?.reason]];
+    if (row.kind === "model_call" && data?.stage === "acceptance") return [["acceptance"]];
+    if (row.kind === "contract_clarified" && data?.reason === "live_trigger") return [[row.kind, data?.revision, data.itemIds]];
+    return [];
+  });
+}
+
+async function replayBrief(rpc, id, replay, review, check, retry, retryChoice) {
+  const wait = () => waitFor(async () => {
+    const current = await rpc("creation.get", { jobId: id });
+    return !["interpreting", "accepting"].includes(current.stage) && current;
+  }, { label: "conversation", timeout: 15000 });
+  let job = await wait();
+  for (const [i, turn] of replay.entries()) {
+    if (i) {
+      await language(rpc, turn);
+      const params = { jobId: id, ifUpdatedAt: job.updatedAt };
+      if (turn.action === "feedback") {
+        params.message = review[turn.at].text;
+        params.choiceIndex = review[turn.at].choiceIndex;
+      }
+      await rpc("creation." + turn.action, params);
+      job = await wait();
+    }
+    const receipt = job.result?.briefTurns?.[i];
+    if (job.error || job.conversation !== "briefV1" || receipt?.digest !== turn.digest ||
+        job.contractRevision !== turn.revision || !same(job.result?.review, review.slice(0, turn.messages))) {
+      check(CHECKS.review, false, "match", "turn " + (i + 1));
+    }
+    for (const step of turn.after) {
+      const params = { jobId: id, ifUpdatedAt: job.updatedAt };
+      if (step.action === "retry") {
+        const message = step.selected === null ? "x".repeat(step.length) : review[step.messages - 1].choices[step.selected];
+        await rpc("creation.feedback", { ...params, message, choiceIndex: step.selected });
+        job = await wait();
+        if (job.error?.tag !== "invalid_interpret" || job.result?.retryAnswer !== message ||
+            !same(job.result?.review, review.slice(0, step.messages))) {
+          check(CHECKS.review, false, "editable reply", "turn " + (i + 1));
+        }
+      } else if (step.action === "keep") {
+        await rpc("creation.keep", params);
+        job = await wait();
+        if (job.error || job.result?.retryAnswer || job.result?.requiresAnswer) check(CHECKS.review, false, "keep", "mismatch");
+      } else {
+        await language(rpc, step);
+        if (!same(job.contract?.items.filter(item => item.status === "active").map(item => item.id), step.ids)) {
+          check(CHECKS.review, false, "approved items", "mismatch");
+        }
+        await rpc("creation.approve", params);
+        job = await wait();
+        if (job.stage !== "awaiting_contract" || job.contract?.approvedAt || job.result?.candidateId ||
+            !job.result?.requiresAnswer || !same(job.result?.review, review.slice(0, step.messages))) {
+          check(CHECKS.review, false, "trigger clarification", job.stage);
+        }
+      }
+    }
+  }
+  const { events } = await rpc("creation.events", { jobId: id });
+  if (!same(events.filter(e => e.payload?.planDigest).map(e => e.kind), replay.map(t => t.kind))) {
+    check(CHECKS.review, false, "event order", "mismatch");
+  }
+  if (retry !== undefined) {
+    await rpc("creation.feedback", { jobId: id, message: retry, choiceIndex: retryChoice, ifUpdatedAt: job.updatedAt });
+    await wait();
+  }
+  await language(rpc, { ru: false });
+}
+
+async function replayAnswers(rpc, id, review, check, replay, retry, retryChoice) {
+  if (replay) return replayBrief(rpc, id, replay, review, check, retry, retryChoice);
+  const answers = retry === undefined ? review : [...review, { role: "user", text: retry }];
+  for (let i = 2; i < answers.length; i += 2) {
+    const job = await waitFor(async () => {
+      const current = await rpc("creation.get", {jobId: id});
+      return current.stage !== "interpreting" && current;
+    }, {label: "brainstorm", timeout: 15000});
+    if (job.stage !== "brainstorming" || job.error || !same(job.result?.review, answers.slice(0, i))) {
+      check(CHECKS.review, false, "match", "turn " + i / 2);
+    }
+    await rpc("creation.feedback", { jobId: id, message: answers[i].text });
+  }
+}
+
+async function replayFailure({ job, request, result, error, derived, contract, events: savedEvents }, executeCase) {
+  const review = result?.review ?? [];
+  return executeCase({
+    id: "reconstructed.conversation", mode: "reconstructed", jobId: job.id, substitutions: derived.substitutions,
+    inputs: { history: sha256(JSON.stringify([review, result?.retryAnswer, derived.scripts.creation])), stage: job.stage },
+    required: [CHECKS.review, CHECKS.outcome, CHECKS.delivery],
+    async run({ session, check }) {
+      await session("conversation", derived.scripts, async desktop => {
+        const rpc = (method, params) => desktop.rpc(method, params);
+        await language(rpc, derived.replay?.[0]);
+        const { id: jobId } = await rpc("creation.start", { description: review[0]?.text ?? request.description, platforms: request.platforms });
+        await replayAnswers(rpc, jobId, review, check, derived.replay, result?.retryAnswer, result?.retryChoice);
+        const settled = () => waitFor(async () => {
+          const j = await rpc("creation.get", { jobId });
+          return !["interpreting", "accepting"].includes(j.stage) && j;
+        }, { label: "conversation", timeout: 15000 });
+        const current = await settled();
+        check(CHECKS.review, same(current.result?.review ?? [], review) && current.result?.retryAnswer === result?.retryAnswer &&
+          (current.result?.retryChoice ?? null) === (result?.retryChoice ?? null));
+        let last = current;
+        if (derived.rejectedInput) {
+          if (!same(activeItems(current.contract), activeItems(contract)) || current.contract?.revision !== contract.revision) {
+            check(CHECKS.outcome, false, "approved plan", "mismatch");
+          }
+          await rpc("creation.approve", { jobId });
+          last = await settled();
+          check(CHECKS.outcome, last.stage === "awaiting_contract" && last.result?.requiresAnswer === true &&
+            !last.contract?.approvedAt && same(last.result.review.slice(0, -1), review), "trigger clarification", last.stage);
+        } else {
+          check(CHECKS.outcome, last.stage === job.stage && last.error?.tag === error.tag && last.error?.path === error.path);
+        }
+        const { events } = await rpc("creation.events", { jobId });
+        check(CHECKS.delivery, !last.contract?.approvedAt && !last.result?.candidateId && !last.result?.sessionId &&
+          (derived.replay ? same(approvalHistory(savedEvents), approvalHistory(events)) :
+            events.filter(e => e.kind === "contract_approved").length === Number(!!derived.rejectedInput)) &&
+          !events.some(e => ["acceptance_frozen", "build_started", "delivered"].includes(e.kind)));
+      });
+    },
+  });
+}
+
 export async function reconstruct(inspection, executeCase) {
   const { inputs, report: { jobId } } = inspection;
   const { job, request, contract, result, error, events, derived } = inputs;
+  if (derived.conversationOnly) return replayFailure(inputs, executeCase);
   const { scripts, substitutions } = derived;
   const mode = jobMode(request);
-  const description = typeof request.description === "string" ? request.description : "";
+  const description = derived.replay ? result.review[0].text : request.description;
   const goofId = [result.goofId, job.goof_id, contract.goofId].find((value) => typeof value === "string" && GOOF_ID.test(value)) ?? null;
   if (!description) return blocked(jobId, substitutions, "job_description_missing");
   if (mode === "revise" && !goofId) return blocked(jobId, substitutions, "revision_seed_unsupported");
 
+  const review = mode === "create" || derived.replay ? result.review ?? [] : [];
   const recordedItems = activeItems(contract);
   const recordedRounds = verification(events, inputs.candidate.root);
   const recordedDelivered = events.filter((event) => event?.kind === "delivered");
@@ -157,7 +302,7 @@ export async function reconstruct(inspection, executeCase) {
     jobId,
     substitutions,
     inputs: {
-      scripts: sha256(JSON.stringify(scripts)), contract: sha256(JSON.stringify(recordedItems)),
+      scripts: sha256(JSON.stringify(scripts)), review: sha256(JSON.stringify(review)), contract: sha256(JSON.stringify(recordedItems)),
       acceptance: expectedDigest ?? sha256("none"), base: pinned ?? sha256("none"),
       workspace: digest(inputs.workspace?.digest) ?? sha256("none"), candidate: expectedCandidate ?? sha256("none"),
       messages: sha256(JSON.stringify(inputs.sessionMessages ?? [])), steps: sha256(JSON.stringify(inputs.agentSteps ?? [])),
@@ -165,7 +310,8 @@ export async function reconstruct(inspection, executeCase) {
     },
     required: [
       ...(mode === "revise" ? [CHECKS.base] : []),
-      CHECKS.contract, CHECKS.digest, CHECKS.verifier, CHECKS.candidate, CHECKS.outcome, CHECKS.delivery, CHECKS.running,
+      ...(review.length ? [CHECKS.review] : []),
+      CHECKS.contract, CHECKS.approval, CHECKS.writes, CHECKS.digest, CHECKS.verifier, CHECKS.candidate, CHECKS.outcome, CHECKS.delivery, CHECKS.running,
     ],
     async run({ session, check }) {
       await session("reconstructed", scripts, async (desktop, restart) => {
@@ -207,13 +353,15 @@ export async function reconstruct(inspection, executeCase) {
           await screen("revision workspace", (value) => value.screen === "Workbench" && value.texts.includes("Back to Studio"));
           await rpc("ui.setInput", { key: "studio.change", value: description });
           await button("send", "Send");
-          await rpc("ui.click", { target: "role:button:Send" });
+          await language(rpc, derived.replay?.[0]);
+          await rpc("ui.click", { target: derived.replay?.[0]?.ru ? "role:button:Отправить" : "role:button:Send" });
           const submitted = await screen("submitted", (value) => (value.creation ?? []).some((entry) => entry.mode === "revise" && entry.goofId === goofId));
           currentId = submitted.creation.find((entry) => entry.mode === "revise" && entry.goofId === goofId)?.id;
         } else {
           await rpc("ui.setInput", { key: "dashboard.prompt", value: description });
           await button("build", "Send idea");
-          await rpc("ui.click", { target: "role:button:Send idea" });
+          await language(rpc, derived.replay?.[0]);
+          await rpc("ui.click", { target: "key:dashboard-build" });
           const submitted = await screen("submitted", (value) => (value.creation ?? []).some((entry) => entry.mode === "create"));
           currentId = submitted.creation.find((entry) => entry.mode === "create")?.id;
         }
@@ -226,14 +374,17 @@ export async function reconstruct(inspection, executeCase) {
 
         const contractMatch = (value) => {
           const itemsOk = same(activeItems(value?.contract), recordedItems) &&
-            value?.contract?.viewerOverlay === contract.viewerOverlay && value.contract.name === contract.name;
+            value?.contract?.viewerOverlay === contract.viewerOverlay && value.contract.name === contract.name &&
+            value.contract.cardDescription === contract.cardDescription && same(value.contract.visualChange, contract.visualChange);
           const revisionOk = Number(value?.contract?.revision) === Number(contract.revision);
           return { ok: itemsOk && revisionOk, actual: itemsOk ? (revisionOk ? "match" : "revision") : "items" };
         };
 
+        await replayAnswers(rpc, currentId, review, check, derived.replay);
         const pending = await waitJob((value) => value.stage === "awaiting_contract" || TERMINAL.has(value.stage), "contract");
+        if (review.length) check(CHECKS.review, same(pending.result?.review, review));
         const matched = contractMatch(pending);
-        check(CHECKS.contract, pending.stage === "awaiting_contract" && matched.ok, "match",
+        check(CHECKS.contract, pending.stage === "awaiting_contract" && !pending.contract?.approvedAt && matched.ok, "match",
           pending.stage !== "awaiting_contract" ? stage(pending.stage) : matched.actual);
         const approve = APPROVE[mode];
         const approvalKey = "creation-approve:" + currentId;
@@ -249,6 +400,14 @@ export async function reconstruct(inspection, executeCase) {
         const eventsResult = await rpc("creation.events", { jobId: currentId });
         if (!Array.isArray(eventsResult?.events)) throw Object.assign(new Error("events"), { reason: "creation_events_invalid", exitCode: 2 });
         const eventsNow = eventsResult.events;
+        const approvals = eventsNow.filter(event => event.kind === "contract_approved");
+        const approved = approvals.at(-1)?.payload.revision === contract.revision &&
+          (derived.replay ? same(approvalHistory(eventsNow), approvalHistory(events)) : approvals.length === 1) &&
+          finished.contract?.approvedAt != null && contractMatch(finished).ok;
+        check(CHECKS.approval, approved, "match", approved ? "match" : "mismatch");
+        const builder = await rpc("agent.session.get", { sessionId: finished.result.sessionId });
+        const ordered = same(operations(inputs.sessionMessages), operations(builder.messages));
+        check(CHECKS.writes, ordered, "match", ordered ? "match" : "mismatch");
         const rounds = verification(eventsNow, join(desktop.profile, "candidates", goofId, finished.result?.candidateId ?? "missing"));
         const mismatch = recordedRounds.findIndex((round, index) => !same(round, rounds[index]));
         const roundsMatch = mismatch < 0 && rounds.length === recordedRounds.length;

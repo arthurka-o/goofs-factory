@@ -1,9 +1,12 @@
 {
-  "interpret": [
+  "conversation": [
     {
-      "outcome": "contract",
       "name": "Chat Score",
-      "reason": "",
+      "input": {
+        "kind": "chat",
+        "quote": "chat"
+      },
+      "viewerOverlay": false,
       "items": [
         {
           "text": "When a viewer chats, the goof raises its score by one.",
@@ -12,25 +15,6 @@
       ]
     },
     {
-      "outcome": "delta",
-      "changes": [
-        {
-          "id": "item-1",
-          "text": "When a viewer chats, the goof raises its score by two.",
-          "outward": false
-        }
-      ],
-      "removals": [],
-      "additions": []
-    },
-    {
-      "outcome": "answer",
-      "reply": "Each chat adds two to the score."
-    }
-  ],
-  "delta": [
-    {
-      "outcome": "delta",
       "reply": "I updated the score rule.",
       "changes": [
         {
@@ -39,9 +23,19 @@
           "outward": false
         }
       ],
-      "removals": [],
-      "additions": [],
       "name": "Updated Chat Score"
+    },
+    {
+      "changes": [
+        {
+          "id": "item-1",
+          "text": "When a viewer chats, the goof raises its score by two.",
+          "outward": false
+        }
+      ]
+    },
+    {
+      "reply": "Each chat adds two to the score."
     }
   ],
   "acceptance": [

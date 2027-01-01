@@ -47,6 +47,11 @@ export default async function run() {
     const jobId = review.creation.find((row) => row.mode === "create").id;
     assert(review.texts.includes("Review the plan") && review.texts.includes("Approve & build"),
       "the Workbench waits for the streamer to approve the contract");
+    const prompt = review.elements.find(e => e.text === PROMPT);
+    const approve = review.elements.find(e => e.key === "creation-approve:" + jobId);
+    const thread = review.elements.find(e => e.name === "Conversation" && e.role === "region");
+    assert(thread && approve.path.startsWith(thread.path + "/") && approve.target[1] > prompt.target[1] &&
+      Math.abs(approve.target[0] - prompt.target[0]) < 2, "approval follows the prompt in the same column");
     assertEqual(await installed(), null, "no goof is installed before the contract is approved");
     const beforeApprove = await eventKinds(jobId);
     assert(!beforeApprove.includes("contract_approved") && !beforeApprove.includes("build_started"),
@@ -59,6 +64,15 @@ export default async function run() {
     assert(building.texts.includes("Recent work") && !building.texts.includes("Planning") &&
       !building.texts.includes("AGENT SESSIONS") && !building.texts.includes("TRANSCRIPT"),
       "the in-flight job stays visible without agent sessions or transcripts");
+    const progress = building.elements.find(e => e.key === "workbench-progress");
+    const card = snap => snap.elements.find(e => e.key === "workbench-plan");
+    const busy = building.elements.find(e => e.key === "workbench-card-busy");
+    assert(card(review) && card(building) && busy?.path.startsWith(card(building).path + "/") &&
+      Math.abs(card(review).target[0] - card(building).target[0]) < 2 && building.texts.includes(GOOF_NAME),
+      "the named plan stays put while its activity indicator runs");
+    assert(progress && Math.abs(progress.target[0] - prompt.target[0]) < 2 &&
+      building.texts.includes("Building your goof…") && !building.texts.includes("Working…") &&
+      !building.texts.includes("Building"), "one build status replaces approval in the conversation");
     await expectRpcError(desktop.rpc("creation.approve", { jobId }), "invalid_state");
     await desktop.rpc("ui.click", { target: "key:workbench-recent" });
     const recent = await waitUi(s => s.elements.some(e => e.key === "workbench-job:" + jobId), "in-flight job in Recent work");

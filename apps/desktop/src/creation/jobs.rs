@@ -104,11 +104,19 @@ pub fn can_transition(from: JobStage, to: JobStage) -> bool {
         ),
         JobStage::AwaitingContract => matches!(
             to,
-            JobStage::Accepting | JobStage::Failed | JobStage::Cancelled | JobStage::Interrupted
+            JobStage::Interpreting
+                | JobStage::Accepting
+                | JobStage::Failed
+                | JobStage::Cancelled
+                | JobStage::Interrupted
         ),
         JobStage::Accepting => matches!(
             to,
-            JobStage::Building | JobStage::Failed | JobStage::Cancelled | JobStage::Interrupted
+            JobStage::AwaitingContract
+                | JobStage::Building
+                | JobStage::Failed
+                | JobStage::Cancelled
+                | JobStage::Interrupted
         ),
         JobStage::Building => matches!(
             to,
@@ -148,6 +156,13 @@ pub enum CreationMode {
     Revise,
 }
 
+// Absence pins an existing job to its original reply format, including on resume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Conversation {
+    BriefV1,
+}
+
 /// The request a creation job was started from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -156,6 +171,10 @@ pub struct CreationRequest {
     pub platforms: Vec<String>,
     #[serde(default)]
     pub mode: CreationMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<Conversation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_tree: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_contract: Option<Contract>,
 }
@@ -170,6 +189,10 @@ pub struct CreationJob {
     pub goof_id: Option<String>,
     #[serde(default)]
     pub mode: CreationMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<Conversation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_tree: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_contract: Option<Contract>,
     pub stage: JobStage,
@@ -195,6 +218,8 @@ impl CreationJob {
             draft_id,
             goof_id: None,
             mode: request.mode,
+            conversation: request.conversation,
+            base_tree: request.base_tree,
             base_contract: request.base_contract,
             stage: JobStage::Interpreting,
             contract_revision: 0,
@@ -238,6 +263,8 @@ impl CreationJob {
             draft_id: record.draft_id,
             goof_id: record.goof_id,
             mode: request.mode,
+            conversation: request.conversation,
+            base_tree: request.base_tree,
             base_contract: request.base_contract,
             stage,
             contract_revision: u32::try_from(record.contract_revision).unwrap_or(0),
@@ -252,11 +279,13 @@ impl CreationJob {
     }
 
     /// Serializes the job into its storage record.
-    pub fn to_record(&self) -> GoofResult<CreationJobRecord> {
+    pub fn to_record(&self) -> serde_json::Result<CreationJobRecord> {
         let request = CreationRequest {
             description: self.description.clone(),
             platforms: self.platforms.clone(),
             mode: self.mode,
+            conversation: self.conversation,
+            base_tree: self.base_tree.clone(),
             base_contract: self.base_contract.clone(),
         };
         Ok(CreationJobRecord {
@@ -291,6 +320,9 @@ impl CreationJob {
         let mut fields = serde_json::Map::new();
         fields.insert("jobId".to_string(), json!(self.id));
         fields.insert("mode".to_string(), json!(mode));
+        if let Some(version) = self.conversation {
+            fields.insert("interface".into(), json!(version));
+        }
         fields.insert("stage".to_string(), json!(self.stage.as_str()));
         fields.insert(
             "elapsedMs".to_string(),
@@ -304,6 +336,11 @@ impl CreationJob {
             }
         }
         Value::Object(fields)
+    }
+
+    // Two replies can land in the same millisecond. A rendered action belongs to just one turn.
+    pub fn touch(&mut self, now: i64) {
+        self.updated_at = now.max(self.updated_at.saturating_add(1));
     }
 
     /// Moves the job to another stage when the transition is allowed.
@@ -321,7 +358,7 @@ impl CreationJob {
         }
         let previous = self.stage.as_str();
         self.stage = next;
-        self.updated_at = now;
+        self.touch(now);
         let mut fields = self.diagnostic_fields();
         if let Some(object) = fields.as_object_mut() {
             object.insert("previousStage".to_string(), json!(previous));

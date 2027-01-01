@@ -28,6 +28,7 @@ const ERROR_CHARS: usize = 200;
 /// Route pin, correlation and retry context attached to one model call.
 #[derive(Debug, Clone, Default)]
 pub struct ModelCallContext {
+    pub gateway_v2: bool,
     pub model_attempt: Option<u32>,
     pub request_id: Option<String>,
     pub job_id: Option<String>,
@@ -344,6 +345,8 @@ pub struct LlmResponse {
     pub model: String,
     pub text: String,
     pub usage: UsageEstimate,
+    #[serde(skip)]
+    pub estimated: bool,
     /// Provider-reported cached prompt tokens; local diagnostics only.
     #[serde(skip)]
     pub cached_input_tokens: Option<u64>,
@@ -724,6 +727,7 @@ impl LlmService {
                 extend_json(
                     &mut fields,
                     serde_json::json!({
+                        "estimated": response.estimated,
                         "inputTokens": response.usage.input_units,
                         "outputTokens": response.usage.output_units,
                         "totalTokens": response.usage.total_units(),
@@ -919,7 +923,10 @@ impl LlmService {
             .as_deref()
             .or(self.context.job_id.as_deref())
             .and_then(|id| safe_diagnostic_token(id, 128));
-        let versioned = !request.tools.is_empty() || messages.iter().any(uses_tool_fields);
+        // The v2 gateway pins inference settings even for text-only Workbench turns.
+        let versioned = self.context.gateway_v2
+            || !request.tools.is_empty()
+            || messages.iter().any(uses_tool_fields);
         let route = if versioned {
             "v2/gateway/llm/complete"
         } else {
@@ -941,7 +948,7 @@ impl LlmService {
             let status = response.status();
             if versioned && status.as_u16() == 404 {
                 return Err(LlmError::Vendor(
-                    "the gateway does not support native tool conversations (v2)".into(),
+                    "the gateway does not support model requests on v2".into(),
                 ));
             }
             let body: serde_json::Value = response.json().await.map_err(|error| {
@@ -987,6 +994,9 @@ impl LlmService {
                 model,
                 text,
                 usage,
+                estimated: result.usage.estimated
+                    || result.usage.input_tokens.is_none()
+                    || result.usage.output_tokens.is_none(),
                 cached_input_tokens: None,
                 cache_invalid: None,
                 finish_reason: finish_reason.to_string(),
@@ -1029,25 +1039,14 @@ impl LlmService {
             let body: serde_json::Value = response.json().await.map_err(|error| {
                 LlmError::Vendor(format!("the vendor answer is not json: {error}"))
             })?;
-            let finish_reason = read_vendor_finish_reason(vendor, &body);
             let tool_calls = read_vendor_tool_calls(vendor, &body)?;
-            let (text, usage, cached_input_tokens, cache_invalid) =
-                read_vendor_answer(vendor, &body, estimated, &tool_calls);
-            let text = text.unwrap_or_default();
-            if text.trim().is_empty() && tool_calls.is_empty() {
+            let result = read_vendor_answer(vendor, &body, model, estimated, tool_calls);
+            if result.text.trim().is_empty() && result.tool_calls.is_empty() {
                 return Err(LlmError::Vendor(
                     "the vendor answer carried no text or tool calls".to_string(),
                 ));
             }
-            Ok(LlmResponse {
-                model,
-                text,
-                usage,
-                cached_input_tokens,
-                cache_invalid,
-                finish_reason,
-                tool_calls,
-            })
+            Ok(result)
         })
         .map_err(LlmError::Transport)?
     }
@@ -1150,6 +1149,7 @@ impl FakeLlmClient {
                 input_units: conversation.to_request().estimate().input_units,
                 output_units: estimate_tokens(&text),
             },
+            estimated: true,
             cached_input_tokens: None,
             cache_invalid: None,
             text,
@@ -1498,14 +1498,10 @@ fn vendor_body(
 fn read_vendor_answer(
     vendor: LlmVendor,
     body: &serde_json::Value,
+    model: String,
     estimated: UsageEstimate,
-    calls: &[LlmToolCall],
-) -> (
-    Option<String>,
-    UsageEstimate,
-    Option<u64>,
-    Option<&'static str>,
-) {
+    tool_calls: Vec<LlmToolCall>,
+) -> LlmResponse {
     let text = match vendor {
         LlmVendor::Anthropic => body
             .get("content")
@@ -1535,19 +1531,22 @@ fn read_vendor_answer(
             .and_then(|value| value.as_u64())
     });
     let input = reported_input.unwrap_or(estimated.input_units);
-    let output = usage
-        .and_then(|usage| {
-            usage
-                .get("completion_tokens")
-                .or_else(|| usage.get("output_tokens"))
-                .and_then(|value| value.as_u64())
-        })
-        .unwrap_or_else(|| estimate_output(text.as_deref(), calls));
-    let cache_value = usage.and_then(|usage| {
+    let reported_output = usage.and_then(|usage| {
         usage
+            .get("completion_tokens")
+            .or_else(|| usage.get("output_tokens"))
+            .and_then(|value| value.as_u64())
+    });
+    let cache_value = usage.and_then(|usage| {
+        let details = usage
             .get("prompt_tokens_details")
-            .and_then(|details| details.get("cached_tokens"))
-            .or_else(|| usage.get("prompt_cache_hit_tokens"))
+            .and_then(|details| details.get("cached_tokens"));
+        let hits = usage.get("prompt_cache_hit_tokens");
+        [details, hits]
+            .into_iter()
+            .flatten()
+            .find(|value| value.is_i64())
+            .or_else(|| details.filter(|value| !value.is_null()).or(hits))
     });
     let (cached, cache_invalid) = match cache_value {
         None => (None, None),
@@ -1562,15 +1561,20 @@ fn read_vendor_answer(
             None => (None, Some("non_integer")),
         },
     };
-    (
-        text,
-        UsageEstimate {
+    LlmResponse {
+        model,
+        usage: UsageEstimate {
             input_units: input,
-            output_units: output,
+            output_units: reported_output
+                .unwrap_or_else(|| estimate_output(text.as_deref(), &tool_calls)),
         },
-        cached,
+        estimated: reported_input.is_none() || reported_output.is_none(),
+        cached_input_tokens: cached,
         cache_invalid,
-    )
+        finish_reason: read_vendor_finish_reason(vendor, body),
+        tool_calls,
+        text: text.unwrap_or_default(),
+    }
 }
 
 /// Reads structured tool calls from one vendor answer.
@@ -1702,6 +1706,7 @@ fn fake_response(model: &str, request: &LlmRequest, messages: &[LlmMessage]) -> 
             input_units: request.estimate().input_units,
             output_units: estimate_tokens(&text),
         },
+        estimated: true,
         cached_input_tokens: None,
         cache_invalid: None,
         text,

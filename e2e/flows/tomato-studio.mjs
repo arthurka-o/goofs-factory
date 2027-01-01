@@ -42,6 +42,19 @@ export default async function run() {
     const s = await screen(name, s => item(s, name, role));
     await d.rpc("ui.click", { target: "path:" + item(s, name, role).path });
   };
+  const selectEvent = async name => {
+    await click("Event");
+    // Reopening the dialog animates it from the previous event's height, moving the choices under the pointer.
+    let lastY;
+    const s = await screen(name + " ready", s => {
+      const y = button(s, name)?.rect[1];
+      const stable = Math.abs(y - lastY) < 1;
+      lastY = y;
+      return stable;
+    });
+    await d.rpc("ui.click", { target: "path:" + button(s, name).path });
+    await screen(name + " selected", s => button(s, "Send event"));
+  };
   const keyed = (s, key) => s.elements.find(e => e.key === key);
   const keyClick = async key => {
     await screen(key, s => keyed(s, key) && !keyed(s, key).disabled);
@@ -262,8 +275,7 @@ export default async function run() {
     const renewed = await inline("two splats in the camera area", f => f.visiblePixels > 30 && f.visiblePixels < f.width * f.height / 2);
     assert(renewed.rehearsal.id === practice.rehearsal.id && renewed.previewHelpers.length === 1,
       "the idle inline preview renders newly requested images without restarting rehearsal");
-    await click("Event");
-    await click("Channel Points");
+    await selectEvent("Channel Points");
     await click("Send event");
     await screen("reward lands three more", s => s.texts.some(t => t.includes("Tomato Barrage")) && s.rehearsal?.changes.includes("hits: 5"));
     await splats(5);
@@ -558,15 +570,13 @@ export default async function run() {
     await click("Send example");
     await screen("subscriber also qualifies and hits the shared cooldown", s => s.rehearsal?.changes.includes("blocked: 2") && s.rehearsal.changes.includes("Global cooldown"));
     for (const bits of ["249","250"]) {
-      await click("Event");
-      await click("Cheer");
+      await selectEvent("Cheer");
       await set("practice.detail",bits);
       await click("Send event");
       if (bits === "249") await screen("Cheer below threshold", s => s.rehearsal?.changes.includes("Below the minimum"));
     }
     await screen("cooldown and threshold applied", s => s.rehearsal?.changes.includes("hits: 3"));
-    await click("Event");
-    await click("Channel Points");
+    await selectEvent("Channel Points");
     await set("practice.detail", "Splat Pack | aim left");
     await click("Send event");
     await screen("reward with viewer text keeps its configured ID", s => s.rehearsal?.changes.includes("hits: 5"));
@@ -647,8 +657,7 @@ export default async function run() {
     await screen("only the enabled Cheer is advertised", s => s.texts.some(t => t.startsWith("Cheer 250+ bits for ") && !t.includes("Redeem ")));
     await click("Save changes");
     await screen("reward switch saved", s => s.workspace === "Rehearse" && s.rehearsal?.controls.points_reward_id === "mock-splat");
-    await click("Event");
-    await click("Channel Points");
+    await selectEvent("Channel Points");
     await set("practice.detail", "Splat Pack");
     await click("Send event");
     await screen("Studio stops the reward in rehearsal", s => s.rehearsal?.changes.includes("Ignored · Trigger is off"));

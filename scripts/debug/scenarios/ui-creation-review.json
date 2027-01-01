@@ -44,9 +44,13 @@
       "field": "id"
     },
     {
+      "op": "click",
+      "target": "key:creation-edit:${jobId}"
+    },
+    {
       "op": "setInput",
       "key": "creation.feedback.${jobId}",
-      "value": "also count cheer five points"
+      "value": "Make it clear that each chat adds one point."
     },
     {
       "op": "waitFor",

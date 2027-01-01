@@ -148,7 +148,7 @@ fn validate_schema_node(node: &Value, path: &str, depth: usize) -> GoofResult<()
     }
     if let Some(declared) = object.get("type") {
         let declared = declared.as_str().ok_or_else(|| {
-            GoofError::new("state_schema_type", "type must be a string").with_path(path)
+            GoofError::new("state_schema_type", r#"type must be a string; for a nullable number use { type: "number", nullable: true }"#).with_path(path)
         })?;
         if !SCHEMA_TYPES.contains(&declared) {
             return Err(GoofError::new("state_schema_type", "unknown schema type")

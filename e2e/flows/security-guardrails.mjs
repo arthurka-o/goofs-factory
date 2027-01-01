@@ -192,7 +192,8 @@ export default async function run() {
   const expectedFlows = [
     "agent-codemode.mjs", "audio-lifecycle.mjs", "beta-access.mjs", "beta-desktop.mjs",
     "beta-goofs.mjs", "beta-quota.mjs", "beta-reports.mjs", "collections.mjs", "creation-background.mjs", "creation-brainstorm.mjs",
-    "creation-flow.mjs", "creation-foundation.mjs", "curated-refresh.mjs", "debug-tooling.mjs",
+    "creation-brief.mjs", "creation-flow.mjs", "creation-foundation.mjs", "creation-observations.mjs",
+    "curated-refresh.mjs", "debug-tooling.mjs",
     "desktop-launcher.mjs", "desktop-server.mjs", "desktop-smoke.mjs", "goofs-sharing.mjs",
     "host-timers.mjs", "live-integrations.mjs", "obs-placement.mjs", "obs-twitch-usage.mjs",
     "overlay-scene.mjs", "panel-composition.mjs", "perf-soak.mjs", "postgres-migrations.mjs", "qa-revision.mjs", "rehearsal.mjs",

@@ -15,6 +15,8 @@ export interface ScenarioStep {
   readonly atMs?: number;
   readonly event?: GoofEvent;
   readonly expect?: readonly Expectation[];
+  /** Ordered simulated speech requests since the previous step; [] asserts silence. */
+  readonly expectSpeech?: readonly string[];
 }
 
 /** An approved scenario with a stable id. */

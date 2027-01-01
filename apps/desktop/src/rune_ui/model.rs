@@ -231,12 +231,15 @@ pub struct CreationItemRow {
     pub id: String,
     pub text: String,
     pub outward: bool,
+    pub action: Option<String>,
     pub status: String,
 }
 
 /// One creation or revision job shown by the window.
 #[derive(Debug, Clone)]
 pub struct CreationRow {
+    pub card_description: Option<String>,
+    pub approved: bool,
     pub id: String,
     pub draft_id: String,
     pub goof_id: Option<String>,
@@ -258,6 +261,20 @@ pub struct CreationRow {
 }
 
 impl CreationRow {
+    pub fn latest_reply(&self) -> Option<&Value> {
+        self.result["review"]
+            .as_array()
+            .and_then(|turns| turns.last())
+            .filter(|turn| turn["role"] == "assistant")
+    }
+
+    pub fn choices(&self) -> &[Value] {
+        self.latest_reply()
+            .and_then(|turn| turn["choices"].as_array())
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
     pub fn matches_installation(&self, goof: &GoofRow) -> bool {
         self.stage == JobStage::Done
             && self.goof_id.as_ref() == Some(&goof.id)
