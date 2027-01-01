@@ -1,15 +1,13 @@
-pub(super) mod dialog;
 use super::model::{BetaStep, Snapshot};
 use crate::contract::fingerprint_bytes;
 use crate::core::AppState;
-use crate::creation::jobs::JobStage;
+use crate::creation::jobs::{CreationJob, JobStage};
 use crate::goofs::{fsutil, manifest, package};
 use crate::instances::ActivityKind;
 use crate::instances::rehearsal::Rehearsal;
 use crate::storage::Storage;
 use goofs_protocol::{
     BetaGoofRating, BetaRatingCall, BetaRatingCheck, BetaRatingFile, BetaRatingTurn,
-    BetaReportRequest,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -36,6 +34,10 @@ pub struct Target {
 }
 
 impl Target {
+    pub fn select(&mut self, choice: &str) {
+        self.usage.verdict = Some(choice.into());
+    }
+
     pub fn hidden(&self) -> bool {
         self.usage.dismissed
     }
@@ -64,25 +66,15 @@ fn load(db: &Storage, account: &str, job: &str) -> Option<Usage> {
 }
 
 pub fn started(state: &AppState, job: &str) {
-    if crate::integrations::server::beta_url().is_none() {
-        return;
-    }
+    use crate::build_info::{COMMIT, VERSION};
     let services = state.services();
     let account = services.server.status().account_id;
-    if !account.is_empty() {
-        store(
-            services.core.storage(),
-            &account,
-            job,
-            &Usage {
-                harness: format!(
-                    "{}:{}",
-                    crate::build_info::VERSION,
-                    crate::build_info::COMMIT
-                ),
-                ..Default::default()
-            },
-        );
+    if !account.is_empty() && crate::integrations::server::beta_url().is_some() {
+        let usage = Usage {
+            harness: format!("{VERSION}:{COMMIT}"),
+            ..Default::default()
+        };
+        store(services.core.storage(), &account, job, &usage);
     }
 }
 
@@ -108,7 +100,21 @@ fn live_use(s: &Snapshot, goof: &super::model::GoofRow) -> Option<(i64, i64)> {
         .max()
 }
 
-pub fn observe(db: &Storage, s: &Snapshot, rehearsal: Option<&Rehearsal>) -> Option<Target> {
+fn installed(job: &CreationJob, id: &str, version: &str, tree: &str) -> bool {
+    job.stage == JobStage::Done
+        && job.goof_id.as_deref() == Some(id)
+        && job
+            .result
+            .as_ref()
+            .is_some_and(|r| r["treeSha256"] == tree && r["version"] == version)
+}
+
+pub fn observe(
+    db: &Storage,
+    s: &Snapshot,
+    jobs: &[CreationJob],
+    rehearsal: Option<&Rehearsal>,
+) -> Option<Target> {
     let account = &s.integrations.server.account_id;
     if s.integrations.twitch.beta != BetaStep::Ready
         || account.is_empty()
@@ -117,37 +123,36 @@ pub fn observe(db: &Storage, s: &Snapshot, rehearsal: Option<&Rehearsal>) -> Opt
         return None;
     }
     let mut offer = None;
-    for g in &s.goofs {
+    for g in s.goofs.iter().filter(|g| !g.stale) {
         let focused = s.focus.goof_id.as_ref() == Some(&g.id);
-        let live = live_use(s, g);
-        let practice = rehearsal.filter(|r| r.matches_build(&g.id, &g.tree_sha256));
+        let live = live_use(s, g).filter(|(n, _)| *n >= 2);
+        let practice = rehearsal
+            .filter(|r| r.matches_build(&g.id, &g.tree_sha256))
+            .filter(|r| {
+                r.attempts >= 2
+                    || (r.attempts > 0 && r.view.take.is_some() && !r.view.next && !r.view.playing)
+            });
         if !focused && live.is_none() && practice.is_none() {
             continue;
         }
-        let Some(job) = s.creation.iter().find(|j| j.matches_installation(g)) else {
+        let Some(job) = jobs
+            .iter()
+            .rev()
+            .find(|j| installed(j, &g.id, &g.version, &g.tree_sha256))
+        else {
             continue;
         };
         let Some(mut usage) = load(db, account, &job.id) else {
             continue;
         };
-        let (n, failures) = if let Some(stats) = live {
-            if stats.0 >= 2 { stats } else { (0, 0) }
-        } else if let Some(r) = practice {
-            if r.attempts >= 2 || (r.view.take.is_some() && !r.view.next && !r.view.playing) {
-                (r.attempts, r.failed_attempts)
-            } else {
-                (0, 0)
-            }
-        } else {
-            (0, 0)
-        };
-        if n > 0
-            && ((n > usage.interactions && live.is_some() == usage.live)
-                || (live.is_some() && !usage.live))
+        // Live supersedes rehearsal. Repeated snapshots of the same run count only once.
+        if let Some((n, failed)) =
+            live.or_else(|| practice.map(|r| (r.attempts, r.failed_attempts)))
+            && (live.is_some(), n) > (usage.live, usage.interactions)
         {
             usage.live = live.is_some();
             usage.interactions = n;
-            usage.failures = failures;
+            usage.failures = failed;
             store(db, account, &job.id, &usage);
         }
         if focused && usage.interactions > 0 {
@@ -170,21 +175,8 @@ pub fn observe(db: &Storage, s: &Snapshot, rehearsal: Option<&Rehearsal>) -> Opt
 pub fn dismiss(db: &Storage, t: &Target) {
     if let Some(mut usage) = load(db, &t.account, &t.job) {
         usage.dismissed = true;
+        usage.verdict.clone_from(&t.usage.verdict);
         store(db, &t.account, &t.job, &usage);
-    }
-}
-
-#[derive(Clone)]
-pub struct Submission {
-    pub id: String,
-    pub target: Target,
-    pub verdict: String,
-    pub note: String,
-}
-
-impl std::fmt::Debug for Submission {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Goof rating")
     }
 }
 
@@ -214,16 +206,8 @@ fn source(files: Vec<(String, Vec<u8>)>, partial: &mut bool) -> Vec<BetaRatingFi
     for (path, bytes) in files {
         if path.len() > 256
             || package::is_excluded(&path)
-            || path.starts_with("assets/")
+            || !BetaRatingFile::allows_path(&path)
             || sensitive(&path)
-            || !path.split('/').all(|s| {
-                !s.starts_with('.')
-                    && s.bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
-            })
-            || !(path.ends_with(".ts")
-                || path.ends_with(".tsx")
-                || matches!(path.as_str(), "goof.json" | "sounds.json"))
             || out.len() >= 96
             || bytes.len() > left
         {
@@ -251,16 +235,14 @@ fn source(files: Vec<(String, Vec<u8>)>, partial: &mut bool) -> Vec<BetaRatingFi
     out
 }
 
-fn evidence(state: &AppState, form: &Submission) -> Option<BetaGoofRating> {
+pub fn evidence(state: &AppState, t: &Target, account: &str) -> Option<BetaGoofRating> {
+    if account != t.account || state.services().server.status().account_id != account {
+        return None;
+    }
     let services = state.services();
-    let t = &form.target;
     let job = services.creation.job(&t.job).ok()?;
     let result = job.result.as_ref()?;
-    if job.stage != JobStage::Done
-        || job.goof_id.as_ref() != Some(&t.goof)
-        || result["treeSha256"] != t.tree
-        || result["version"] != t.version
-    {
+    if !installed(&job, &t.goof, &t.version, &t.tree) {
         return None;
     }
     let record = services.goofs.record(&t.goof).ok()?;
@@ -311,54 +293,44 @@ fn evidence(state: &AppState, form: &Submission) -> Option<BetaGoofRating> {
             partial = true;
         }
         let count = |k: &str| data[k].as_i64().filter(|n| (0..=1_000_000_000).contains(n));
-        if matches!(kind, "verification" | "tool_call") {
-            if checks.len() >= 128 {
-                partial = true;
-                return;
+        match kind {
+            "verification" | "tool_call" if checks.len() < 128 => {
+                let action = data["tool"].as_str().unwrap_or(kind);
+                checks.push(BetaRatingCheck {
+                    kind: clean(action, 64, &mut partial),
+                    ok: data["ok"].as_bool().unwrap_or(false),
+                    duration_ms: count("durationMs"),
+                    failures: count("failureCount").or_else(|| count("errorCount")),
+                    tests_ok: data["testsOk"].as_bool(),
+                    checks_ok: data["checksOk"]
+                        .as_bool()
+                        .or_else(|| data["validateOk"].as_bool()),
+                    digest_matches: data["digestMatches"].as_bool(),
+                });
             }
-            let action = if kind == "verification" {
-                "verification"
-            } else {
-                data["tool"].as_str().unwrap_or("tool")
-            };
-            checks.push(BetaRatingCheck {
-                kind: clean(action, 64, &mut partial),
-                ok: data["ok"].as_bool().unwrap_or(false),
-                duration_ms: count("durationMs"),
-                failures: count("failureCount").or_else(|| count("errorCount")),
-                tests_ok: data["testsOk"].as_bool(),
-                checks_ok: data["checksOk"]
-                    .as_bool()
-                    .or_else(|| data["validateOk"].as_bool()),
-                digest_matches: data["digestMatches"].as_bool(),
-            });
+            "model_call" if calls.len() < 96 => {
+                let stage = if builder {
+                    "builder"
+                } else {
+                    data["stage"].as_str().unwrap_or("creation")
+                };
+                let input_tokens = count("inputTokens");
+                let cached = count("cachedInputTokens");
+                let invalid = cached.zip(input_tokens).is_some_and(|(c, n)| c > n);
+                partial |= invalid;
+                calls.push(BetaRatingCall {
+                    stage: clean(stage, 64, &mut partial),
+                    model: data["model"].as_str().map(|m| clean(m, 128, &mut partial)),
+                    input_tokens,
+                    output_tokens: count("outputTokens"),
+                    cached_input_tokens: cached.filter(|_| !invalid),
+                    duration_ms: count("durationMs"),
+                    estimated: data["estimated"].as_bool(),
+                });
+            }
+            "verification" | "tool_call" | "model_call" => partial = true,
+            _ => {}
         }
-        if kind != "model_call" {
-            return;
-        }
-        if calls.len() >= 96 {
-            partial = true;
-            return;
-        }
-        let stage = if builder {
-            "builder"
-        } else {
-            data["stage"].as_str().unwrap_or("creation")
-        };
-
-        calls.push(BetaRatingCall {
-            stage: clean(stage, 64, &mut partial),
-            model: data["model"].as_str().map(|m| clean(m, 128, &mut partial)),
-            input_tokens: count("inputTokens"),
-            output_tokens: count("outputTokens"),
-            cached_input_tokens: count("cachedInputTokens").filter(|cached| {
-                let valid = count("inputTokens").is_none_or(|input| *cached <= input);
-                partial |= !valid;
-                valid
-            }),
-            duration_ms: count("durationMs"),
-            estimated: data["estimated"].as_bool(),
-        });
     };
     for event in services.creation.events(&job.id).ok()? {
         add(&event.kind, &event.payload, false);
@@ -378,7 +350,7 @@ fn evidence(state: &AppState, form: &Submission) -> Option<BetaGoofRating> {
         goof_id: t.goof.clone(),
         version: t.version.clone(),
         tree_sha256: t.tree.clone(),
-        verdict: form.verdict.clone(),
+        verdict: t.verdict()?.to_owned(),
         context: if t.usage.live { "live" } else { "rehearsal" }.into(),
         interactions: t.usage.interactions,
         failures: t.usage.failures,
@@ -395,49 +367,4 @@ fn evidence(state: &AppState, form: &Submission) -> Option<BetaGoofRating> {
         stages,
         partial,
     })
-}
-
-pub fn send(state: &AppState, form: &Submission) -> bool {
-    let services = state.services();
-    let t = &form.target;
-    let db = services.core.storage();
-    let Some(mut usage) = load(db, &t.account, &t.job) else {
-        return false;
-    };
-    if usage.interactions == 0 || services.server.status().account_id != t.account {
-        return false;
-    }
-    let Some(rating) = evidence(state, form) else {
-        return false;
-    };
-    let mut report = BetaReportRequest {
-        report_id: form.id.clone(),
-        kind: "feedback".into(),
-        message: Some(if form.note.is_empty() {
-            format!("Goof rating: {}", form.verdict)
-        } else {
-            form.note.clone()
-        }),
-        screenshot_png: None,
-        diagnostics: Some(goofs_protocol::BetaDiagnostics {
-            version: crate::build_info::VERSION.into(),
-            platform: std::env::consts::OS.into(),
-            screen: "studio".into(),
-            events: vec!["goof_rating".into()],
-        }),
-        rating: Some(rating),
-    };
-    if serde_json::to_vec(&report).is_ok_and(|s| s.len() > 2_800_000)
-        && let Some(r) = &mut report.rating
-    {
-        r.source.clear();
-        r.partial = true;
-    }
-    if !services.server.submit_report(&report, &t.account) {
-        return false;
-    }
-    usage.verdict = Some(form.verdict.clone());
-    usage.dismissed = true;
-    store(db, &t.account, &t.job, &usage);
-    true
 }

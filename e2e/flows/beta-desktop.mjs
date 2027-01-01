@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import { scoreFixture } from "./creation-flow.mjs";
 import { change, collect } from "../../scripts/generate-release-notes.mjs";
 import { randomUUID } from "node:crypto";
@@ -488,6 +489,14 @@ export default async function run() {
     await screen("quiet rehearsal", s => !s.texts.includes("Rate goof"));
     assertEqual(ratings.length, 0, "dismissal sends nothing");
     await desktop.close({ keepProfile: true });
+    const jobDb = new DatabaseSync(join(profile, "goofs.db"));
+    try {
+      const newer = jobDb.prepare(`INSERT INTO creation_jobs (id, draft_id, stage, request_json, created_at, updated_at)
+        SELECT ?, ?, 'cancelled', request_json, created_at + ?, updated_at + ? FROM creation_jobs WHERE id = ?`);
+      for (let i = 1; i <= 65; i++) newer.run(randomUUID(), randomUUID(), i, i, jobId);
+    } finally {
+      jobDb.close();
+    }
     await startRating();
     const reopen = async () => {
       await button("Library");
@@ -498,15 +507,18 @@ export default async function run() {
     await reopen();
     assert(!(await desktop.rpc("ui.snapshot")).texts.includes("Rate goof"), "dismissal survives restart");
     await key("studio-options");
+    const menu = await screen("older installation", s => s.elements.some(e => e.key === "studio-options-list"));
+    assert(!menu.creation.some(j => j.id === jobId), "the job is outside Workbench's recent history");
+    assert(menu.texts.includes("Rate goof"), "older installations can still be rated");
     await click("Rate goof");
     const emptyRating = await text("Loved it");
-    assert(emptyRating.elements.some(e => e.key === "rating-send" && e.disabled), "no default rating");
+    assert(emptyRating.elements.some(e => e.key === "feedback-send" && e.disabled), "no default rating");
     assertEqual(emptyRating.elements.filter(e => e.role === "radio").length, 4, "four rating choices");
     await key("rating-changes");
-    await set("rating.comment", "Let me undo the last point");
-    await key("rating-send");
-    await text("Try again");
-    await key("rating-send");
+    await set("feedback.message", "Let me undo the last point");
+    await key("feedback-send");
+    await text("Retry");
+    await key("feedback-send");
     await text("Rating sent");
     assertEqual(ratings.length, 2, "one manual retry");
     assert(!ratings[1].screenshotPng, "no screenshot attached to a rating");
@@ -543,12 +555,12 @@ export default async function run() {
     await key("studio-options");
     await click("Change rating");
     await key("rating-loved");
-    await key("rating-send");
+    await key("feedback-send");
     await waitFor(() => ratings.length === 3, { label: "second opinion" });
     assertEqual(ratings[2].rating.context, "live", "Live use supersedes rehearsal");
     assert(!JSON.stringify(ratings[2]).includes("private-"), "live chat stays local");
     assert(ratings[2].rating.verdict === "loved" && ratings[2].reportId !== ratings[0].reportId, "new rating keeps history");
-    await screen("rating update finished", s => !s.elements.some(e => e.key === "rating-dialog"));
+    await screen("rating update finished", s => !s.elements.some(e => e.key === "feedback-dialog"));
     await desktop.close({ keepProfile: true });
     ratingAccount = "twitch:54321";
     await startRating();

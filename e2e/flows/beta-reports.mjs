@@ -83,6 +83,7 @@ export default async function run() {
       { rating: { ...rating, request: "\0" } }, { rating: { ...rating, token: "secret" } },
       { rating: { ...rating, source: [{ path: "../logic.ts", content: [] }] } },
       { rating: { ...rating, source: [{ path: ".env", content: [] }] } },
+      { rating: { ...rating, source: [{ path: "assets/chat.ts", content: [] }] } },
       { rating: { ...rating, source: [...rating.source, ...rating.source] } },
     ]) assert.equal((await send({ ...rated, ...change }, 2)).status, 400);
     assert.equal((await send({ ...crash, rating }, 2)).status, 400);

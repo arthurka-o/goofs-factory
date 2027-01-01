@@ -187,7 +187,6 @@ pub enum Command {
         enabled: bool,
     },
     SubmitReport(super::reports::Report),
-    SubmitRating(Box<super::rating::Submission>),
     DismissRating(Box<super::rating::Target>),
     BetaLogout,
     TwitchPoll,
@@ -287,7 +286,6 @@ pub enum Level {
 #[derive(Debug)]
 pub enum Event {
     ReportSubmitted(bool),
-    RatingSubmitted(String, bool),
     QuitAfterUpdate,
     RestartApp,
     Preview(Option<super::preview::Endpoint>),
@@ -518,17 +516,8 @@ impl Worker {
             self.probed_obs = true;
             let _ = self.obs_detect();
         }
-        let creation: Vec<CreationRow> = self
-            .state
-            .services()
-            .creation
-            .jobs()
-            .unwrap_or_default()
-            .into_iter()
-            .rev()
-            .take(64)
-            .map(creation_row)
-            .collect();
+        let jobs = self.state.services().creation.jobs().unwrap_or_default();
+        let creation: Vec<CreationRow> = jobs.iter().rev().take(64).map(creation_row).collect();
         let creation_changed = creation.len() != self.probe.creation.len()
             || creation
                 .iter()
@@ -779,7 +768,7 @@ impl Worker {
         }
 
         snapshot.rating =
-            super::rating::observe(&self.ctx.storage, &snapshot, self.rehearsal.as_ref());
+            super::rating::observe(&self.ctx.storage, &snapshot, &jobs, self.rehearsal.as_ref());
         snapshot
     }
 
@@ -909,9 +898,7 @@ impl Worker {
                 super::rating::dismiss(&self.ctx.storage, &t);
                 Vec::new()
             }
-            Command::LoadRewards(_) | Command::SubmitReport(_) | Command::SubmitRating(_) => {
-                Vec::new()
-            }
+            Command::LoadRewards(_) | Command::SubmitReport(_) => Vec::new(),
             Command::ToggleTrigger(draft, id) => {
                 if let Some(setup) = self.setup.as_mut().filter(|s| s.draft == draft) {
                     setup.toggle_trigger(&id);
@@ -3159,7 +3146,7 @@ fn import_row(session: crate::goofs::records::ImportSession, existing: bool) -> 
     }
 }
 
-fn creation_row(job: CreationJob) -> CreationRow {
+fn creation_row(job: &CreationJob) -> CreationRow {
     let items = job
         .contract
         .as_ref()
@@ -3206,9 +3193,9 @@ fn creation_row(job: CreationJob) -> CreationRow {
             .as_ref()
             .and_then(|c| c.card_description.clone()),
         approved: job.contract.as_ref().is_some_and(|c| c.is_approved()),
-        id: job.id,
-        draft_id: job.draft_id,
-        goof_id: job.goof_id,
+        id: job.id.clone(),
+        draft_id: job.draft_id.clone(),
+        goof_id: job.goof_id.clone(),
         name,
         mode: match job.mode {
             CreationMode::Create => "create".to_string(),
@@ -3225,10 +3212,10 @@ fn creation_row(job: CreationJob) -> CreationRow {
             .as_ref()
             .and_then(|contract| contract.visual_change.as_ref())
             .map(|change| change.direction.clone()),
-        description: job.description,
-        platforms: job.platforms,
+        description: job.description.clone(),
+        platforms: job.platforms.clone(),
         items,
-        result: job.result.unwrap_or(Value::Null),
+        result: job.result.clone().unwrap_or(Value::Null),
         error,
         error_tag,
         error_retryable: job.error.as_ref().map(|e| e.retryable),
@@ -3508,22 +3495,13 @@ async fn run(
                 let worker = worker.clone();
                 let events = events.clone();
                 let waker = waker.clone();
-                if let Command::SubmitRating(form) = command {
-                    tokio::task::spawn_blocking(move || {
-                        let state = worker.lock().expect("worker lock").state.clone();
-                        let success = super::rating::send(&state, &form);
-                        let _ = events.send(Event::RatingSubmitted(form.id, success));
-                        publish(&worker, &events, &waker);
-                    });
-                    continue;
-                }
-                if let Command::SubmitReport(report) = command {
+                if let Command::SubmitReport(mut report) = command {
                     // A slow upload must leave the worker free to stop a live goof.
                     tokio::task::spawn_blocking(move || {
-                        let server = worker.lock().expect("worker lock").state.services().server.clone();
-                        let success = server.submit_report(&report.request, &report.account);
+                        let state = worker.lock().expect("worker lock").state.clone();
+                        let success = report.send(&state);
                         let _ = events.send(Event::ReportSubmitted(success));
-                        wake(&waker);
+                        publish(&worker, &events, &waker);
                     });
                     continue;
                 }

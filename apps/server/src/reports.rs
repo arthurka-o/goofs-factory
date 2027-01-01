@@ -70,18 +70,9 @@ fn valid_rating(r: &goofs_protocol::BetaGoofRating) -> bool {
             .iter()
             .all(|c| c.kind.split('.').all(|part| !part.is_empty() && slug(part)))
         && (r.partial || !r.source.is_empty())
-        && r.source.iter().all(|f| {
-            paths.insert(&f.path)
-                && f.path.split('/').all(|s| {
-                    !s.is_empty()
-                        && !s.starts_with('.')
-                        && s.bytes()
-                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-'))
-                })
-                && (f.path.ends_with(".ts")
-                    || f.path.ends_with(".tsx")
-                    || matches!(f.path.as_str(), "goof.json" | "sounds.json"))
-        })
+        && r.source
+            .iter()
+            .all(|f| paths.insert(&f.path) && goofs_protocol::BetaRatingFile::allows_path(&f.path))
 }
 
 fn parse(value: Value) -> Result<BetaReportRequest, ApiError> {

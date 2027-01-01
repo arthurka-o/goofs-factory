@@ -225,8 +225,7 @@ fn options(
         } else {
             "Rate goof"
         });
-        list = list
-            .child(entry(p, Glyph::Chat, label).on_press(crate::rune_ui::rating::dialog::begin));
+        list = list.child(entry(p, Glyph::Chat, label).on_press(crate::rune_ui::feedback::rate));
     }
     list = list.children(viewer_instructions(s, p, g));
     if i.is_some_and(|i| i.live_only.is_some()) {

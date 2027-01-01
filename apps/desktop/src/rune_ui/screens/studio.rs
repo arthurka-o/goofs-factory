@@ -219,7 +219,7 @@ pub fn view(s: &Ui, p: &Pal, l: Layout) -> El {
     );
     if l.width < 850.
         && s.workspace != Workspace::Configure
-        && let Some(prompt) = crate::rune_ui::rating::dialog::prompt(s, p, l.width)
+        && let Some(prompt) = crate::rune_ui::feedback::prompt(s, p, l.width)
     {
         page.child(rule(p)).child(prompt)
     } else {
@@ -391,7 +391,7 @@ fn mode_header(s: &Ui, p: &Pal, g: &GoofRow, l: Layout) -> El {
                 s.select_workspace(Workspace::Configure)
             });
         if l.width >= 850.
-            && let Some(prompt) = crate::rune_ui::rating::dialog::prompt(s, p, l.width)
+            && let Some(prompt) = crate::rune_ui::feedback::prompt(s, p, l.width)
         {
             tools = tools
                 .child(prompt)
