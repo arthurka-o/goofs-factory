@@ -252,7 +252,7 @@ impl IntoResponse for GatewayFailure {
     }
 }
 
-const TOOL_NAMES: &str = "|read_file|write_file|list_files|delete|move|validate_goof|test_goof|preview_goof|apply_goof|model_complete|finish|fixture_write|fixture_list|";
+const TOOL_NAMES: &str = "|read_file|write_file|edit_file|list_files|delete|move|validate_goof|test_goof|preview_goof|apply_goof|model_complete|finish|fixture_write|fixture_list|";
 const FIELD_NAMES: &str = "|requestId|idempotencyKey|operation|model|input|maxTokens|output|usage|finishReason|messages|role|content|toolCalls|toolCallId|id|name|arguments|tools|description|parameters|text|voice|audioUrl|durationMs|inputTokens|outputTokens|characters|estimated|";
 const ARG_NAMES: &str = "|arguments|parameters|path|content|from|to|";
 

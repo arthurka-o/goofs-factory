@@ -3,7 +3,9 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { startDesktop } from "../lib/desktop.mjs";
-import { tempDir } from "../lib/util.mjs";
+import { expectRpcError, tempDir } from "../lib/util.mjs";
+import { conversation } from "./creation-brief.mjs";
+import { writeScripts } from "./creation-flow.mjs";
 
 const shipped = readFileSync(new URL("../fixtures/sqlite-migrations/v0.3.6.sql", import.meta.url), "utf8");
 const latest = 4;
@@ -99,6 +101,61 @@ async function checkControlsAfterUpgrade(profile) {
   } finally { await next.close(); }
 }
 
+async function checkSavedCreation(profile) {
+  const request = { description: "My old chat counter", platforms: ["twitch"] };
+  const items = [{ id: "item-1", text: "Each chat message adds one.", outward: false }];
+  const contract = { ...request, id: "saved-contract", revision: 1, items };
+  const review = [
+    { role: "user", text: request.description },
+    { role: "assistant", text: "Show the total on stream?", choices: ["Keep it private", "Show it"] },
+  ];
+  database(profile, db => {
+    db.exec(shipped + legacyColumns);
+    const insert = db.prepare(`INSERT INTO creation_jobs
+      (id,draft_id,stage,contract_revision,request_json,contract_json,result_json,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,101,102)`);
+    insert.run("old-review", "draft-1", "awaiting_contract", 1, JSON.stringify(request),
+      JSON.stringify(contract), JSON.stringify({ outcome: "clarify", review }));
+    insert.run("old-turn", "draft-2", "interpreting", 0, JSON.stringify(request), null,
+      JSON.stringify({ review: [...review, { role: "user", text: "Show it" }] }));
+    db.exec("INSERT INTO creation_events VALUES ('old-turn',1,'job_created','{}',101)");
+  });
+  const env = writeScripts(profile, {
+    conversation: [{ question: "What do you have in mind?" }],
+    interpret: [{ outcome: "contract", items, expectPrompt: ["Show it", request.description] }],
+  });
+  const read = (d, jobId) => d.rpc("creation.get", { jobId });
+  const loaded = await startDesktop({ profile, keepProfile: true, env });
+  try {
+    const waiting = await read(loaded, "old-review");
+    assert.equal(waiting.conversation, undefined);
+    assert.deepEqual(waiting.result.review, review);
+    assert.equal(waiting.updatedAt, 102);
+    assert.equal(waiting.contract.items[0].example, undefined);
+    await expectRpcError(loaded.rpc("creation.approve", { jobId: waiting.id }), "invalid_state");
+    const interrupted = await read(loaded, "old-turn");
+    assert.equal(interrupted.stage, "interrupted");
+    assert.equal(interrupted.result.interruptedStage, "interpreting");
+  } finally { await loaded.close(); }
+  const restarted = await startDesktop({ profile, keepProfile: true, env });
+  try {
+    assert.equal((await read(restarted, "old-review")).stage, "awaiting_contract");
+    await restarted.rpc("creation.resume", { jobId: "old-turn" });
+    const c = conversation(restarted);
+    const restored = await c.settled("old-turn");
+    assert.equal(restored.stage, "awaiting_contract", JSON.stringify(restored.error));
+    assert.equal(restored.conversation, undefined);
+    assert.equal(restored.contract.items[0].text, items[0].text);
+    const { events } = await restarted.rpc("creation.events", { jobId: restored.id });
+    assert.deepEqual(events.filter(e => ["job_created", "interrupted", "resumed", "contract_ready"].includes(e.kind))
+      .map(e => e.kind), ["job_created", "interrupted", "resumed", "contract_ready"]);
+    const fresh = await c.start("Make me a goof");
+    assert.equal(fresh.conversation, "briefV1");
+    assert.equal(fresh.stage, "brainstorming");
+    assert.equal((await restarted.rpc("instances.get", { instanceId: "meter" })).state.meter, 37);
+  } finally { await restarted.close(); }
+}
+
 async function refuses(profile, sql, reason) {
   database(profile, db => db.exec(shipped + sql));
   const before = snapshot(profile);
@@ -115,6 +172,7 @@ export default async function run() {
     await upgrade(join(root, "legacy"), shipped + legacyColumns);
     await upgrade(join(root, "skipped"), shipped + baseline);
     await checkControlsAfterUpgrade(join(root, "skipped"));
+    await checkSavedCreation(join(root, "saved-creation"));
     await refuses(join(root, "newer"), "PRAGMA user_version=999;", /unsupported SQLite profile version 999/);
     await refuses(join(root, "partial"), legacyColumns + "DROP TABLE durable_state;", /missing durable_state/);
     await refuses(join(root, "malformed"), "ALTER TABLE consents DROP COLUMN digest; PRAGMA user_version=4;", /definition of consents/);

@@ -60,6 +60,8 @@ pub struct ContractItem {
     pub scenario_id: Option<String>,
     #[serde(default)]
     pub status: ContractItemStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub example: Option<super::example::Example>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -302,6 +304,7 @@ impl Contract {
                 outward: item.outward,
                 scenario_id: None,
                 status: ContractItemStatus::Active,
+                example: None,
             });
         }
         let active = contract
@@ -336,6 +339,39 @@ impl Contract {
             .iter()
             .filter(|item| item.status == ContractItemStatus::Active)
             .count()
+    }
+
+    pub(super) fn fixed_audio(&self) -> Option<(&ContractItem, &super::example::Example)> {
+        use super::example::Effect;
+        if self.viewer_overlay != Some(false) || self.visual_change.is_some() {
+            return None;
+        }
+        let mut active = self
+            .items
+            .iter()
+            .filter(|item| item.status == ContractItemStatus::Active);
+        let item = active.next()?;
+        let example = item.example.as_ref()?;
+        if active.next().is_some()
+            || !item.outward
+            || !example.direct
+            || !example.input.is_discrete()
+        {
+            return None;
+        }
+        match &example.effect {
+            Effect::Speech(line) if !line.trim().is_empty() => Some((item, example)),
+            Effect::Clip => Some((item, example)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn fixed_speech(&self) -> Option<(&ContractItem, &super::example::Input, &str)> {
+        let (item, example) = self.fixed_audio()?;
+        let super::example::Effect::Speech(line) = &example.effect else {
+            return None;
+        };
+        Some((item, &example.input, line))
     }
 
     /// Whether the contract has been approved by the streamer.
@@ -399,6 +435,11 @@ pub fn apply_edit(existing: &Contract, inputs: Vec<ContractItemInput>) -> GoofRe
                     item.scenario_id.clone()
                 },
                 status: ContractItemStatus::Active,
+                example: if text_changed || outward_changed {
+                    None
+                } else {
+                    item.example.clone()
+                },
             });
             continue;
         }
@@ -411,6 +452,7 @@ pub fn apply_edit(existing: &Contract, inputs: Vec<ContractItemInput>) -> GoofRe
             outward: input.outward,
             scenario_id: None,
             status: ContractItemStatus::Removed,
+            example: None,
         });
         added.push(ContractItem {
             id: new_id,
@@ -418,6 +460,7 @@ pub fn apply_edit(existing: &Contract, inputs: Vec<ContractItemInput>) -> GoofRe
             outward: input.outward,
             scenario_id: None,
             status: ContractItemStatus::Active,
+            example: None,
         });
     }
 

@@ -510,31 +510,61 @@ function assertFixedRouteWire(call, label) {
   return body;
 }
 
+const catalogButton = "I’ll press the Run button.";
+function catalogInput(description) {
+  if (description.includes("30 seconds")) return { kind: "clock", value: "30000", quote: "30 seconds" };
+  if (description.includes("chat")) return { kind: "chat", value: "", quote: "chat" };
+  return null;
+}
+
+function catalogAnswer([description, binding, text, dropped], intent) {
+  if (dropped) return { input: null, limit: "Unavailable: " + dropped, omitted: dropped, alternative: text };
+  const input = catalogInput(description);
+  if (!input && !intent.includes(catalogButton)) return { question: "How do you want to trigger it?" };
+  const outward = !["controls.update", "state.write"].includes(binding);
+  return {
+    name: "Catalog Example",
+    input: input ?? { kind: "button", value: "Run", quote: "Run button" },
+    effect: outward ? { kind: binding, quote: description } : undefined,
+    items: [{ text, outward }],
+  };
+}
+
 async function checkCatalog(desktop, calls) {
   for (const [description, binding, text, dropped] of catalog) {
+    const start = calls.length;
     const job = await desktop.rpc("creation.start", { description });
-    const ready = await waitFor(async () => {
+    const turn = () => waitFor(async () => {
       const current = await desktop.rpc("creation.get", { jobId: job.id });
-      return ["failed", "blocked", "awaiting_contract"].includes(current.stage) ? current : null;
+      return current.stage !== "interpreting" && current;
     }, { label: description });
-    const call = calls.find(call => {
-      const body = JSON.parse(call.body);
-      return body.messages?.some(m => m.content?.includes("Streamer request:\n" + description));
-    });
-    assert(call, "catalog creation request captured: " + description);
-    const request = assertFixedRouteWire(call, "catalog creation");
-    assert(request && !request.tools?.length, "interpretation is tool-free: " + description);
-    const system = request.messages.find(m => m.role === "system").content;
-    const schema = JSON.parse(system.split("Return a JSON object matching this schema:\n").at(-1));
-    assertEqual(schema.properties.outcome.enum, ["brainstorm", "contract", "narrow", "blocked"], "creation outcomes");
-    const prompt = request.messages.find(m => m.role === "user").content;
-    const bindings = JSON.parse(prompt.split("Available host bindings:\n")[1].split("\n\nAvailable TTS:")[0]);
-    assert(bindings.some(b => b.id === binding && b.surface), "available capability: " + binding);
+    let ready = await turn();
+    const clarify = !dropped && !catalogInput(description);
+    if (clarify) {
+      assert(ready.stage === "brainstorming" && !ready.contract, "ask before using an unspecified trigger");
+      const message = catalogButton + (binding === "tts.speak" ? " Use text-to-speech." : "");
+      await desktop.rpc("creation.feedback", { jobId: job.id, ifUpdatedAt: ready.updatedAt, message });
+      ready = await turn();
+    }
+    const turns = calls.slice(start);
+    assertEqual(turns.length, clarify ? 2 : 1, "one catalog call per user turn: " + description);
+    for (const call of turns) {
+      const request = assertFixedRouteWire(call, "catalog creation");
+      assert(!request.tools?.length, "the planner sees no tools");
+      const system = request.messages.find(m => m.role === "system").content;
+      const prompt = request.messages.find(m => m.role === "user").content;
+      assert(prompt.includes(description), "preserve the catalog request");
+      assert(["controls.update", "state.write"].includes(binding)
+        ? system.includes("Panel controls") && system.includes("local: outward false")
+        : system.includes(binding), "available capability: " + binding);
+    }
     assertEqual(ready.stage, dropped ? "blocked" : "awaiting_contract", description);
     if (dropped) {
       assert(!ready.contract && ready.result.dropped === dropped && ready.result.buildable === text, "narrowing needs a choice");
     } else {
       assertEqual(ready.contract.items.map(i => i.text), [text], "approved mechanics stay distinct");
+      assert(!ready.contract.approvedAt && ready.contract.items[0].example.input.kind === (catalogInput(description)?.kind ?? "button"),
+        "the selected input reaches the card, not approval");
     }
     await desktop.rpc("creation.cancel", { jobId: job.id });
   }
@@ -577,10 +607,7 @@ async function startSlowLlm() {
       let finishReason = "stop";
       const sample = catalog.find(([description]) => intent.includes(description));
       if (sample) {
-        const [, binding, text, dropped] = sample;
-        content = !intent.includes("Streamer request:") ? "Catalog Example" : JSON.stringify(dropped
-          ? { outcome: "narrow", reason: "Unavailable: " + dropped, dropped, buildable: text }
-          : { outcome: "contract", name: "Catalog Example", items: [{ text, outward: !["controls.update", "state.write"].includes(binding) }] });
+        content = JSON.stringify(catalogAnswer(sample, intent));
       } else if (body.includes("Goofs Factory agent")) {
         if (intent.includes("invalid batch:")) {
           const call = { id: "original", type: "function", function: { name: "list_files", arguments: '{"path":"."}' } };
@@ -648,7 +675,10 @@ async function startSlowLlm() {
         id: "slow-llm",
         object: "chat.completion",
         choices: [{ index: 0, message, finish_reason: finishReason }],
-        usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
+        usage: {
+          prompt_tokens: 5, completion_tokens: 2, total_tokens: 7,
+          ...(intent.includes("direct tool probe") ? { prompt_tokens_details: { cached_tokens: null }, prompt_cache_hit_tokens: 3 } : {}),
+        },
       }));
     });
   });
@@ -1468,6 +1498,7 @@ export default async function run() {
         directTools.toolCalls[0].arguments.path === ".",
       "structured provider tool calls cross the LLM boundary with their call ID"
     );
+    assertEqual(directTools.cachedInputTokens, 3, "missing nested cache count falls back to the provider's cache hits");
     const directCall = slowLlm.calls.find((call) => call.body.includes("direct tool probe"));
     assert(directCall, "direct completion request captured");
     assertFixedRouteWire(directCall, "ordinary completion with per-call model");

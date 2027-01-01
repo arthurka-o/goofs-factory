@@ -23,25 +23,242 @@ pub const BUILD_MAX_OUTPUT_TOKENS: u64 = 96_000;
 
 pub const VIEW_SDK: &str = include_str!("../../../../packages/harness/prompts/view-sdk.md");
 
-/// The staged workspace and the binary use the same release's authoring surface.
-pub fn system_prompt(revision: bool, view_sdk: &str, styling_only: bool) -> String {
-    let policy = include_str!("../../../../packages/harness/prompts/creation/build.md");
-    let reference = if styling_only {
-        format!(
-            "Only the approved viewer styling is editable. Preserve the existing component inputs, logic, panel, manifest, permissions and frozen scenarios.\n\n{}",
-            crate::model_broker::VIEW_GUIDE
-        )
+fn local_reference(contract: &Contract) -> Option<Reference> {
+    use super::example::{Effect, Input};
+
+    if contract.visual_change.is_some() {
+        return None;
+    }
+    let display = contract.viewer_overlay?;
+    let mut matched = false;
+    for item in contract.active_items() {
+        if item.outward {
+            return None;
+        }
+        let Some(example) = &item.example else {
+            continue;
+        };
+        match (display, &example.input, &example.effect) {
+            (false, Input::Button(_), Effect::Panel)
+            | (
+                true,
+                Input::Button(_)
+                | Input::Chat(_)
+                | Input::Command(_)
+                | Input::Clock(_)
+                | Input::Start,
+                Effect::Overlay,
+            ) => matched = true,
+            _ => return None,
+        }
+    }
+    if !matched {
+        return None;
+    }
+    let scenarios =
+        crate::runner::sim::parse_scenarios(contract.acceptance_source.as_deref()?).ok()?;
+    let mut control = false;
+    for event in scenarios
+        .iter()
+        .flat_map(|case| &case.steps)
+        .filter_map(|step| step.event.as_ref())
+    {
+        match event["type"].as_str() {
+            Some("control") => control = true,
+            Some("chat") if display => {}
+            _ => return None,
+        }
+    }
+    if display {
+        Some(Reference::LocalDisplay)
     } else {
-        crate::model_broker::authoring_reference(!view_sdk.is_empty())
-    };
-    let mut prompt = format!("You are the Goofs Factory goof builder.\n\n{policy}\n\n{reference}");
-    prompt.push_str(view_sdk);
-    if revision {
-        prompt.push_str(
+        control.then_some(Reference::PrivateControls)
+    }
+}
+
+// A mixed revision can keep the exact grants of unannotated legacy rules.
+fn check_scoped_access(
+    contract: &Contract,
+    inherited: &[goofs_protocol::PermissionGrant],
+    manifest: &AuthoringManifest,
+    scenarios: &[crate::runner::Scenario],
+) -> GoofResult<()> {
+    let items = contract.active_items();
+    if !items.iter().any(|i| i.example.is_some()) {
+        return Ok(());
+    }
+    let partial = items.iter().any(|i| i.outward && i.example.is_none());
+    let mut allowed = std::collections::BTreeSet::new();
+    for example in items.iter().filter_map(|i| i.example.as_ref()) {
+        if let Some(binding) = example.effect.binding() {
+            allowed.insert(binding);
+        }
+    }
+    if contract.viewer_overlay == Some(true) {
+        allowed.insert("scene.draw");
+    }
+    if contract.fixed_audio().is_none() {
+        for event in scenarios
+            .iter()
+            .flat_map(|s| &s.steps)
+            .filter_map(|s| s.event.as_ref())
+        {
+            match (event["type"].as_str(), event["name"].as_str()) {
+                (Some("custom"), Some(name)) if name.starts_with("twitch.") => {
+                    allowed.insert("twitch.events.read");
+                }
+                (Some("custom"), Some(name)) if name.starts_with("obs.") => {
+                    allowed.insert("obs.state.read");
+                }
+                (Some("chat"), _) => {
+                    allowed.insert("twitch.chat.read");
+                }
+                _ => {}
+            }
+        }
+    }
+    for grant in &manifest.permissions {
+        if grant.effect == goofs_protocol::Effect::Deny {
+            continue;
+        }
+        let action = serde_json::to_value(grant.action)?;
+        let Some(binding) = goofs_protocol::HOST_BINDINGS
+            .iter()
+            .find(|b| b.action == action && b.outward)
+        else {
+            continue;
+        };
+        if partial && inherited.contains(grant) {
+            continue;
+        }
+        if !allowed.contains(binding.action) {
+            let needed = if allowed.is_empty() {
+                "no external permissions".to_owned()
+            } else {
+                allowed.into_iter().collect::<Vec<_>>().join(", ")
+            };
+            return Err(GoofError::new(
+                "unrequested_access",
+                format!(
+                    "Remove {} from goof.json. The approved plan allows {needed}.",
+                    binding.action
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Reference {
+    Viewer,
+    Core,
+    PrivateControls,
+    Speech,
+    Recording,
+    LocalDisplay,
+    Styling,
+}
+
+fn speech_only(contract: &Contract) -> bool {
+    contract.viewer_overlay == Some(false)
+        && contract.visual_change.is_none()
+        && contract.active_items().iter().all(|item| {
+            item.example.as_ref().is_some_and(|ex| {
+                ex.input.is_discrete()
+                    && matches!(&ex.effect, super::example::Effect::Speech(line) if !line.is_empty())
+            })
+        })
+}
+
+impl Reference {
+    pub(super) fn select(contract: &Contract, base: Option<&Contract>, styling_only: bool) -> Self {
+        if styling_only {
+            return Self::Styling;
+        }
+        if let Some((_, example)) = contract.fixed_audio() {
+            return match example.effect {
+                super::example::Effect::Clip => Self::Recording,
+                _ => Self::Speech,
+            };
+        }
+        if speech_only(contract) && base.is_none_or(speech_only) {
+            return Self::Speech;
+        }
+        if let Some(reference) = local_reference(contract)
+            && base.is_none_or(|b| {
+                reference == Self::PrivateControls && local_reference(b) == Some(reference)
+            })
+        {
+            return reference;
+        }
+        if contract.viewer_overlay == Some(false) {
+            Self::Core
+        } else {
+            Self::Viewer
+        }
+    }
+
+    pub(super) fn view_sdk(self) -> &'static str {
+        match self {
+            Self::Viewer | Self::Styling | Self::LocalDisplay => VIEW_SDK,
+            _ => "",
+        }
+    }
+
+    fn focused(self, guide: &str, sdk: &str) -> String {
+        let local = include_str!("../../../../packages/harness/prompts/creation/local.md");
+        let view = if self == Self::LocalDisplay {
+            crate::model_broker::VIEW_GUIDE
+        } else {
+            ""
+        };
+        format!(
+            "{guide}\n{local}\n{sdk}\n{}\n{view}",
+            crate::model_broker::PANEL_GUIDE
+        )
+    }
+
+    pub(super) fn prompt(self, editable_scenarios: bool) -> String {
+        let policy = include_str!("../../../../packages/harness/prompts/creation/build.md");
+        let body = match self {
+            Self::PrivateControls => self.focused(
+                include_str!("../../../../packages/harness/prompts/creation/private.md"),
+                include_str!("../../../../packages/harness/prompts/private-sdk.md"),
+            ),
+            Self::Speech => self.focused(
+                include_str!("../../../../packages/harness/prompts/creation/speech.md"),
+                include_str!("../../../../packages/harness/prompts/speech-sdk.md"),
+            ),
+            Self::Recording => self.focused(
+                include_str!("../../../../packages/harness/prompts/creation/recording.md"),
+                include_str!("../../../../packages/harness/prompts/recording-sdk.md"),
+            ),
+            Self::LocalDisplay => self.focused(
+                include_str!("../../../../packages/harness/prompts/creation/display.md"),
+                include_str!("../../../../packages/harness/prompts/display-sdk.md"),
+            ),
+            Self::Styling => format!(
+                "{policy}\n\nOnly the approved viewer styling is editable. Preserve the existing component inputs, logic, panel, manifest, permissions and frozen scenarios.\n\n{}",
+                crate::model_broker::VIEW_GUIDE
+            ),
+            Self::Core | Self::Viewer => format!(
+                "{policy}\n\n{}",
+                crate::model_broker::authoring_reference(matches!(self, Self::Viewer))
+            ),
+        };
+        let mut prompt = format!(
+            "You are the Goofs Factory goof builder.\n\n{body}{}",
+            self.view_sdk()
+        );
+        if editable_scenarios {
+            prompt.push_str(
             "\n\n# Revision rules\n\nYou are revising an existing goof. The workspace starts from its current source. Keep unchanged behaviour and unrelated files working. You may change logic.test.ts only for changed or new contract item ids; scenario objects for unchanged ids must stay verbatim, and removed ids must leave the test file. Every active contract item needs its scenario to pass.",
         );
+        }
+        prompt
     }
-    prompt
 }
 
 fn overlay_brief(contract: &Contract) -> String {
@@ -61,7 +278,7 @@ fn overlay_brief(contract: &Contract) -> String {
             format!("No viewer graphics. Put controls and status in the streamer panel only. Keep the entire view module exactly:\n{EMPTY_VIEW}")
         }
         Some(true) => {
-            "Render only the approved viewer graphics on a transparent background. Keep unused pixels transparent.".to_string()
+            "Render only the approved viewer graphics on a transparent background. Keep unused pixels transparent. Match requested colors literally in CSS; the accent token is blue and warn is gold. For a big standalone word or digit use a centered native element around 20% of the screen height. For information widgets lead with the main value, readable at half size.".to_string()
         }
         None => {
             "Preserve the existing viewer presentation unless the approved changes specify otherwise.".to_string()
@@ -79,12 +296,13 @@ pub fn user_prompt(contract: &Contract, goof_id: &str, acceptance_source: &str) 
                 "id": item.id,
                 "text": item.text,
                 "outward": item.outward,
+                "example": item.example,
             })
         })
         .collect::<Vec<_>>();
     let name = contract.name.as_deref().unwrap_or(goof_id);
     format!(
-        "Implement the goof \"{goof_id}\" in the workspace. Keep the goof name \"{name}\" in goof.json and panel.tsx.\n\nViewer overlay: {}\n\nApproved contract items:\n{}\n\nFrozen logic.test.ts (read-only; every scenario must pass):\n\n{acceptance_source}\n\nWhen the source is ready, call finish with a short summary and caveats.",
+        "Implement the goof \"{goof_id}\" in the workspace. Keep the goof name \"{name}\" in goof.json and panel.tsx.\n\nViewer overlay: {}\n\nApproved contract items:\n{}\n\nFrozen logic.test.ts (complete and read-only; use this copy directly, then read only the other files you need):\n\n{acceptance_source}\n\nWhen the source is ready, call finish with a short summary and caveats.",
         overlay_brief(contract),
         serde_json::to_string_pretty(&items).unwrap_or_default()
     )
@@ -97,6 +315,12 @@ pub fn revision_user_prompt(
     goof_id: &str,
     acceptance_source: &str,
 ) -> String {
+    if contract.fixed_speech().is_some() {
+        return format!(
+            "Revise the installed goof in place. Replace the old trigger and preserve unrelated files.\n\n{}",
+            user_prompt(contract, goof_id, acceptance_source)
+        );
+    }
     let plan = super::acceptance::revision_plan(base_contract, contract);
     let items = contract
         .active_items()
@@ -113,13 +337,14 @@ pub fn revision_user_prompt(
                 "id": item.id,
                 "text": item.text,
                 "outward": item.outward,
+                "example": item.example,
                 "change": kind,
             })
         })
         .collect::<Vec<_>>();
     let name = contract.name.as_deref().unwrap_or(goof_id);
     format!(
-        "Revise the goof \"{goof_id}\" in the workspace. Keep the goof name \"{name}\" in goof.json and panel.tsx.\n\nViewer overlay: {} The workspace starts from the current accepted goof.\n\nApproved contract items:\n{}\n\nChanged or new scenario ids (editable): {}\nUnchanged scenario ids (keep their scenario objects verbatim): {}\nRemoved scenario ids: {}\n\nlogic.test.ts (every active scenario must pass):\n\n{acceptance_source}\n\nWhen the source is ready, call finish with a short summary and caveats.",
+        "Revise the goof \"{goof_id}\" in the workspace. Keep the goof name \"{name}\" in goof.json and panel.tsx.\n\nViewer overlay: {} The workspace starts from the current accepted goof.\n\nApproved contract items:\n{}\n\nChanged or new scenario ids (editable): {}\nUnchanged scenario ids (keep their scenario objects verbatim): {}\nRemoved scenario ids: {}\n\nCurrent logic.test.ts (complete; read it again only after editing, and pass every active scenario):\n\n{acceptance_source}\n\nWhen the source is ready, call finish with a short summary and caveats.",
         overlay_brief(contract),
         serde_json::to_string_pretty(&items).unwrap_or_default(),
         serde_json::to_string(
@@ -141,10 +366,16 @@ pub fn revision_user_prompt(
 pub struct VerifyReport {
     pub ok: bool,
     pub signature: String,
+    #[serde(skip)]
+    pub(super) tree: String,
+    #[serde(skip)]
+    pub(super) source: String,
     pub digest_matches: bool,
     pub checks_ok: bool,
     pub tests_ok: bool,
     pub missing: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub observations: Vec<super::observe::Observation>,
     pub failures: Vec<String>,
 }
 
@@ -183,7 +414,7 @@ pub fn read_acceptance(candidate_source: &std::path::Path) -> GoofResult<String>
 
 fn review_overlay(
     preview: Option<&PreviewCapture>,
-    viewer_overlay: bool,
+    contract: &Contract,
     source: &std::path::Path,
 ) -> GoofResult<Option<&'static str>> {
     let capture = preview
@@ -199,6 +430,8 @@ fn review_overlay(
             "The overlay failed to render. Fix the browser preview errors.",
         ));
     }
+    let viewer_overlay = contract.viewer_overlay != Some(false);
+    let mut visible = false;
     for state in &capture.states {
         let frame = state
             .overlay
@@ -210,7 +443,8 @@ fn review_overlay(
                     "The browser could not measure overlay transparency.",
                 )
             })?;
-        if !viewer_overlay && frame.visible_pixels > 0 {
+        visible |= frame.visible_pixels > 0;
+        if !viewer_overlay && visible {
             return Ok(Some(
                 "No viewer graphics were approved. Return null from the view in every state and keep status in the streamer panel.",
             ));
@@ -220,11 +454,28 @@ fn review_overlay(
                 "Move debug output and operator status off the broadcast into the streamer panel.",
             ));
         }
+        if frame.widget_overlap {
+            return Ok(Some(crate::goofs::preview::WIDGET_OVERLAP));
+        }
         if frame.opaque_pixels == frame.total_pixels {
             return Ok(Some(
                 "The overlay hides the entire broadcast. Remove the opaque page background and leave room for live video.",
             ));
         }
+    }
+    // Scene commands draw outside the view. A partial set of frames can also miss a brief effect.
+    if contract.viewer_overlay == Some(true)
+        && contract
+            .active_items()
+            .iter()
+            .any(|item| item.example.is_some())
+        && !visible
+        && capture.omitted_steps == 0
+        && AuthoringManifest::read(source)?.scenes.is_empty()
+    {
+        return Ok(Some(
+            "The plan requests viewer graphics, but all tested states have no visible pixels. Render the approved graphic in the active state of the scenario.",
+        ));
     }
     if !viewer_overlay {
         let manifest = AuthoringManifest::read(source)?;
@@ -335,51 +586,49 @@ pub fn verify_candidate_for(
     let candidate = goofs.candidate(candidate_id)?;
     let source = read_acceptance(&candidate.source)?;
     let mut failures = Vec::new();
-    let digest_matches = match base_contract {
-        None => {
-            let matches = super::acceptance::matches_frozen(contract, &source);
-            if !matches {
-                failures.push(format!(
-                    "{ACCEPTANCE_TEST_FILE} no longer matches the frozen acceptance digest"
-                ));
-            }
-            matches
+    let locked = base_contract.is_none() || contract.fixed_speech().is_some();
+    let mut digest_matches = !locked || super::acceptance::matches_frozen(contract, &source);
+    if !digest_matches {
+        failures.push(format!(
+            "{ACCEPTANCE_TEST_FILE} no longer matches the frozen acceptance digest"
+        ));
+    }
+    if let Some(base) = base_contract {
+        let mut source_ok = true;
+        if let Err(error) = super::acceptance::validate_detailed(contract, &source, Some(base)) {
+            failures.push(format!("acceptance: {}", error.message));
+            source_ok = false;
         }
-        Some(base) => {
-            let mut source_ok = true;
-            if let Err(error) = super::acceptance::validate_detailed(contract, &source) {
-                failures.push(format!("acceptance: {}", error.message));
-                source_ok = false;
-            }
-            let plan = super::acceptance::revision_plan(base, contract);
-            let base_source = base.acceptance_source.as_deref().ok_or_else(|| {
-                GoofError::new(
-                    "invalid_acceptance",
-                    "the base contract has no frozen acceptance source",
-                )
-            })?;
-            match super::acceptance::unchanged_scenario_changes(
-                base_source,
-                &source,
-                &plan.unchanged_ids,
-            ) {
-                Ok(changes) => {
-                    for change in changes {
-                        failures.push(change);
-                        source_ok = false;
-                    }
-                }
-                Err(error) => {
-                    failures.push(format!("acceptance: {}", error.message));
+        let plan = super::acceptance::revision_plan(base, contract);
+        let base_source = base.acceptance_source.as_deref().ok_or_else(|| {
+            GoofError::new(
+                "invalid_acceptance",
+                "the base contract has no frozen acceptance source",
+            )
+        })?;
+        match super::acceptance::unchanged_scenario_changes(
+            base_source,
+            &source,
+            &plan.unchanged_ids,
+        ) {
+            Ok(changes) => {
+                for change in changes {
+                    failures.push(change);
                     source_ok = false;
                 }
             }
-            source_ok
+            Err(error) => {
+                failures.push(format!("acceptance: {}", error.message));
+                source_ok = false;
+            }
         }
-    };
+        digest_matches &= source_ok;
+    }
     let mut checks_ok = false;
     let mut tests_ok = false;
     let mut missing = Vec::new();
+    let mut observations = Vec::new();
+    let mut tree = String::new();
     if digest_matches {
         let checked = goofs.run_candidate_checks(
             candidate_id,
@@ -388,23 +637,32 @@ pub fn verify_candidate_for(
                     ACCEPTANCE_TEST_FILE.to_string(),
                     super::acceptance::digest(&source),
                 )),
+                // Fixed audio has a separate panel run with negative inputs. Legacy contracts keep their original wiring.
+                verify_buttons: contract.fixed_audio().is_none()
+                    && contract.active_items().iter().any(|i| i.example.is_some()),
                 seed: 1,
                 ..StageOptions::default()
             },
         )?;
         let report = &checked.report;
+        tree.clone_from(&report.tree_sha256);
 
         let controls = report
             .controls_contract
             .as_ref()
             .unwrap_or(&serde_json::Value::Null);
-        let parity = AuthoringManifest::read(&checked.source)
-            .and_then(|manifest| {
-                crate::instances::grants_for_digest(&report.tree_sha256, &manifest.permissions)
-            })
-            .and_then(|grants| {
-                super::acceptance::validate_live_inputs(&source, Some((controls, &grants)))
-            });
+        let parity = AuthoringManifest::read(&checked.source).and_then(|manifest| {
+            let grants =
+                crate::instances::grants_for_digest(&report.tree_sha256, &manifest.permissions)?;
+            let scenarios = super::acceptance::validate_live_inputs(
+                contract,
+                &source,
+                base_contract,
+                Some((controls, &grants)),
+            )?;
+            check_scoped_access(contract, &candidate.base_permissions, &manifest, &scenarios)?;
+            Ok(scenarios)
+        });
         if let Err(error) = &parity {
             failures.push(format!("runtime parity: {}", error.message));
         }
@@ -502,15 +760,15 @@ pub fn verify_candidate_for(
         if !tests_ok && failures.is_empty() {
             failures.push("the scenario tests did not pass".to_string());
         }
+        if checks_ok && let Ok(scenarios) = &parity {
+            observations =
+                super::observe::check(&checked, contract, base_contract, scenarios, &mut failures)?;
+            tests_ok &= observations.iter().all(|o| o.passed());
+        }
         if checks_ok && tests_ok {
             let preview = report.preview.as_ref();
             // Legacy contracts may already have graphics, but still need transparency and debug checks.
-            let review = review_overlay(
-                preview,
-                contract.viewer_overlay != Some(false),
-                &checked.source,
-            )
-            .map(|failure| {
+            let review = review_overlay(preview, contract, &checked.source).map(|failure| {
                 failure.or_else(|| {
                     review_change(
                         visual_base?,
@@ -533,6 +791,7 @@ pub fn verify_candidate_for(
                     "visiblePixels": frames.clone().map(|frame| frame.visible_pixels).max(),
                     "opaquePixels": frames.clone().map(|frame| frame.opaque_pixels).max(),
                     "totalPixels": frames.clone().map(|frame| frame.total_pixels).max(),
+                    "widgetOverlap": frames.clone().any(|frame| frame.widget_overlap),
                     "debugUi": frames.any(|frame| frame.debug_ui),
                 }),
             );
@@ -547,10 +806,13 @@ pub fn verify_candidate_for(
     Ok(VerifyReport {
         ok,
         signature,
+        tree,
+        source,
         digest_matches,
         checks_ok,
         tests_ok,
         missing,
+        observations,
         failures,
     })
 }

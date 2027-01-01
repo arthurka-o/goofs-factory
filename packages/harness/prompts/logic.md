@@ -56,6 +56,13 @@ Channel Points votes. Handle ties and endStatus explicitly. For predictions use 
 lock and winningOutcomeId. Request manage permissions only for explicit streamer actions;
 resolve with an outcome ID returned by create. Cover progress and cancellation in scenarios.
 
+## Spoken lines
+
+For text-to-speech, call `ctx.tts.speak` with the approved text. For a requested speaker,
+expose a `ready.voice` select and pass its selected alias as `voice`. For a recorded or
+externally generated clip, use a replaceable `ready.audio` cue with a bundled placeholder
+from sounds.json. Tell the streamer which clip to attach in Configure before use.
+
 ## Original sound effects
 
 For approved sound effects write a root sounds.json array. The desktop renders these cues

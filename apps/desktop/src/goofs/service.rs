@@ -1520,6 +1520,7 @@ impl GoofService {
             .create(goof_id, CandidateKind::Regeneration)?;
         candidate.base_tree_sha256 = Some(record.tree_sha256.clone());
         candidate.base_version = Some(record.version());
+        candidate.base_permissions = record.authoring.permissions;
         fsutil::copy_tree(&record.path, &candidate.source, tree_skip())?;
         if let Some(lineage) = read_lineage(&record.path) {
             write_lineage(&candidate.source, &lineage)?;
@@ -1763,17 +1764,29 @@ impl GoofService {
                 "Only Studio can install this build after verification.",
             ));
         }
-        self.install_candidate(candidate_id, options)
+        self.install_candidate(candidate_id, options, None, |_, _| Ok(()))
     }
 
-    pub(crate) fn accept_verified_creation(&self, candidate_id: &str) -> GoofResult<AcceptOutcome> {
-        self.install_candidate(candidate_id, AcceptOptions::default())
+    pub(crate) fn accept_verified_creation(
+        &self,
+        candidate_id: &str,
+        verified_tree: &str,
+        finish: impl FnOnce(&ProfileWriter<'_>, &AcceptOutcome) -> StorageResult<()>,
+    ) -> GoofResult<AcceptOutcome> {
+        self.install_candidate(
+            candidate_id,
+            AcceptOptions::default(),
+            Some(verified_tree),
+            finish,
+        )
     }
 
     fn install_candidate(
         &self,
         candidate_id: &str,
         options: AcceptOptions,
+        verified_tree: Option<&str>,
+        finish: impl FnOnce(&ProfileWriter<'_>, &AcceptOutcome) -> StorageResult<()>,
     ) -> GoofResult<AcceptOutcome> {
         let mut candidate = self.inner.candidates.load(candidate_id)?.ok_or_else(|| {
             GoofError::new("not_found", "candidate is missing").with_path(candidate_id)
@@ -1848,6 +1861,7 @@ impl GoofService {
             fsutil::write_atomic(&target, &proposed)?;
             let options_for_recheck = StageOptions {
                 studio_only: false,
+                verify_buttons: false,
                 base_contract: accepted_contract(self.inner.records_storage(), &candidate.goof_id)?
                     .map(|accepted| accepted.contract),
                 approved_test: Some((diff.file.clone(), diff.proposed_digest.clone())),
@@ -1871,7 +1885,9 @@ impl GoofService {
         }
 
         let (tree, _) = fsutil::tree_sha256_of(&candidate.source, tree_skip())?;
-        if !candidate.report.tree_sha256.is_empty() && candidate.report.tree_sha256 != tree {
+        if verified_tree.is_some_and(|verified| verified != tree)
+            || (!candidate.report.tree_sha256.is_empty() && candidate.report.tree_sha256 != tree)
+        {
             return Err(GoofError::new(
                 "candidate_changed",
                 "the staged files changed after the checks",
@@ -1979,6 +1995,18 @@ impl GoofService {
             signature,
             accepted_at: Some(now_ms()),
         };
+        let reset_instances = resets.iter().map(|plan| plan.instance.id.clone()).collect();
+        let outcome = AcceptOutcome {
+            candidate_id: candidate.id.clone(),
+            goof_id: candidate.goof_id.clone(),
+            tree_sha256: tree.clone(),
+            version: authoring.version_or_default(),
+            backup,
+            accepted_test_changes,
+            view_changed: candidate.report.view_changed,
+            state_compatibility: candidate.report.state_compatibility.clone(),
+            reset_instances,
+        };
         candidate.status = CandidateStatus::Accepted;
         let record = |tx: &ProfileWriter<'_>| -> StorageResult<()> {
             let id = &candidate.goof_id;
@@ -2010,7 +2038,8 @@ impl GoofService {
                 &installation.package_digest,
                 &installation.capabilities,
             )?;
-            CandidateStore::write(tx, &candidate)
+            CandidateStore::write(tx, &candidate)?;
+            finish(tx, &outcome)
         };
         // Let the test editor finish a real write in the gap between backup and retirement.
         #[cfg(feature = "test-tooling")]
@@ -2029,6 +2058,14 @@ impl GoofService {
             })?;
         }
         let install = (|| -> GoofResult<()> {
+            if let Some(verified) = verified_tree
+                && fsutil::tree_sha256_of(&staging, tree_skip())?.0 != verified
+            {
+                return Err(GoofError::new(
+                    "candidate_changed",
+                    "The installation copy differs from the verified goof.",
+                ));
+            }
             if candidate.kind == CandidateKind::Regeneration {
                 let (current, _) = fsutil::tree_sha256_of(&retired, tree_skip())?;
                 if candidate.base_tree_sha256.as_ref() != Some(&current) {
@@ -2076,18 +2113,6 @@ impl GoofService {
             tracing::warn!(%error, "The new goof was installed but its retired files could not be removed");
         }
 
-        let reset_instances = resets.into_iter().map(|plan| plan.instance.id).collect();
-        let outcome = AcceptOutcome {
-            candidate_id: candidate.id.clone(),
-            goof_id: candidate.goof_id.clone(),
-            tree_sha256: tree,
-            version: authoring.version_or_default(),
-            backup,
-            accepted_test_changes,
-            view_changed: candidate.report.view_changed,
-            state_compatibility: candidate.report.state_compatibility.clone(),
-            reset_instances,
-        };
         Ok(outcome)
     }
 

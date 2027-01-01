@@ -2,19 +2,20 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
 
 use base64::Engine as _;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::error::{GoofError, GoofResult};
 use super::hooks::{
-    PreviewCapture, PreviewCaptureRequest, PreviewOverlayEvidence, PreviewStateReport,
+    PanelReading, PreviewCapture, PreviewCaptureRequest, PreviewOverlayEvidence, PreviewState,
+    PreviewStateReport,
 };
 
 const PREVIEW_WIDTH: u32 = 1280;
 const PREVIEW_HEIGHT: u32 = 720;
 const PREVIEW_NONCE: &str = "goofs-preview-nonce";
+pub(crate) const WIDGET_OVERLAP: &str = "InfoWidget cards cover each other. Put related values in one InfoWidget using headline, meta and rows, or give each card a different position.";
 
 /// Finds a Chromium browser for headless preview capture.
 pub fn find_browser() -> Option<PathBuf> {
@@ -195,6 +196,16 @@ window.addEventListener("unhandledrejection", (event) => {
     }}
     const root = document.getElementById("root");
     const text = root?.innerText || "";
+    log.text = text.slice(0, 16384);
+    const widgets = Array.from(root?.querySelectorAll(".gf-widget-frame .gf-widget") || []).slice(0, 32)
+      // Chromium can sample the card's entrance at zero opacity before compositing the screenshot.
+      .filter(node => node.checkVisibility({{visibilityProperty:true}}) && node.parentElement.checkVisibility({{opacityProperty:true}}))
+      .map(node => node.getBoundingClientRect()).filter(r => r.width > 0 && r.height > 0);
+    log.widgetOverlap = widgets.some((a, i) => widgets.slice(i + 1).some(b => {{
+      const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      return w > 0 && h > 0 && w * h >= .9 * Math.min(a.width * a.height, b.width * b.height);
+    }}));
     log.debugUi = /(?:^|\n)\s*(?:debug(?:\s+(?:info|panel|mode))?|diagnostics|stack trace|connection status|websocket|obs connection|last error|stream stop armed|disarmed|armed|fps)\s*(?:$|[:=])/im.test(text)
       || /\b(?:ctx\.state|state|controls)\.\w+\s*[:=]/.test(text)
       || Array.from(root?.querySelectorAll("[data-debug],.debug-panel,#debug-panel,.lil-gui,.dg.main") || [])
@@ -256,6 +267,8 @@ fn browser_command(browser: &Path, profile: &Path, html: &url::Url) -> Command {
     command.arg("--no-sandbox");
     command
         .arg("--headless=new")
+        // Full Chrome can leave a normal profile open instead of returning its headless reports.
+        .arg("--incognito")
         .arg("--disable-gpu")
         .arg("--disable-dev-shm-usage")
         .arg("--hide-scrollbars")
@@ -280,60 +293,76 @@ fn unescape_dom(text: &str) -> String {
         .replace("&amp;", "&")
 }
 
-fn parse_report(dom: &str) -> (Vec<String>, Vec<String>, bool) {
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DomReport {
+    ready: bool,
+    console: Vec<String>,
+    errors: Vec<String>,
+    debug_ui: bool,
+    widget_overlap: bool,
+    text: String,
+}
+
+fn readings(
+    panel: Option<&goofs_protocol::PanelManifest>,
+    state: &Value,
+    text: Option<&str>,
+) -> Vec<PanelReading> {
+    use super::panel::bindings::{Bindings, fixed_nodes, node_state_path, value_text};
+    let Some(panel) = panel else {
+        return Vec::new();
+    };
+    let bindings = Bindings { state, item: None };
+    fixed_nodes(&panel.tree, state)
+        .into_iter()
+        .filter(|(_, visible)| *visible)
+        .filter_map(|(node, _)| {
+            let path = node_state_path(node)?;
+            let value = bindings.resolve(&path);
+            let viewer_match = value
+                .filter(|value| value.is_number() || value.is_string())
+                .and_then(|value| {
+                    let s = value_text(value);
+                    if s.is_empty() {
+                        return None;
+                    }
+                    text.map(|text| {
+                        text.lines().any(|line| line.trim() == s)
+                            || text.split_whitespace().any(|word| word == s)
+                    })
+                });
+            Some(PanelReading {
+                node: node.id.clone(),
+                path,
+                resolved: value.is_some(),
+                viewer_match,
+            })
+        })
+        .collect()
+}
+
+fn parse_report(dom: &str) -> DomReport {
+    let invalid = |message: &str| DomReport {
+        errors: vec![message.into()],
+        ..Default::default()
+    };
     let report = dom
-        .split_once("id=\"preview-report\"")
+        .split_once("<pre id=\"preview-report\"")
         .and_then(|(_, rest)| rest.split_once('>'))
         .and_then(|(_, body)| body.split_once("</pre>"));
     let Some((encoded, _)) = report else {
-        return (
-            Vec::new(),
-            vec!["the browser returned no preview report".to_string()],
-            false,
-        );
+        return invalid("the browser returned no preview report");
     };
-    let text = unescape_dom(encoded);
-    let Ok(value) = serde_json::from_str::<Value>(&text) else {
-        return (
-            Vec::new(),
-            vec!["the preview report is malformed".to_string()],
-            false,
-        );
+    let Ok(mut report) = serde_json::from_str::<DomReport>(&unescape_dom(encoded)) else {
+        return invalid("the preview report is malformed");
     };
-    let console = value
-        .get("console")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut errors = value
-        .get("errors")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    let ready = value.get("ready").and_then(Value::as_bool).unwrap_or(false);
-    if !ready {
-        errors.push("the view did not answer the preview handshake".to_string());
+    if !report.ready {
+        report
+            .errors
+            .push("the view did not answer the preview handshake".into());
     }
-    (
-        console,
-        errors,
-        value
-            .get("debugUi")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-    )
+    report
 }
 
 fn decode_frame(bytes: &[u8]) -> Option<(png::OutputInfo, Vec<u8>)> {
@@ -370,6 +399,7 @@ fn overlay_evidence(bytes: &[u8]) -> Option<PreviewOverlayEvidence> {
         opaque_pixels,
         total_pixels,
         debug_ui: false,
+        widget_overlap: false,
     })
 }
 
@@ -411,13 +441,46 @@ pub(crate) fn changed_edges(
     Some((changed, total))
 }
 
+// Virtual time only bounds the page. A stalled browser can otherwise leave a build verifying forever.
+fn run_browser(command: &mut Command, dom: &Path) -> GoofResult<std::process::ExitStatus> {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(std::fs::File::create_new(dom)?)
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| {
+            GoofError::new(
+                "preview_failed",
+                format!("launching the preview browser: {error}"),
+            )
+        })?;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            result => {
+                let _ = child.kill();
+                let _ = child.wait();
+                result?;
+                return Err(GoofError::new(
+                    "preview_unavailable",
+                    "The browser did not finish the preview within 15 seconds.",
+                ));
+            }
+        }
+    }
+}
+
 fn capture_state(
     browser: &Path,
     root: &Path,
     index: usize,
     bundle: &str,
-    state: &Value,
-    controls: &Value,
+    frame: &PreviewState,
+    panel: Option<&goofs_protocol::PanelManifest>,
 ) -> GoofResult<PreviewStateReport> {
     let dir = root.join(format!("state-{index}"));
     std::fs::create_dir_all(&dir).map_err(|error| {
@@ -425,80 +488,67 @@ fn capture_state(
     })?;
     let html = dir.join("preview.html");
     let png = dir.join("preview.png");
-    std::fs::write(&html, preview_html(bundle, state, controls)).map_err(|error| {
-        GoofError::new("io_error", format!("writing the preview page: {error}"))
-    })?;
+    std::fs::write(&html, preview_html(bundle, &frame.state, &frame.controls)).map_err(
+        |error| GoofError::new("io_error", format!("writing the preview page: {error}")),
+    )?;
     let html = url::Url::from_file_path(&html)
         .map_err(|()| GoofError::new("preview_failed", "invalid preview file path"))?;
     let profile = dir.join("profile");
-    let timing = |label: &str, started: std::time::Instant| {
-        tracing::debug!(label, ms = started.elapsed().as_millis(), "preview step");
-    };
-
+    // One page load keeps the DOM reading and pixels on the same simulated state.
     let started = std::time::Instant::now();
-    let screenshot_status = browser_command(browser, &profile, &html)
-        .arg("--default-background-color=00000000")
-        .arg(format!("--screenshot={}", png.display()))
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map_err(|error| {
-            GoofError::new(
-                "preview_failed",
-                format!("launching the preview browser: {error}"),
-            )
-        })?;
-    timing("screenshot", started);
-    let mut console = Vec::new();
-    let mut errors = Vec::new();
+    let dom = dir.join("report.html");
+    let status = run_browser(
+        browser_command(browser, &profile, &html)
+            .arg("--default-background-color=00000000")
+            .arg(format!("--screenshot={}", png.display()))
+            .arg("--dump-dom"),
+        &dom,
+    )?;
+    tracing::debug!(ms = started.elapsed().as_millis(), "preview capture");
+    let output = super::fsutil::read_bounded(&dom, 16 * 1024 * 1024)?;
+    let DomReport {
+        console,
+        mut errors,
+        debug_ui,
+        widget_overlap,
+        text,
+        ..
+    } = parse_report(&String::from_utf8_lossy(&output));
     let mut overlay = None;
-    let screenshot = if screenshot_status.success() && png.is_file() {
+    let screenshot = if status.success() && png.is_file() {
         let bytes = std::fs::read(&png).map_err(|error| {
             GoofError::new("io_error", format!("reading the screenshot: {error}"))
         })?;
-        if bytes.is_empty() {
-            errors.push("the preview screenshot is empty".to_string());
-            None
-        } else {
-            overlay = overlay_evidence(&bytes);
+        if let Some(mut evidence) = overlay_evidence(&bytes) {
+            evidence.debug_ui = debug_ui;
+            evidence.widget_overlap = widget_overlap;
+            overlay = Some(evidence);
             Some(format!(
                 "data:image/png;base64,{}",
                 base64::engine::general_purpose::STANDARD.encode(&bytes)
             ))
+        } else {
+            errors.push("the preview screenshot is missing or unreadable".to_owned());
+            None
         }
     } else {
         errors.push(format!(
-            "the preview browser exited with {screenshot_status}"
+            "the preview browser returned no screenshot ({})",
+            status
         ));
         None
     };
-
-    let started = std::time::Instant::now();
-    let dom = browser_command(browser, &profile, &html)
-        .arg("--dump-dom")
-        .stderr(std::process::Stdio::null())
-        .output();
-    timing("dump-dom", started);
-    match dom {
-        Ok(output) if output.status.success() => {
-            let text = String::from_utf8_lossy(&output.stdout);
-            let (parsed_console, parsed_errors, debug_ui) = parse_report(&text);
-            console.extend(parsed_console);
-            errors.extend(parsed_errors);
-            if let Some(frame) = &mut overlay {
-                frame.debug_ui = debug_ui;
-            }
-        }
-        Ok(output) => errors.push(format!(
-            "the preview report command exited with {}",
-            output.status
-        )),
-        Err(error) => errors.push(format!("reading the preview report: {error}")),
-    }
-
+    let text_content = match &overlay {
+        Some(_) if !errors.is_empty() => None,
+        Some(frame) if frame.visible_pixels == 0 => Some(""),
+        Some(_) => Some(text.as_str()),
+        None => None,
+    };
     Ok(PreviewStateReport {
-        label: String::new(),
-        source: String::new(),
+        label: frame.label.clone(),
+        source: frame.source.clone(),
+        panel: readings(panel, &frame.state, text_content),
+        steps: frame.steps.clone(),
         screenshot,
         overlay,
         console,
@@ -526,28 +576,36 @@ pub fn capture(request: &PreviewCaptureRequest) -> GoofResult<PreviewCapture> {
     std::fs::create_dir_all(&root).map_err(|error| {
         GoofError::new("io_error", format!("creating the preview root: {error}"))
     })?;
-    let controls = json!({});
-    let mut reports = Vec::with_capacity(request.states.len());
-    let mut ok = !request.states.is_empty();
-    for (index, state) in request.states.iter().enumerate() {
-        let mut report = capture_state(&browser, &root, index, &bundle, &state.state, &controls)?;
-        report.label = state.label.clone();
-        report.source = state.source.clone();
-        if report.screenshot.is_none() || !report.errors.is_empty() {
-            ok = false;
-        }
-        reports.push(report);
-    }
+    let result = request
+        .states
+        .iter()
+        .enumerate()
+        .map(|(index, state)| {
+            capture_state(
+                &browser,
+                &root,
+                index,
+                &bundle,
+                state,
+                request.panel.as_ref(),
+            )
+        })
+        .collect::<GoofResult<Vec<_>>>();
     let _ = std::fs::remove_dir_all(&root);
+    let reports = result?;
+    let ok = !reports.is_empty()
+        && reports
+            .iter()
+            .all(|report| report.screenshot.is_some() && report.errors.is_empty());
     if !request.states.is_empty() && !ok {
         tracing::warn!(
             candidate = %request.candidate_id,
             "the preview captured errors; the candidate cannot be accepted"
         );
     }
-    let _ = Duration::from_millis(0);
     Ok(PreviewCapture {
         ok,
         states: reports,
+        omitted_steps: request.omitted_steps,
     })
 }

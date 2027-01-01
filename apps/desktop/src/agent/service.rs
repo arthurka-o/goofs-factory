@@ -123,9 +123,69 @@ struct CodeModeRecord {
     created_at: i64,
 }
 
+// Only a scoped draft's deterministic failures are reusable. Delivery always runs its own verifier.
+struct FailedCheck {
+    tree: String,
+    report: Value,
+    repeats: u32,
+}
+
+impl FailedCheck {
+    fn new(tree: String, outcome: &ToolOutcome) -> Option<Self> {
+        let value = outcome.value.as_ref()?;
+        let checks = &value["checks"];
+        if !outcome.ok || value["ok"] != false || checks["sidecar"] != "ok" {
+            return None;
+        }
+        let diagnostic = ["validate", "typecheck", "lint"].iter().find_map(|name| {
+            let check = &checks[*name];
+            (check["ok"] == false)
+                .then(|| json!({"check":name,"diagnostic":check["diagnostics"].get(0)}))
+        });
+        let test = value["tests"].as_array().and_then(|tests| {
+            tests
+                .iter()
+                .find(|test| test["status"] == "failed" && value["testHost"] == "ok")
+        });
+        let initial = value["errors"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .any(|e| {
+                e.starts_with("state_schema_type at ")
+                    || e.starts_with("initial_state_not_static:")
+                    || e.starts_with("invalid_initial_state at ")
+            });
+        if !initial && diagnostic.is_none() && test.is_none() {
+            return None;
+        }
+        let report = json!({
+            "ok":false,"status":value["status"],"goofId":value["goofId"],"candidateId":value["candidateId"],
+            "diagnostic":diagnostic,"failedScenario":test,"errors":value["errors"].as_array().into_iter().flatten().take(2).collect::<Vec<_>>(),
+            "next":"The source is unchanged. Fix this failure before checking again. Another unchanged check stops the build.",
+        });
+        Some(Self {
+            tree,
+            report,
+            repeats: 0,
+        })
+    }
+
+    fn reuse(&mut self, tree: &str) -> Option<ToolOutcome> {
+        if self.tree != tree {
+            return None;
+        }
+        self.repeats += 1;
+        self.report["reused"] = json!(self.repeats);
+        Some(ToolOutcome::ok(self.report.clone()))
+    }
+}
+
 /// The in-memory state of the sessions.
 #[derive(Default)]
 struct AgentState {
+    failed_check: Option<FailedCheck>,
     cancelled: HashMap<String, bool>,
     steers: HashMap<String, String>,
     codemodes: HashMap<String, Arc<CodeModeContext>>,
@@ -999,6 +1059,8 @@ impl AgentService {
                     }
                 }
             }
+            // Close every native tool/result pair before stopping a stalled batch.
+            self.stop_if_stalled()?;
             let mut tools_enabled = true;
             let mut call_prompt = prompt.clone();
             if let Some(limits) = self.inner.limits.clone() {
@@ -1063,6 +1125,7 @@ impl AgentService {
                 "toolsCount": meta.tools_count,
                 "toolsEnabled": tools_enabled,
                 "turnElapsedMs": turn_started.elapsed().as_millis() as u64,
+                "estimated": response.estimated,
                 "inputTokens": response.input_tokens,
                 "outputTokens": response.output_tokens,
                 "durationMs": model_started.elapsed().as_millis() as u64,
@@ -1306,6 +1369,7 @@ impl AgentService {
                     })
                     .sum::<usize>();
             response.output_tokens = (estimate as u64).div_ceil(4);
+            response.estimated |= response.output_tokens > 0;
         }
         Ok((
             response,
@@ -1430,7 +1494,9 @@ impl AgentService {
             return None;
         }
         let paths: Vec<&str> = match tool {
-            WorkspaceTool::WriteFile { path, .. } | WorkspaceTool::Delete { path } => {
+            WorkspaceTool::WriteFile { path, .. }
+            | WorkspaceTool::EditFile { path, .. }
+            | WorkspaceTool::Delete { path } => {
                 vec![path.as_str()]
             }
             WorkspaceTool::Move { from, to } => vec![from.as_str(), to.as_str()],
@@ -1594,7 +1660,60 @@ impl AgentService {
             model: self.inner.model.as_ref(),
             scope: self.inner.scope.as_ref(),
         };
+        if matches!(tool, WorkspaceTool::Finish { .. }) {
+            self.stop_if_stalled()?;
+        }
+        if context.scope.is_some()
+            && matches!(
+                tool,
+                WorkspaceTool::ValidateGoof { .. } | WorkspaceTool::TestGoof { .. }
+            )
+        {
+            let tree = self.check_tree()?;
+            if let Some(reply) = self
+                .lock()
+                .failed_check
+                .as_mut()
+                .and_then(|memo| memo.reuse(&tree))
+            {
+                return Ok(reply);
+            }
+            self.lock().failed_check = None;
+            let outcome = self.inner.tools.execute(tool, &context)?;
+            if let Some(memo) = FailedCheck::new(tree, &outcome)
+                && self.check_tree()? == memo.tree
+            {
+                self.lock().failed_check = Some(memo);
+            }
+            return Ok(outcome);
+        }
         self.inner.tools.execute(tool, &context)
+    }
+
+    fn check_tree(&self) -> AgentResult<String> {
+        let (tree, _) = crate::goofs::fsutil::tree_sha256_of(
+            self.inner.tools.root(),
+            crate::goofs::manifest::tree_skip(),
+        )?;
+        Ok(tree)
+    }
+
+    fn stop_if_stalled(&self) -> AgentResult<()> {
+        let stalled = self
+            .lock()
+            .failed_check
+            .as_ref()
+            .filter(|memo| memo.repeats >= 2)
+            .map(|memo| memo.tree.clone());
+        if let Some(tree) = stalled
+            && self.check_tree()? == tree
+        {
+            return Err(AgentError::new(
+                "stuck",
+                "The builder checked the same failing files three times without a change. The draft is saved.",
+            ));
+        }
+        Ok(())
     }
 
     // ----- the decisions --------------------------------------------------
@@ -2680,7 +2799,7 @@ fn tool_trace(
     let checks = value
         .and_then(|value| value.get("checks"))
         .unwrap_or(&Value::Null);
-    json!({
+    let mut trace = json!({
         "tool": tool.action(),
         "resource": tool.resource(),
         "inputBytes": serde_json::to_string(tool).map(|text| text.len()).unwrap_or(0),
@@ -2690,6 +2809,7 @@ fn tool_trace(
         "status": status,
         "durationMs": duration_ms,
         "resultBytes": result_bytes,
+        "reused": value.and_then(|v|v.get("reused")).and_then(Value::as_u64),
         "errors": errors,
         "errorCount": errors.len(),
         "contentChars": value.and_then(|value| value.get("content")).and_then(Value::as_str).map(|text| text.chars().count()),
@@ -2704,7 +2824,18 @@ fn tool_trace(
         "lintOk": checks.get("lint").and_then(|value| value.get("ok")).and_then(Value::as_bool),
         "previewStatus": value.and_then(|value| value.get("preview")).and_then(|preview| preview.get("status")),
         "previewOk": value.and_then(|value| value.get("preview")).and_then(|preview| preview.get("ok")),
-    })
+    });
+    if let WorkspaceTool::EditFile {
+        path,
+        old_string,
+        new_string,
+    } = tool
+    {
+        trace["editDigest"] = json!(crate::contract::fingerprint_bytes(
+            json!([path, old_string, new_string]).to_string().as_bytes()
+        ));
+    }
+    trace
 }
 
 fn model_history(messages: &[SessionMessage]) -> AgentResult<Vec<AgentModelTurn>> {

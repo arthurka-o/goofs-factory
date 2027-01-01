@@ -1,5 +1,7 @@
 //! Streamer panels: declarative `ui.*` trees, their capabilities and active contributions.
 
+pub(crate) mod bindings;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -436,7 +438,7 @@ pub fn validate_panel_tree(tree: &PanelTree) -> GoofResult<PanelDerived> {
                 actions.insert(action.clone());
             }
         }
-        if let Some(action) = implicit_action_for(node) {
+        if let Some(action) = bindings::node_action(node) {
             check_path(&action, "action.")?;
             actions.insert(action);
         }
@@ -600,40 +602,6 @@ impl PanelStore {
         }
         Ok(previous)
     }
-}
-
-fn implicit_action_for(node: &goofs_protocol::PanelUiNode) -> Option<String> {
-    if !matches!(
-        node.kind,
-        PanelNodeKind::UiToggle
-            | PanelNodeKind::UiSlider
-            | PanelNodeKind::UiSelect
-            | PanelNodeKind::UiInput
-    ) {
-        return None;
-    }
-    if node.props.contains_key("action")
-        || node
-            .binding
-            .as_ref()
-            .and_then(|binding| binding.action_id.as_ref())
-            .is_some()
-    {
-        return None;
-    }
-    let bind = match node.props.get("bind") {
-        Some(PanelPropValue::PanelPropValueMember3(binding)) => Some(binding.bind.as_str()),
-        _ => node
-            .binding
-            .as_ref()
-            .and_then(|binding| binding.state_path.as_deref()),
-    };
-    let control = bind
-        .and_then(|path| path.strip_prefix("state."))
-        .and_then(|rest| rest.rsplit('.').next())
-        .filter(|name| !name.is_empty())
-        .unwrap_or(node.id.as_str());
-    Some(format!("action.{control}"))
 }
 
 /// Writes the compiled panel tree into a workspace goof or removes a stale generated file.

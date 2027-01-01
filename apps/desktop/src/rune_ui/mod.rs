@@ -734,22 +734,8 @@ impl Ui {
         });
     }
 
-    /// Sends a reply in a brainstorm or plain-language feedback about a contract.
-    pub fn creation_feedback(&mut self, job_id: &str) {
-        let key = format!("creation.feedback.{job_id}");
-        let message = self.input_text(&key).trim().to_string();
-        if message.is_empty() || !self.begin_action(format!("creation-feedback:{job_id}")) {
-            return;
-        }
-        self.inputs.remove(&key);
-        self.send(Command::CreationFeedback {
-            job_id: job_id.to_string(),
-            message,
-        });
-    }
-
     /// Approves the contract of one creation or revision job.
-    pub fn creation_approve(&mut self, job_id: &str) {
+    pub fn creation_approve(&mut self, job_id: &str, updated_at: i64) {
         if !screens::workbench::can_approve(self, job_id) {
             return;
         }
@@ -757,16 +743,18 @@ impl Ui {
             format!("creation-approve:{job_id}"),
             Command::CreationApprove {
                 job_id: job_id.to_string(),
+                updated_at,
             },
         );
     }
 
     /// Chooses the narrower request of a blocked job.
-    pub fn creation_narrow(&mut self, job_id: &str) {
+    pub fn creation_narrow(&mut self, job_id: &str, updated_at: i64) {
         self.dispatch(
             format!("creation-narrow:{job_id}"),
             Command::CreationNarrow {
                 job_id: job_id.to_string(),
+                updated_at,
             },
         );
     }
@@ -1058,6 +1046,15 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                 let key = Ui::change_key(&id);
                 if state.input(&key).text.trim() == message {
                     state.inputs.remove(&key);
+                    changed = true;
+                }
+            }
+            Event::ReviewedPlanKept(id, updated_at) => {
+                if state
+                    .creation_job(&id)
+                    .is_some_and(|row| row.updated_at == updated_at)
+                {
+                    state.inputs.remove(&screens::workbench::feedback_key(&id));
                     changed = true;
                 }
             }

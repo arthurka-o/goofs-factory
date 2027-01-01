@@ -142,7 +142,7 @@ export async function runCreate(options = {}) {
       if (stages[stages.length - 1] !== current.stage) stages.push(current.stage);
       if (current.stage === "awaiting_contract" && !approved) {
         if (!autoApprove) break;
-        const approvedJob = await desktop.rpc("creation.approve", { jobId: job.id });
+        const approvedJob = await desktop.rpc("creation.approve", { jobId: job.id, ifUpdatedAt: current.updatedAt });
         approved = true;
         if (stages[stages.length - 1] !== approvedJob.stage) stages.push(approvedJob.stage);
         continue;

@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { resolveCreationJobId } from "./creation.mjs";
 import { defaultProfileDir } from "./desktop.mjs";
+import { addUsage, benchmarkRates, finishUsage, tokenCost, usageTotals } from "./usage.mjs";
 import { redactText } from "./redact.mjs";
 
 const CORRELATION_FIELDS = ["jobId", "sessionId", "candidateId", "requestId", "logRef"];
@@ -149,54 +150,35 @@ function collectSource(kind, dir, days) {
   return source;
 }
 
-const CACHE_EVENTS = new Set(["gateway.response", "model.response"]);
+const CACHE_EVENTS = new Set([
+  "model.request", "model.response", "model.error",
+  "gateway.request", "gateway.response", "gateway.error",
+]);
 
-function cacheReport(record) {
-  if (typeof record.cacheInvalid === "string") return record;
-  if (typeof record.cachedInputTokens === "number") return record;
-  return null;
+function usageRow(group) {
+  const replies = group.filter(r => r.event.endsWith(".response"));
+  const reports = replies.filter(r => r.cacheInvalid != null || r.cachedInputTokens != null);
+  const latest = rows => rows.findLast(row => row.event === "gateway.response") ?? rows.at(-1);
+  const row = latest(reports) ?? latest(replies) ?? group.at(-1);
+  if (row.outputTokens != null) return row;
+  const match = replies.findLast(r => r.inputTokens === row.inputTokens && r.outputTokens != null);
+  return match ? { ...row, outputTokens: match.outputTokens, estimated: row.estimated || match.estimated } : row;
 }
 
-function cacheState(row) {
-  if (typeof row.cacheInvalid === "string") return { invalid: row.cacheInvalid };
-  if (!Number.isSafeInteger(row.inputTokens)) return { invalid: "non_integer" };
-  if (row.inputTokens < 0) return { invalid: "negative" };
-  if (!Number.isSafeInteger(row.cachedInputTokens)) return { invalid: "non_integer" };
-  if (row.cachedInputTokens < 0) return { invalid: "negative" };
-  if (row.cachedInputTokens > row.inputTokens) return { invalid: "above_prompt" };
-  return { cached: row.cachedInputTokens };
-}
-
-function summarize(groups) {
-  const summary = {
-    calls: groups.length,
-    reportedCalls: 0,
-    invalidCalls: 0,
-    unknownCalls: 0,
-    promptInputTokens: 0,
-    cachedInputTokens: 0,
-    hitRate: null,
-    reportingCoverage: null,
+function summarize(groups, rates) {
+  const totals = usageTotals();
+  for (const group of groups) addUsage(totals, usageRow(group));
+  finishUsage(totals);
+  return {
+    calls: totals.calls, reportedCalls: totals.cacheReportedCalls,
+    invalidCalls: totals.cacheInvalidCalls, unknownCalls: totals.cacheUnknownCalls,
+    promptInputTokens: totals.cachePromptInputTokens, cachedInputTokens: totals.cachedInputTokens,
+    knownFreshInputTokens: totals.knownFreshInputTokens, unknownCacheInputTokens: totals.unknownCacheInputTokens,
+    inputTokens: totals.inputTokens, outputTokens: totals.outputTokens, totalTokens: totals.totalTokens,
+    missingUsageCalls: totals.missingUsageCalls, estimatedUsageCalls: totals.estimatedUsageCalls,
+    hitRate: totals.cacheHitRate, reportingCoverage: totals.cacheReportingCoverage,
+    ...tokenCost(totals, rates),
   };
-  for (const group of groups) {
-    const reports = group.filter(cacheReport);
-    const reported = reports.findLast((entry) => entry.route !== undefined) ?? reports.at(-1);
-    if (!reported) {
-      summary.unknownCalls += 1;
-      continue;
-    }
-    summary.reportedCalls += 1;
-    const state = cacheState(reported);
-    if (state.invalid !== undefined) {
-      summary.invalidCalls += 1;
-      continue;
-    }
-    summary.promptInputTokens += reported.inputTokens;
-    summary.cachedInputTokens += state.cached;
-  }
-  summary.hitRate = summary.promptInputTokens > 0 ? summary.cachedInputTokens / summary.promptInputTokens : null;
-  summary.reportingCoverage = summary.calls > 0 ? summary.reportedCalls / summary.calls : null;
-  return summary;
 }
 
 // Stage comes from the desktop row, the model from the gateway row.
@@ -210,7 +192,7 @@ function groupMeta(group) {
   };
 }
 
-function aggregate(groups, field) {
+function aggregate(groups, field, rates) {
   const buckets = new Map();
   for (const group of groups) {
     const key = groupMeta(group)[field];
@@ -220,34 +202,42 @@ function aggregate(groups, field) {
   }
   return [...buckets.entries()]
     .sort(([left], [right]) => left.localeCompare(right))
-    .map(([key, list]) => ({ [field]: key, ...summarize(list) }));
+    .map(([key, list]) => ({ [field]: key, ...summarize(list, rates) }));
 }
 
 // One call per request: replays are skipped and repeated rows collapse to the last reported one.
-function cacheSummary(events) {
+function cacheSummary(events, rates) {
   const groups = new Map();
   let replayedRows = 0;
+  const replays = new Set();
   for (const record of events) {
     if (!CACHE_EVENTS.has(record.event)) continue;
-    if (typeof record.inputTokens !== "number") continue;
-    if (record.replayed === true) {
-      replayedRows += 1;
-      continue;
-    }
+    if (record.event.startsWith("gateway.") && record.operation !== "llm.complete" &&
+      (record.operation != null || (record.inputTokens == null && record.outputTokens == null))) continue;
     const key = record.requestId !== undefined ? "request:" + record.requestId
       : record.logRef !== undefined ? "log:" + record.logRef
       : "event:" + groups.size;
+    if (record.replayed === true) {
+      replays.add(key);
+      replayedRows += 1;
+      continue;
+    }
     const group = groups.get(key) ?? [];
     group.push(record);
     groups.set(key, group);
   }
+  // With only a replay at the gateway the matching desktop reply is not a new charge.
+  for (const key of replays) {
+    if (!groups.get(key)?.some(r => r.event === "gateway.response")) groups.delete(key);
+  }
   const list = [...groups.values()];
   return {
-    ...summarize(list),
+    usdPerMillion: rates,
+    ...summarize(list, rates),
     replayedRows,
     collapsedRows: list.reduce((total, group) => total + group.length - 1, 0),
-    byModel: aggregate(list, "model"),
-    byStage: aggregate(list, "stage"),
+    byModel: aggregate(list, "model", rates),
+    byStage: aggregate(list, "stage", rates),
   };
 }
 
@@ -312,7 +302,7 @@ export function runDiagnostics(positionals, options = {}) {
       logRefs: [...known.logRef].sort(),
     },
     invalidLines: sources.reduce((total, source) => total + source.invalidLines, 0),
-    cache: cacheSummary(events),
+    cache: cacheSummary(events, benchmarkRates(options)),
     events,
   };
   return { report, ok: true };

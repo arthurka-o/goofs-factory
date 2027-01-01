@@ -54,20 +54,39 @@ async function evidence(desktop, jobId, { check, out, report }) {
     calls[0].at_ms === 10400, 10400, calls[0]?.at_ms);
   const frames = candidate.preview?.states ?? [];
   const clean = frames.every(f => f.overlay?.totalPixels > 0 && !f.overlay.debugUi && !f.errors.length);
+  const links = frames.flatMap(frame => (frame.steps ?? []).filter(link => link.scenario === "item-1")
+    .map(link => [link.step, { frame, link }]));
+  const steps = new Map(links);
+  const at = step => steps.get(step)?.frame;
+  const reading = step => at(step)?.panel?.find(r => r.path === "state.remaining");
+  report.omittedSteps = candidate.preview?.omittedSteps;
   check("overlay.idle", clean && frames[0]?.label === "initial" && frames[0].overlay.visiblePixels === 0 &&
-    frames.find(f => f.label === "item-1:step4")?.overlay.visiblePixels === 0,
-    0, frames[0]?.overlay?.visiblePixels);
-  const countdown = [7, 8, 9, 10, 11].map(step => frames.find(f => f.label === "item-1:step" + step));
+    at(4)?.overlay.visiblePixels === 0, 0, frames[0]?.overlay?.visiblePixels);
+  const countdown = [7, 8, 9, 10, 11].map(at);
+  const linked = [7, 8, 9, 10, 11, 12].every((step, index) => {
+    const link = steps.get(step)?.link;
+    const time = index === 5 ? 10399 : 5400 + index * 1000;
+    return link?.atMs === time && link.input === (step === 7 ? "chat" : "clock") &&
+      reading(step)?.resolved && reading(step).viewerMatch === true;
+  });
+  const end = steps.get(13)?.link;
+  check("overlay.linked", linked && at(11) === at(12) && links.length === steps.size &&
+    steps.size + report.omittedSteps === 18 && report.omittedSteps === Number(!at(16)) &&
+    steps.get(4)?.link.input === "control.set_live_mode" && end?.atMs === 10400 && end.calls === 1 &&
+    reading(13)?.resolved && reading(13).viewerMatch === false);
   const distinct = new Set(countdown.filter(f => f?.overlay.visiblePixels > 0).map(f => f.screenshot)).size;
   check("overlay.celebration", distinct === 5, 5, distinct);
-  check("overlay.cleared", frames.find(f => f.label === "item-1:step13")?.overlay.visiblePixels === 0);
+  check("overlay.cleared", at(13)?.overlay.visiblePixels === 0);
   report.frames = frames.map((frame, i) => {
     const file = `overlay-${i}.png`;
     if (!frame.screenshot?.startsWith("data:image/png;base64,")) throw new Error("missing PNG");
     const png = Buffer.from(frame.screenshot.split(",")[1], "base64");
     if (png.toString("ascii", 1, 4) !== "PNG") throw new Error("invalid PNG");
     writeFileSync(join(out, file), png, { flag: "wx", mode: 0o600 });
-    return { file, checkpoint: frame.label, visiblePixels: frame.overlay.visiblePixels, source: "verifier" };
+    return {
+      file, checkpoint: frame.label, visiblePixels: frame.overlay.visiblePixels, source: "verifier",
+      steps: frame.steps ?? [], panel: frame.panel ?? [],
+    };
   });
 }
 
@@ -75,7 +94,7 @@ export const phraseRevision = {
   id: "phrase-revision",
   inputs: { fixture, invalid, failedScripts },
   required: [...studioChecks, "delivery.coverage", "simulation.deadline", "overlay.idle", "overlay.celebration",
-    "overlay.cleared", ...runtimeChecks, "obs.one_shot", "invalid.control", "failed.review", "failed.restart", "manual.review"],
+    "overlay.cleared", "overlay.linked", ...runtimeChecks, "obs.one_shot", "invalid.control", "failed.review", "failed.restart", "manual.review"],
   async run(context) {
     const { session, check, report } = context;
     await session("studio", fixture, async desktop => {

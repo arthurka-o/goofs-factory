@@ -629,7 +629,6 @@ impl Rehearsal {
         self.start_runner(seed)?;
         self.bus
             .reset_preview_scenes(&self.view.id, &self.view.state, &self.view.controls);
-        self.present_startup();
         Ok(())
     }
 
@@ -831,6 +830,7 @@ impl Rehearsal {
         match action {
             Action::Reset => {
                 self.reset(1)?;
+                self.present_startup();
                 self.status("Rehearsal reset");
                 return Ok(());
             }
@@ -851,6 +851,7 @@ impl Rehearsal {
                     .ok_or_else(|| error("Choose a scenario."))?
                     .seed
                     .unwrap_or(1);
+                // Step one also accounts for requests made at startup.
                 self.reset(seed)?;
                 self.view.take = Some(i);
                 self.cursor = Some((i, 0));
@@ -956,7 +957,8 @@ impl Rehearsal {
             Action::Advance => (None, 1000, "Advanced one second".into()),
             _ => return Err(error("Unknown rehearsal action.")),
         };
-        self.drive(event, self.view.clock + delta, &label, line)
+        self.drive(event, self.view.clock + delta, &label, line, None)
+            .map(|_| ())
     }
 
     fn step(&mut self) -> GoofResult<()> {
@@ -991,21 +993,29 @@ impl Rehearsal {
             .as_ref()
             .and_then(|event| Line::from_event(event, &self.view))
             .unwrap_or_else(|| Line::new(ActivityKind::Event, "Scenario", label.clone()));
-        self.drive(event, clock, &label.english(), &mut line)?;
+        let speech_ok = self.drive(
+            event,
+            clock,
+            &label.english(),
+            &mut line,
+            step.expect_speech.as_deref(),
+        )?;
         let state = self.runner.state();
         let failed = step
             .expect
             .iter()
-            .find(|e| sim::check_expectation(&state, e).is_some());
+            .find(|e| sim::check_expectation(&state, e).is_some())
+            .map(|e| e.path.as_str())
+            .or_else(|| (!speech_ok).then_some("tts.speak"));
         self.view.next = failed.is_none() && index + 1 < count;
         self.cursor = self.view.next.then_some((i, index + 1));
         if !self.view.next {
             self.view.playing = false;
         }
-        let feedback = if let Some(expect) = failed {
+        let feedback = if let Some(path) = failed {
             FeedText::Message(
                 "{label} · Check failed: {}",
-                vec![label.clone(), expect.path.clone().into()],
+                vec![label.clone(), path.to_owned().into()],
             )
         } else if !self.view.next {
             FeedText::Message("{}{}", vec![label.clone(), " · Complete".into()])
@@ -1030,17 +1040,16 @@ impl Rehearsal {
         clock: i64,
         label: &str,
         line: &mut Line,
-    ) -> GoofResult<()> {
+        expect_speech: Option<&[String]>,
+    ) -> GoofResult<bool> {
         if self.inputs >= 500 {
             return Err(error("Rehearsal limit reached. Reset to continue."));
         }
         self.inputs += 1;
         let idle = event.is_none();
         let initial = idle.then(|| self.runner.state());
-        let mut failures = vec![];
-        if !sim::advance_clock(&mut self.runner, clock, self.inputs, &mut failures) {
-            return Err(error("The rehearsal timer failed. Reset to try again."));
-        }
+        sim::advance_clock(&mut self.runner, clock, self.inputs)
+            .map_err(|_| error("The rehearsal timer failed. Reset to try again."))?;
         self.view.clock = clock;
         let before = initial.unwrap_or_else(|| self.runner.state());
         let errors = self.runner.task_errors();
@@ -1135,7 +1144,8 @@ impl Rehearsal {
             line.fail(reason);
         }
         self.record(line.clone());
-        Ok(())
+        Ok(expect_speech
+            .is_none_or(|expected| sim::speech_matches(expected, earlier.iter().chain(&calls))))
     }
 
     fn present_startup(&self) {

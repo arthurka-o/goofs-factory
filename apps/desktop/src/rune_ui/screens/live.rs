@@ -180,6 +180,27 @@ impl<'a> Requirements<'a> {
     }
 }
 
+pub(super) fn permission_detail(action: &str) -> Option<&'static str> {
+    Some(match action {
+        "twitch.chat.read" => tr("Read chat."),
+        "twitch.events.read" => tr("Read Twitch events."),
+        "chat.send" | "twitch.chat.send" => tr("Send chat messages."),
+        "audio.play" => tr("Play audio."),
+        "tts.speak" => tr("Speak aloud."),
+        "llm.complete" => tr("Ask the AI model."),
+        "twitch.stream.read" => tr("Read Twitch stream details."),
+        "twitch.poll.manage" => tr("Manage Twitch polls."),
+        "twitch.prediction.manage" => tr("Manage Twitch predictions."),
+        "twitch.points.manage" => tr("Manage Channel Points rewards."),
+        "obs.state.read" => tr("Read the OBS status."),
+        "obs.scene.switch" => tr("Switch OBS scenes."),
+        "obs.input.write" => tr("Change OBS sources."),
+        "obs.filter.write" => tr("Change OBS filters."),
+        "obs.stream.stop" => tr("Stop the broadcast when armed."),
+        _ => return None,
+    })
+}
+
 fn permission_summary(
     actions: impl ExactSizeIterator<Item = Option<String>>,
     live: bool,
@@ -190,17 +211,13 @@ fn permission_summary(
     }
     let mut list = Vec::new();
     for action in actions {
-        let name = match action.as_deref().unwrap_or_default() {
-            "twitch.chat.read" => tr("Read chat."),
-            "twitch.events.read" => tr("Read Twitch events."),
-            "chat.send" | "twitch.chat.send" => tr("Send chat messages."),
-            "audio.play" => tr("Play audio."),
-            "tts.speak" => tr("Speak aloud."),
-            "llm.complete" => tr("Ask the AI model."),
-            "obs.stream.stop" => tr("Stop the broadcast when armed."),
-            // The runner adds these local grants to every goof. Keep them in the detailed list.
-            "state.read" | "state.write" | "controls.update" if live => continue,
-            _ => return message("Review the access rules for this goof ({}).", &[&count]),
+        let action = action.as_deref().unwrap_or_default();
+        // The runner adds these local grants to every goof. Keep them in the detailed list.
+        if live && matches!(action, "state.read" | "state.write" | "controls.update") {
+            continue;
+        }
+        let Some(name) = permission_detail(action) else {
+            return message("Review the access rules for this goof ({}).", &[&count]);
         };
         if !list.contains(&name) {
             list.push(name);

@@ -42,6 +42,8 @@ pub struct AgentModelResponse {
     /// The output tokens the vendor reported or the broker estimated.
     #[serde(default)]
     pub output_tokens: u64,
+    #[serde(default)]
+    pub estimated: bool,
     /// The vendor model name, when the broker knows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -220,6 +222,21 @@ impl AgentModelBroker for ScriptedAgentModelBroker {
                 ),
             ));
         };
+        for (key, include) in [("expectSystem", true), ("excludeSystem", false)] {
+            let system = request.system.as_deref().unwrap_or_default();
+            if entry[key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|part| part.as_str())
+                .any(|part| system.contains(part) != include)
+            {
+                return Err(AgentError::new(
+                    "script_mismatch",
+                    format!("unexpected builder context: {key}"),
+                ));
+            }
+        }
         if let Some(expected) = entry.get("expectTools")
             && *expected != serde_json::json!(request.tools)
         {

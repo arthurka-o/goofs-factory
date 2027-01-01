@@ -13,6 +13,8 @@ use crate::integrations::usage::UsageLedger;
 
 pub(crate) const VIEW_GUIDE: &str = include_str!("../../../packages/harness/prompts/view.md");
 
+pub(crate) const PANEL_GUIDE: &str = include_str!("../../../packages/harness/prompts/panel.md");
+
 const PROMPT_FILES: &[(&str, &str)] = &[
     (
         "surface.md",
@@ -31,10 +33,7 @@ const PROMPT_FILES: &[(&str, &str)] = &[
         include_str!("../../../packages/harness/prompts/logic.md"),
     ),
     ("view.md", VIEW_GUIDE),
-    (
-        "panel.md",
-        include_str!("../../../packages/harness/prompts/panel.md"),
-    ),
+    ("panel.md", PANEL_GUIDE),
 ];
 
 /// The agent broker: asks the configured LLM for an agent turn.
@@ -189,6 +188,7 @@ impl AgentModelBroker for DesktopAgentModelBroker {
             .or_else(|| usage.get("outputUnits"))
             .and_then(Value::as_u64)
             .unwrap_or(0);
+        parsed.estimated = response["estimated"] == true;
         parsed.input_tokens = input_tokens;
         parsed.output_tokens = output_tokens;
         parsed.cached_input_tokens = response.get("cachedInputTokens").and_then(Value::as_u64);
@@ -245,7 +245,12 @@ fn parse_native_tool_calls(
                     "invalid or duplicate tool call ID",
                 ));
             }
-            if !allowed.contains(&call.name) {
+            // Some providers abbreviate edit_file. Authorize the canonical tool; history retains the original call.
+            let name = match call.name.as_str() {
+                "edit" => "edit_file",
+                name => name,
+            };
+            if !allowed.iter().any(|allowed| allowed == name) {
                 return Err(AgentError::new(
                     "tool_unavailable",
                     "the model requested a tool outside this session",
@@ -254,7 +259,7 @@ fn parse_native_tool_calls(
             let mut args = call.arguments.as_object().cloned().ok_or_else(|| {
                 AgentError::new("model_output", "expected tool arguments to be an object")
             })?;
-            if args.insert("tool".into(), json!(call.name)).is_some() {
+            if args.insert("tool".into(), json!(name)).is_some() {
                 return Err(AgentError::new("model_output", "unexpected tool argument"));
             }
             let tool: WorkspaceTool = serde_json::from_value(Value::Object(args))

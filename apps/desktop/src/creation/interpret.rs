@@ -53,7 +53,7 @@ pub struct InterpretAnswer {
         skip_serializing_if = "Vec::is_empty"
     )]
     #[schemars(skip)]
-    pub choices: Vec<String>,
+    pub choices: Vec<Choice>,
     /// Short goof name for contract.
     #[serde(default)]
     pub name: String,
@@ -84,7 +84,7 @@ pub struct InterpretAnswer {
 pub enum InterpretOutcome {
     Brainstorm {
         reply: String,
-        choices: Vec<String>,
+        choices: Vec<Choice>,
         name: Option<String>,
         summary: Vec<String>,
         viewer_overlay: Option<bool>,
@@ -148,7 +148,7 @@ pub struct RevisionAnswer {
         skip_serializing_if = "Vec::is_empty"
     )]
     #[schemars(skip)]
-    pub choices: Vec<String>,
+    pub choices: Vec<Choice>,
     /// Why narrow or blocked.
     #[serde(default)]
     pub reason: String,
@@ -181,28 +181,45 @@ pub struct RevisionAnswer {
 
 const MAX_CHOICES: usize = 4;
 const MAX_CHOICE_CHARS: usize = 80;
+const MAX_CHOICE_DETAIL: usize = 160;
 
-// An unusable list still leaves a question the streamer can answer in their own words.
-fn deserialize_choices<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Choice {
+    pub label: String,
+    pub description: String,
+}
+
+fn short_text(value: &serde_json::Value, max: usize) -> Option<&str> {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.chars().count() <= max && !s.chars().any(char::is_control))
+}
+
+// Accept earlier plain labels and discard malformed options without losing a valid question.
+fn deserialize_choices<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Choice>, D::Error> {
     let raw = serde_json::Value::deserialize(d)?;
-    let mut choices = Vec::new();
-    if let Some(items) = raw.as_array() {
-        for text in items
-            .iter()
-            .take(MAX_CHOICES)
-            .filter_map(serde_json::Value::as_str)
-        {
-            let text = text.trim();
-            if !text.is_empty()
-                && text.chars().count() <= MAX_CHOICE_CHARS
-                && !text.chars().any(char::is_control)
-                && !choices.contains(&text)
-            {
-                choices.push(text);
-            }
+    let mut choices = Vec::<Choice>::new();
+    for item in raw.as_array().into_iter().flatten().take(MAX_CHOICES) {
+        let (label, description) = if let Some(label) = short_text(item, MAX_CHOICE_CHARS) {
+            (label, "")
+        } else if let (Some(label), Some(detail)) = (
+            short_text(&item["label"], MAX_CHOICE_CHARS),
+            short_text(&item["description"], MAX_CHOICE_DETAIL),
+        ) {
+            (label, detail)
+        } else {
+            continue;
+        };
+        if !choices.iter().any(|c| c.label == label) {
+            choices.push(Choice {
+                label: label.to_owned(),
+                description: description.to_owned(),
+            });
         }
     }
-    Ok(choices.into_iter().map(str::to_owned).collect())
+    Ok(choices)
 }
 
 fn deserialize_removals<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
@@ -324,7 +341,13 @@ pub fn answer_schema(kind: AnswerKind) -> serde_json::Value {
     if matches!(kind, AnswerKind::Create | AnswerKind::Review) {
         schema["properties"]["choices"] = serde_json::json!({
             "type": "array", "minItems": 2, "maxItems": MAX_CHOICES, "uniqueItems": true,
-            "items": {"type": "string", "minLength": 1, "maxLength": MAX_CHOICE_CHARS}
+            "items": {
+                "type": "object", "required": ["label", "description"], "additionalProperties": false,
+                "properties": {
+                    "label": {"type": "string", "minLength": 1, "maxLength": MAX_CHOICE_CHARS},
+                    "description": {"type": "string", "minLength": 1, "maxLength": MAX_CHOICE_DETAIL}
+                }
+            }
         });
     }
     schema["properties"]["outcome"]["enum"] = serde_json::json!(outcomes);
@@ -348,7 +371,7 @@ pub fn normalize(mut answer: InterpretAnswer) -> GoofResult<InterpretOutcome> {
     let name = clean_generated_name(Some(answer.name.as_str()));
     let viewer_overlay = answer.viewer_overlay;
     match outcome.as_str() {
-        "brainstorm" => {
+        "brainstorm" | "clarify" | "question" => {
             let reply = non_empty(
                 answer.reply.as_deref(),
                 "reply",

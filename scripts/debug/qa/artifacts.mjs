@@ -2,6 +2,7 @@
 // The profile root is the trusted anchor; every path below it is checked component by component.
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
@@ -156,13 +157,33 @@ function manifestOf(files) {
   }
 }
 
+// Rename updates only goof.json. Take its actual bytes from the archive and recheck the complete pinned tree.
+function renamedManifest(profile, goofId, expected, name, walk, safety) {
+  const dir = chain(profile, ["backups", "goofs", goofId]);
+  if (dir.symlink) return safety("symlink_rejected");
+  if (!dir.meta?.isDirectory() || !expected || !name) return;
+  const matches = readdirSync(dir.path).filter(n => /^\d+-[a-f0-9]{12}$/.test(n) && n.endsWith(expected.slice(0, 12)));
+  const prior = manifestOf(walk.files).manifest;
+  if (!prior || prior.name === name || !matches.length) return;
+  const next = chain(dir.path, [matches.sort().at(-1), "goof.json"]);
+  if (next.symlink) return safety("symlink_rejected");
+  if (!next.meta?.isFile()) return;
+  const target = walk.files.find(f => f.path === "goof.json");
+  const read = readBounded(next.path);
+  if (!read.ok || walk.total - target.size + read.size > MAX_TREE_BYTES) return;
+  const replacement = { path: target.path, bytes: read.bytes, size: read.size };
+  if (!isDeepStrictEqual(manifestOf([replacement]).manifest, { ...prior, name })) return;
+  walk.total += read.size - target.size;
+  Object.assign(target, replacement);
+}
+
 export function jobMode(request) {
   const entry = object(request) ?? {};
   if (entry.mode === "create" || entry.mode === "revise") return entry.mode;
   return entry.baseContract ? "revise" : "create";
 }
 
-export function inspectArtifacts({ profileDir: profile, job, request, result, contract, candidate: candidateRecord, workspace, goofContracts }) {
+export function inspectArtifacts({ profileDir: profile, job, request, result, contract, candidate: candidateRecord, workspace, goofContracts, baseCandidate }) {
   const reasons = new Set();
   const safety = new Set();
   const addReason = (code) => reasons.add(code);
@@ -246,13 +267,16 @@ export function inspectArtifacts({ profileDir: profile, job, request, result, co
   else if (baseExpected && profile && goofId) {
     baseEvidence.checked = true;
     // Only the default profile can point outside itself, and only at the desktop's configured workspace.
-    const live = profile === join(homedir(), ".local", "share", "goofs-factory");
+    const live = !baseCandidate && profile === join(homedir(), ".local", "share", "goofs-factory");
     const anchor = live ? resolve(process.env.GOOFS_WORKSPACE || join(homedir(), "Goofs")) : profile;
-    const parts = live ? ["goofs", goofId] : ["workspace", "goofs", goofId];
+    const parts = baseCandidate ? ["candidates", goofId, baseCandidate.id, "source"] :
+      live ? ["goofs", goofId] : ["workspace", "goofs", goofId];
     const target = join(anchor, ...parts);
-    baseEvidence.source = live ? "desktop_workspace" : "profile_workspace";
-    if (!workspace?.path) addReason("base_workspace_missing");
-    else if (workspace.path !== target) addReason("base_external");
+    baseEvidence.source = baseCandidate ? "accepted_candidate" : live ? "desktop_workspace" : "profile_workspace";
+    if (baseCandidate && (!CANDIDATE_ID.test(baseCandidate.id) || absolute(baseCandidate.source) !== target ||
+        absolute(baseCandidate.root) !== join(profile, "candidates", goofId, baseCandidate.id))) addSafety("base_candidate_path_mismatch");
+    else if (!workspace?.path) addReason("base_workspace_missing");
+    else if (!baseCandidate && workspace.path !== target) addReason("base_external");
     else {
       const located = chain(anchor, parts);
       if (located.symlink) addSafety("symlink_rejected");
@@ -261,6 +285,11 @@ export function inspectArtifacts({ profileDir: profile, job, request, result, co
         baseEvidence.available = true;
         const walk = walkTree(located.path, SKIP_FILES);
         applyIssues(walk.issues);
+        if (baseCandidate && treeDigest(walk.files) !== baseCandidate.original) addReason("base_changed");
+        else if (baseCandidate && baseCandidate.original !== baseEvidence.expectedTreeSha256 && !walk.issues.length) {
+          renamedManifest(profile, goofId, baseEvidence.expectedTreeSha256, baseContract?.name, walk, addSafety);
+          baseEvidence.renamed = true;
+        }
         const digest = treeDigest(walk.files);
         baseEvidence.treeSha256 = digest;
         baseEvidence.files = walk.files.length;

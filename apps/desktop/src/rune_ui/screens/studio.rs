@@ -461,12 +461,12 @@ pub(super) fn play_line(s: &Ui, p: &Pal, g: &GoofRow) -> Option<El> {
     )
 }
 
-pub(super) fn changes(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
+pub(super) fn changes(state: &Ui, pal: &Pal, goof: &GoofRow, layout: Layout) -> El {
     let mut body = col()
         .w_full()
         .min_w(0.)
         .gap(8.)
-        .child(change_card(state, pal, goof));
+        .child(change_card(state, pal, goof, layout));
     if let Some(card) = pending_change_card(state, pal, goof) {
         body = body.child(card);
     }
@@ -615,7 +615,7 @@ fn request_messages(mut out: El, pal: &Pal, job: &CreationRow) -> El {
     out
 }
 
-fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
+fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow, layout: Layout) -> El {
     let mut thread: Vec<_> = state
         .snapshot
         .creation
@@ -667,7 +667,7 @@ fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
                 );
             }
             JobStage::AwaitingContract => {
-                out = out.child(super::customize::contract_card(state, pal, job));
+                out = out.child(super::customize::contract_card(state, pal, job, layout));
             }
             JobStage::Blocked => {
                 out = out.child(super::customize::outcome_card(state, pal, job));

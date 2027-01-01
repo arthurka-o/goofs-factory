@@ -24,6 +24,7 @@ The Timer component displays its input. Schedule intermediate wakeups to refresh
 Keep pending actions in the running instance. On restart clear stale countdown displays and
 require fresh authorization for irreversible effects.
 
+Use edit_file with one unique match for a small fix; use write_file for new files or rewrites.
 Run validate_goof on the completed source. Fix reported failures and check the changed source.
 When the report says ok and the approved behaviour is implemented, call finish next.
 Summarize how to try the goof in the language of the approved behaviour.

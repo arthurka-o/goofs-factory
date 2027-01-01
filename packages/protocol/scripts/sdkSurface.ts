@@ -31,3 +31,24 @@ export function sdkSurface(sources: string[], roots: string[]): string {
   roots.forEach(include)
   return surface.join("\n")
 }
+
+// Project the real signatures; a renamed context member must fail generation.
+export function focusedSurface(logic: string, mode: "private" | "speech" | "recording" | "display"): string {
+  const file = ts.createSourceFile("logic.ts", logic, ts.ScriptTarget.Latest, true)
+  const context = file.statements.find((n): n is ts.InterfaceDeclaration =>
+    ts.isInterfaceDeclaration(n) && n.name.text === "GoofContext")
+  if (!context) throw new Error("Missing SDK declaration: GoofContext")
+  const keys = ["state", "controls", "setState", "nextEvent", "emit", "clock", "random"]
+  const events = ["ControlEvent", "TimerEvent"]
+  if (mode !== "private") events.push("ChatEvent")
+  if (mode === "speech") keys.push("tts")
+  if (mode === "recording") keys.push("audio")
+  const members = keys.map(key => {
+    const member = context.members.find(m => m.name?.getText() === key)
+    if (!member) throw new Error("Missing GoofContext member: " + key)
+    return member.getText()
+  })
+  const signature = logic.slice(context.getStart(), context.members.pos)
+  const projection = `export type GoofEvent = ${events.join(" | ")};\n${signature}\n${members.join("\n")}\n}`
+  return sdkSurface([logic, projection], ["GoofContext"])
+}

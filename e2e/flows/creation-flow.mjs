@@ -7,7 +7,7 @@ import { assert, assertEqual, assertNoOverflow, expectRpcError, sha256Hex, tempD
 
 const PROMPT_ITEM = "When a viewer chats, the goof raises its score by one.";
 
-const TWO_CHAT_TEST = `export const scenarios = [
+export const TWO_CHAT_TEST = `export const scenarios = [
   {
     id: "item-1",
     description: "Each chat message raises the score by one.",
@@ -28,7 +28,7 @@ const TWO_CHAT_TEST = `export const scenarios = [
 ];
 `;
 
-const FIXED_LOGIC = `import { defineGoof } from "@goofs/goof-sdk";
+export const FIXED_LOGIC = `import { defineGoof } from "@goofs/goof-sdk";
 import type { State } from "./state";
 
 export default defineGoof<State>({
@@ -712,6 +712,7 @@ export async function caseOverlappingFeedback() {
       await desktop.rpc("ui.click", { target: "role:button:Workbench" });
       await waitFor(async () => hasElementKey(await desktop.rpc("ui.snapshot"), "creation-approve:" + jobId),
         { label: "original plan before concurrent feedback" });
+      await desktop.rpc("ui.click", { target: "key:creation-edit:" + jobId });
       await desktop.rpc("ui.setInput", { key: "creation.feedback." + jobId, value: message });
       await desktop.rpc("ui.click", { target: "key:creation-feedback:" + jobId });
       const events = async () => (await desktop.rpc("creation.events", { jobId })).events;
@@ -731,6 +732,71 @@ export async function caseOverlappingFeedback() {
       await expectRpcError(desktop.rpc("creation.approve", { jobId }), "invalid_state");
     });
   }
+}
+
+async function caseUnknownTrigger() {
+  const request = "Announce a goal when someone scores.";
+  const voice = "Use text-to-speech";
+  const event = { type: "custom", name: "game.goal" };
+  const source = "export const scenarios = " + JSON.stringify([{ id: "item-1", steps: [
+    {event, expect: [{path:"goals", equals: 1}]},
+  ]}]) + ";";
+  const action = "Press my Goal button";
+  const corrected = "When I press Goal in Studio, say GOAL using text-to-speech.";
+  await withDesktop({
+    interpret: [
+      {outcome:"brainstorm", reply:"How should I announce a goal?", choices:[voice,"Play my recording"]},
+      contractAnswer([{text:"When someone scores, say GOAL using text-to-speech.",outward:true}], "Goal Call"),
+    ],
+    acceptance: [{ source }, {
+      outcome: "clarify", reply: "How will I know the home team scored?",
+      choices: [
+        { label: action, description: "I’ll mark each score myself." },
+        { label: "Let chat type !home", description: "Viewers can announce a goal." },
+      ],
+      expectPrompt: ["the live runtime cannot deliver this custom input", "outcome clarify"],
+    }],
+    delta: [{outcome:"delta", expectPrompt:[voice,action], expectSystem: ["## Review mode", "## Asking the streamer"],
+      excludeSystem: ["## New goof", "## Target-goof mode"], reply:"I’ll add the Goal button.",
+      changes:[{id:"item-1",text:corrected,outward:true}], removals:[], additions:[]}],
+  }, null, async desktop => {
+    const {id:jobId} = await desktop.rpc("creation.start", {description:request});
+    await waitStage(desktop, jobId, "brainstorming");
+    await desktop.rpc("creation.feedback", {jobId,message:voice});
+    await waitStage(desktop, jobId, "awaiting_contract");
+    await desktop.rpc("creation.approve", {jobId});
+    const waiting = await waitStage(desktop,jobId,["failed","awaiting_contract"]);
+    assert(waiting.result.requiresAnswer && !waiting.contract.approvedAt && !waiting.candidateId,
+      "an undeliverable event returns to the same conversation before any build");
+    await expectRpcError(desktop.rpc("creation.approve",{jobId}),"invalid_state");
+    await desktop.rpc("ui.start");
+    await desktop.rpc("ui.click", {target:"role:button:Workbench"});
+    const recovery = await waitFor(async () => {
+      const s = await desktop.rpc("ui.snapshot",{waitMs:80});
+      return s.texts.includes(action) && s;
+    },{label:"choose a real trigger after a rejected custom event"});
+    assert(recovery.texts.includes(voice) && recovery.texts.includes("Goal Call") && recovery.texts.includes("Viewers can announce a goal.") &&
+      recovery.texts.filter(t=>t==="Recommended").length===1 && !hasElementKey(recovery,"creation-approve:"+jobId),
+      "the trigger question retains the voice decision and shows exactly one recommendation");
+    await desktop.rpc("ui.click",{target:"role:radio:"+action});
+    await desktop.rpc("ui.click",{target:"role:button:Send answer"});
+    const revised=await waitFor(async()=>{
+      const job=await desktop.rpc("creation.get",{jobId});
+      return job.contract.revision===2 && job;
+    },{label:"corrected trigger awaits fresh approval"});
+    assert(revised.contract.items[0].text===corrected && !revised.contract.approvedAt &&
+      revised.stage==="awaiting_contract" && !revised.candidateId, "a trigger selection cannot approve the replacement plan");
+  });
+  await withDesktop({
+    interpret: [contractAnswer()], acceptance: [{ source }, { source }],
+  }, null, async desktop => {
+    const { id: jobId } = await desktop.rpc("creation.start", { description: request });
+    await waitStage(desktop, jobId, "awaiting_contract");
+    await desktop.rpc("creation.approve", { jobId });
+    const waiting = await waitStage(desktop, jobId, ["failed", "awaiting_contract"]);
+    assert(waiting.result.requiresAnswer && !waiting.result.review.at(-1).choices && !waiting.contract.approvedAt,
+      "two invalid triggers leave a written question rather than invented options");
+  });
 }
 
 async function caseAcceptanceRetryFailure() {
@@ -765,6 +831,7 @@ async function caseBuildRepairAndDeniedTestWrite() {
       {
         tool_calls: [
           { tool: "write_file", path: "logic.test.ts", content: "export const scenarios = [];" },
+          { tool: "edit_file", path: "./logic.test.ts", old_string: "equals: 1", new_string: "equals: 0" },
           { tool: "finish", summary: "first attempt", caveats: ["none"] },
         ],
       },
@@ -790,8 +857,8 @@ async function caseBuildRepairAndDeniedTestWrite() {
       const session = await desktop.rpc("agent.session.get", { sessionId: done.result.sessionId });
       assert(session.kind === "build", "the build ran in a build-kind session");
       assert(
-        session.messages.some((message) => message.role === "tool" && message.content.includes("logic.test.ts is locked")),
-        "writing the acceptance test file is denied in the build session"
+        session.messages.filter((message) => message.role === "tool" && message.content.includes("logic.test.ts is locked")).length === 2,
+        "full and partial writes to frozen tests are denied"
       );
       assert(
         session.messages.some((message) => message.role === "user" && message.content.includes("deterministic verifier did not accept")),
@@ -809,6 +876,45 @@ async function caseBuildRepairAndDeniedTestWrite() {
       assert(validation.ok === true, "the delivered goof validates");
     }
   );
+}
+
+async function caseReceiptRollback() {
+  const profile = tempDir("goofs-e2e-receipt-");
+  const desktop = await startDesktop({ profile, env: scoreBuildScripts(profile, 0) });
+  const db = new DatabaseSync(join(profile, "goofs.db"));
+  try {
+    const { id } = await desktop.rpc("creation.start", { description: "chats raise the score" });
+    const ready = await waitStage(desktop, id, "awaiting_contract");
+    db.exec(`CREATE TRIGGER reject_receipt BEFORE INSERT ON creation_events
+      WHEN NEW.kind IN ('contract_approved', 'delivered')
+      BEGIN SELECT RAISE(ABORT, 'no test receipt'); END`);
+    const approve = () => desktop.rpc("creation.approve", { jobId: id, ifUpdatedAt: ready.updatedAt });
+    await expectRpcError(approve(), "storage_error");
+    const still = await desktop.rpc("creation.get", { jobId: id });
+    assert(still.stage === ready.stage && !still.contract.approvedAt && still.updatedAt === ready.updatedAt,
+      "a missing receipt leaves the same unapproved plan open");
+    db.exec(`DROP TRIGGER reject_receipt;
+      CREATE TRIGGER reject_delivery BEFORE INSERT ON creation_events
+      WHEN NEW.kind = 'delivered' BEGIN SELECT RAISE(ABORT, 'no test delivery'); END`);
+    await approve();
+    const failed = await waitStage(desktop, id, ["done", "failed"]);
+    const events = (await desktop.rpc("creation.events", { jobId: id })).events;
+    assert(failed.error?.tag === "storage_error" && events.some(e => e.kind === "verification" && e.payload.ok) &&
+      events.filter(e => e.kind === "contract_approved").length === 1 && !events.some(e => e.kind === "delivered"),
+      "the successful retry cannot commit delivery without its receipt");
+    const setting = key => db.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value;
+    assert(!setting("goof.install." + failed.goofId) &&
+      JSON.parse(setting("goof.candidate." + failed.result.candidateId)).status !== "accepted" &&
+      !db.prepare("SELECT 1 FROM goof_contracts WHERE goof_id = ?").get(failed.goofId) &&
+      !existsSync(join(profile, "workspace", "goofs", failed.goofId)),
+      "the install, contract, candidate and files roll back together");
+    db.exec("DROP TRIGGER reject_delivery");
+  } finally { db.close(); await desktop.close({ keepProfile: true }); }
+  const restart = await startDesktop({ profile });
+  try {
+    const { goofs } = await restart.rpc("goofs.list");
+    assert(!goofs.some(g => g.id === "chats-raise-the-score"), "restart does not expose a failed install");
+  } finally { await restart.close(); }
 }
 
 async function caseDraftConflict() {
@@ -887,7 +993,9 @@ async function caseValidationFeedbackAndMetrics() {
     { interpret: [contractAnswer()], acceptance: [{ source: TWO_CHAT_TEST }] },
     [
       {
-        expectTools: ["read_file", "write_file", "list_files", "delete", "move", "validate_goof", "finish"],
+        expectSystem: ["TwitchBindings", "TtsBindings", "ControlEvent"],
+        excludeSystem: ["# Private controls"],
+        expectTools: ["read_file", "write_file", "edit_file", "list_files", "delete", "move", "validate_goof", "finish"],
         tool_calls: [
           { tool: "write_file", path: "logic.ts", content: MALFORMED_LOGIC },
           { tool: "validate_goof", goof_id: "chats-raise-the-score" },
@@ -896,7 +1004,9 @@ async function caseValidationFeedbackAndMetrics() {
       },
       {
         tool_calls: [
-          { tool: "write_file", path: "logic.ts", content: FIXED_LOGIC },
+          ...["", "score", "missing", "active: initialActive()"].map(old_string =>
+            ({ tool: "edit_file", path: "logic.ts", old_string, new_string: "active: false" })),
+          { tool: "edit_file", file_path: "logic.ts", old_string: "function initialActive(): boolean {\n  return false;\n}\n", new_string: "" },
           { tool: "validate_goof", goof_id: "chats-raise-the-score" },
           { tool: "finish", summary: "fixed static initialState", caveats: [] },
         ],
@@ -931,6 +1041,9 @@ async function caseValidationFeedbackAndMetrics() {
       const buildCalls = trace.agentSteps.filter((step) => step.kind === "model_call");
       assert(buildCalls.length >= 2 && buildCalls.every((step) => typeof step.payload.durationMs === "number" && typeof step.payload.outputTokens === "number"), "agent steps record build model calls per step");
       const toolSteps = trace.agentSteps.filter((step) => step.kind === "tool_call");
+      const edits = toolSteps.filter(step => step.payload.editDigest);
+      assertEqual(edits.map(step => step.payload.tag), ["edit_mismatch", "edit_mismatch", "edit_mismatch", null, null],
+        "only a unique match changes the file; deletion uses the same workspace write receipts");
       const validateStep = toolSteps.find((step) => step.payload.tool === "goof.validate");
       assert(
         validateStep && validateStep.payload.errors.some((error) => error.includes("initial_state_not_static") && error.includes("initialState.active")) && validateStep.payload.resultBytes < 5000,
@@ -952,6 +1065,52 @@ async function caseValidationFeedbackAndMetrics() {
         repaired.preview.status === "captured" && repaired.preview.ok && Array.isArray(repaired.preview.states),
         "one report covers diagnostics, approved scenarios and preview status");
       assert(!validateMessages.some((message) => message.content.includes("data:image")), "validation tool results carry no embedded preview images");
+    }
+  );
+}
+
+export async function caseStalledCheck() {
+  const write = content => ({ tool: "write_file", path: "logic.ts", content });
+  const validate = { tool: "validate_goof", goof_id: "chats-raise-the-score" };
+  const again = { tool_calls: [validate] };
+  const failed = { tool_calls: [write(MALFORMED_LOGIC), validate] };
+  await withDesktop(
+    { interpret: Array.from({ length: 3 }, () => contractAnswer()), acceptance: Array(3).fill(TWO_CHAT_TEST) },
+    [
+      failed, failed, again,
+      failed, again, { tool_calls: [validate, { tool: "finish", summary: "Still broken" }] },
+      { tool_calls: [write(MALFORMED_LOGIC.replace("return false;", 'return "wrong";')), validate] },
+      again,
+      { tool_calls: [write(FIXED_LOGIC), validate, { tool: "finish", summary: "Fixed the score" }] },
+    ],
+    async desktop => {
+      async function attempt() {
+        const {id} = await desktop.rpc("creation.start", { description: "chats raise the score" });
+        await waitStage(desktop, id, "awaiting_contract");
+        await desktop.rpc("creation.approve", { jobId: id });
+        const job = await waitStage(desktop, id, ["done", "failed"]);
+        const trace = await desktop.rpc("creation.trace", { jobId: id });
+        const checks = trace.agentSteps.filter(step => step.payload.tool === "goof.validate").map(step => step.payload);
+        return { job, checks, events: trace.events };
+      }
+      const stalled = await attempt();
+      assert(stalled.job.error?.tag === "stuck" && stalled.job.result.candidateId,
+        "an unchanged failed check stops inside the builder with the draft preserved: " + JSON.stringify([stalled.job.error,stalled.checks.map(s=>[s.status,s.reused,s.validateOk,s.typecheckOk,s.lintOk,s.errors[0]?.slice(0,95)])]));
+      assertEqual(stalled.checks.map(step => step.reused), [null, 1, 2], "a no-op rewrite cannot force another full check");
+      assert(!stalled.events.some(e => ["delivered", "verification"].includes(e.kind)), "no false submission of a stalled draft");
+      const submitted = await attempt();
+      assert(submitted.job.error?.tag === "stuck" && submitted.checks[2]?.reused === 2 &&
+        !submitted.events.some(e => ["delivered", "verification"].includes(e.kind)),
+        "a finish in the stalled batch cannot submit unchanged broken files");
+      const fixed = await attempt();
+      const session = await desktop.rpc("agent.session.get", { sessionId: fixed.job.result.sessionId });
+      const report = session.messages.find(m => m.role === "tool" && m.content.includes('"tool":"goof.validate"'));
+      const errors = JSON.parse(report.content).value.checks.typecheck.diagnostics;
+      assert(errors.some(e => e.path === "logic.ts" && e.line > 0) && !report.content.includes(desktop.profile),
+        "builder diagnostics point to a workspace file and line: " + JSON.stringify(errors));
+      assert(fixed.job.stage === "done" && fixed.checks[1].reused === 1 && !fixed.checks[2].reused &&
+        fixed.events.filter(e => e.kind === "verification" && e.payload.ok).length === 1,
+        "changed files get a fresh check and a separate delivery verifier: " + JSON.stringify(fixed.job.error));
     }
   );
 }
@@ -1709,15 +1868,20 @@ async function caseVisualRevision() {
 }
 
 async function caseOverlayReview() {
+  const widgets = position =>
+    `<><InfoWidget label="Time left" headline="20:00" /><InfoWidget label="Score" headline="5" ${position} />
+      <div style={{opacity:0}}><InfoWidget label="Hidden" headline="0" /></div></>`;
   const view = (body) => {
     const props = body.startsWith("state.") ? "{ state }: { state: { score: number } }" : "";
-    return { tool: "write_file", path: "view.tsx", content: `export default function View(${props}) { return ${body}; }\n` };
+    const imports = body.includes("InfoWidget") ? 'import { InfoWidget } from "@goofs/overlay-primitives";\n' : "";
+    return { tool: "write_file", path: "view.tsx", content: `${imports}export default function View(${props}) { return ${body}; }\n` };
   };
   const finish = { tool: "finish", summary: "ready for review", caveats: [] };
   for (const viewerOverlay of [false, true]) {
     const item = viewerOverlay ? "Show the chat score on stream." : "Count messages privately.";
     const attempts = viewerOverlay
-      ? ['<div style={{position:"fixed",inset:0,background:"black"}}>Score</div>', '<div>Debug: state.score = 0</div>', '<div>Score</div>']
+      ? ['<div style={{position:"fixed",inset:0,background:"black"}}>Score</div>', '<div>Debug: state.score = 0</div>',
+        widgets(""), widgets('position="top-right"')]
       : ['<div>Armed</div>', "state.score > 999 ? <div>Armed</div> : null", "null"];
     await withDesktop(
       {
@@ -1732,7 +1896,7 @@ async function caseOverlayReview() {
       [...attempts, "null"].map((body, index) => ({
         tool_calls: [
           ...(index ? [] : [{ tool: "write_file", path: "logic.ts", content: FIXED_LOGIC }]),
-          view(body), finish,
+          view(body), ...(body === widgets("") ? [{ tool: "validate_goof", goof_id: "show-the-chat-score-on-stream" }] : []), finish,
         ],
       })),
       async (desktop) => {
@@ -1746,8 +1910,13 @@ async function caseOverlayReview() {
         assert((budget.viewSdkChars > 0) === viewerOverlay && budget.systemChars > budget.viewSdkChars, "only visual builds pay for the overlay SDK");
         assert(budget.maxSteps === 40 && budget.maxOutputTokens === 96000, "SDK context preserves build limits");
         const rounds = trace.events.filter(event => event.kind === "verification").map(event => event.payload);
-        assert(rounds.length === attempts.length && rounds.at(-1).ok, "only the corrected overlay passes");
-        const reasons = viewerOverlay ? ["opaque", "debug"] : ["No viewer graphics", "Conditional views"];
+        assert(rounds.length === attempts.length && rounds.at(-1).ok, "only the corrected overlay passes: " + JSON.stringify(rounds.map(r => r.failures)));
+        const reasons = viewerOverlay ? ["opaque", "debug", "InfoWidget cards cover"] : ["No viewer graphics", "Conditional views"];
+        if (viewerOverlay) {
+          const check = trace.agentSteps.find(step => step.payload.tool === "goof.validate");
+          assert(check?.payload.errors.some(error => error.includes("InfoWidget cards cover")),
+            "the builder can see the collision before finishing");
+        }
         for (const [index, reason] of reasons.entries()) {
           assert(rounds[index].testsOk && rounds[index].failures.some(f => f.startsWith("overlay:") && f.includes(reason)),
             "overlay review catches " + reason + " even when the logic passes: " + JSON.stringify(rounds[index].failures));
@@ -1972,14 +2141,14 @@ async function caseRussianDelivery() {
         return texts.includes(label) ? texts : null;
       }, { timeout: 10000, label });
       const review = await screen("Одобрить и собрать");
-      assert(review.includes("Этот гуф добавляет оверлей для зрителей. После запуска выберите источник OBS в Студии или разместите оверлей вручную."),
-        "review only explains how to position the overlay");
+      assert(review.includes("Оверлей для зрителей"),
+        "review names the viewer overlay before approval");
       await desktop.rpc("ui.click", { target: "key:creation-approve:" + id });
       const done = await waitStage(desktop, id, "done", 60000);
       assert(done.result.summary === summary && done.result.caveats.includes(caveat), "diagnostics keep the builder notes");
       const delivered = await screen("Ваш гуф готов");
-      assert(delivered.includes(name) && delivered.includes(behavior) && delivered.includes("Открыть гуф"),
-        "delivery keeps the approved Russian wording and the way into Studio");
+      assert(delivered.includes(name) && delivered.includes("Утверждённый план") && delivered.includes(behavior) &&
+        delivered.includes("Открыть гуф"), "the approved wording stays visible beside delivery in Russian");
       assert(!delivered.includes(summary) && !delivered.includes(caveat), "delivery omits technical notes");
       assert(delivered.includes(prompt), "Workbench keeps the original request");
       for (const [target, section] of [["Назад на Главную", "your"], ["Библиотека", "library"]]) {
@@ -2126,6 +2295,8 @@ async function caseCreationUi() {
       assert(!returned.texts.includes("Add sentence"), "review does not ask the streamer to edit specification sentences");
       const feedbackKey = "creation.feedback." + job.id;
       const feedbackAction = "creation-feedback:" + job.id;
+      assert(!hasElementKey(returned,feedbackKey), "review hides the editor until requested");
+      await desktop.rpc("ui.click", { target: "key:creation-edit:" + job.id });
       const typed = await desktop.rpc("ui.setInput", { key: feedbackKey, value: "also make every cheer add five points" });
       assert(buttons(typed, "Update plan").length === 1 && !buttons(typed, "Approve & build").length, "typed feedback replaces approval with one update action");
       const updating = await desktop.rpc("ui.click", { target: "key:" + feedbackAction });
@@ -2139,6 +2310,7 @@ async function caseCreationUi() {
       );
       assertA11y(clarified, "Clarified review");
       assert(clarified.texts.includes("also make every cheer add five points"), "the review keeps what the streamer said");
+      assertEqual(clarified.texts.filter(t => t === "Recommended").length, 1, "review recommends one answer without choosing it");
       assert(clarified.texts.includes("Draft plan") && clarified.texts.includes(PROMPT_ITEM) &&
         buttons(clarified, "Send answer")[0]?.disabled && !buttons(clarified, "Approve & build").length,
         "an unanswered question keeps the existing rules visible but unapprovable");
@@ -2151,10 +2323,12 @@ async function caseCreationUi() {
       assertEqual(afterEdit.contract, beforeEdit.contract, "a direct edit cannot replace the plan awaiting an answer");
       await expectRpcError(desktop.rpc("creation.approve", { jobId: job.id }), "invalid_state");
       const alternative = "Count only weekend cheers.";
+      assert(!hasElementKey(clarified, feedbackKey), "review choices need no text box");
+      await desktop.rpc("ui.click", { target: "role:radio:Something else" });
       await desktop.rpc("ui.setInput", { key: feedbackKey, value: alternative });
       await desktop.rpc("ui.click", { target: "role:radio:Each cheer adds five points" });
       const reply = await waitUi(s => buttons(s, "Send answer")[0]?.disabled === false &&
-        s.texts.includes("Your answer: Each cheer adds five points"), "selected answer is editable");
+        !hasElementKey(s, feedbackKey) && s.texts.includes("Your answer: Each cheer adds five points"), "the selected answer replaces the editor");
       assert(!buttons(reply, "Approve & build").length && !buttons(reply, "Update plan").length,
         "choosing a clarification is not approval");
       const unsent = await desktop.rpc("creation.get", { jobId: job.id });
@@ -2162,14 +2336,14 @@ async function caseCreationUi() {
         "selecting a radio leaves the question open");
       await desktop.rpc("ui.click", { target: "role:button:Send answer" });
       await waitUi(s => !s.pending.includes(feedbackAction) && s.texts.includes("Your answer: Each cheer adds five points") &&
-        buttons(s, "Send answer")[0]?.disabled === false, "a failed answer is restored for retry");
+        buttons(s, "Send answer")[0]?.disabled === false && !hasElementKey(s, feedbackKey), "a failed choice returns without a text box");
       assertEqual((await desktop.rpc("creation.get", { jobId: job.id })).result, beforeEdit.result,
         "failed feedback leaves the question and history unchanged");
       await desktop.rpc("ui.click", { target: "role:radio:Something else" });
       await waitUi(s => s.texts.includes("Your answer: " + alternative) && !buttons(s, "Approve & build").length,
         "a failed send preserves the alternate custom answer and approval lock");
       await desktop.rpc("ui.click", { target: "role:radio:Each cheer adds five points" });
-      await waitUi(s => s.texts.includes("Your answer: Each cheer adds five points"), "the selected answer is still editable");
+      await waitUi(s => s.texts.includes("Your answer: Each cheer adds five points"), "the choice is still available");
       await desktop.rpc("ui.click", { target: "role:button:Send answer" });
       const refined = await waitUi(
         (snap) =>
@@ -2190,6 +2364,7 @@ async function caseCreationUi() {
       );
       await waitUi(s => !s.pending.includes(feedbackAction) && buttons(s, "Approve & build").length === 1,
         "the updated plan is available for approval or another question");
+      await desktop.rpc("ui.click", { target: "key:creation-edit:" + job.id });
       await desktop.rpc("ui.setInput", { key: feedbackKey, value: "Does this include cheers?" });
       await desktop.rpc("ui.click", { target: "role:button:Update plan" });
       const explained = await waitUi(s => s.creation.some(item => item.id === job.id && item.revision === 2 &&
@@ -2206,8 +2381,12 @@ async function caseCreationUi() {
       const doneJob = done.creation.find((item) => item.id === job.id);
       assert(doneJob.items[0].text === "When someone chats or cheers, the goof raises its score.", "approving builds the updated contract");
       assert(done.texts.includes("Your goof is ready"), "the creation UI shows the delivered goof");
-      assert(done.texts.includes(doneJob.items[0].text) && !done.texts.includes("built the counter"),
-        "delivery shows the approved behaviour rather than the builder's notes");
+      assert(done.texts.includes("Approved plan") && done.texts.includes(doneJob.items[0].text) &&
+        !done.texts.includes("built the counter") && !hasElementKey(done, "workbench-conversation"),
+        "delivery keeps the approved plan in view without a history dialog");
+      const turns = ["also make every cheer add five points", "Should every cheer add five points, or only once per stream?",
+        "Each cheer adds five points", "I made every cheer add five points.", "Does this include cheers?", "Yes, cheers count too."];
+      assertEqual(done.texts.filter(t => turns.includes(t)), turns, "all questions and answers survive delivery in order");
       assertEqual(buttons(done, "Open goof").length, 1, "delivery offers a single route into Studio");
       assert(buttons(done, "Back to Home").length === 1, "delivery keeps the return path");
       const namedManifest = JSON.parse(readFileSync(join(desktop.profile, "workspace", "goofs", "chats-raise-the-score", "goof.json"), "utf8"));
@@ -2284,10 +2463,12 @@ async function caseCreationUi() {
       assert(revisionReview.texts.includes("Review the plan"), "the Workbench shows the revision contract review");
       assert(revisionJob.items.find((item) => item.id === "item-1").text.includes("raises its score by two"), "the revision review shows the changed sentence");
       const revisionKey = "creation.feedback." + revisionJob.id;
+      await desktop.rpc("ui.click", { target: "key:creation-edit:" + revisionJob.id });
       const edit = await desktop.rpc("ui.setInput", { key: revisionKey, value: "make it three" });
       assert(buttons(edit, "Update plan").length === 1 && !buttons(edit, "Approve change").length, "a revision draft blocks approval");
       const cleared = await desktop.rpc("ui.setInput", { key: revisionKey, value: "   " });
-      assert(buttons(cleared, "Approve change").length === 1 && !buttons(cleared, "Update plan").length, "whitespace restores revision approval");
+      assert(!buttons(cleared, "Approve change").length && buttons(cleared, "Update plan")[0]?.disabled, "whitespace cannot send or approve");
+      await desktop.rpc("ui.click", { target: "key:creation-discard:" + revisionJob.id });
       await desktop.rpc("ui.click", { target: "key:creation-approve:" + revisionJob.id });
       const revisionDone = await waitUi(
         (snap) => snap.creation.some((item) => item.id === revisionJob.id && item.stage === "done"),
@@ -2468,11 +2649,14 @@ export default async function run() {
   await caseInterpretAndEdits();
   await caseOverlappingFeedback();
   await caseAcceptanceRetryFailure();
+  await caseUnknownTrigger();
   await caseBuildRepairAndDeniedTestWrite();
+  await caseReceiptRollback();
   await caseDraftConflict();
   await caseTwitchAcceptance();
   await caseValidationFeedbackAndMetrics();
   await caseIncompleteBuild();
+  await caseStalledCheck();
   await caseStuck();
   await caseBudgetStop();
   await caseCancel();
