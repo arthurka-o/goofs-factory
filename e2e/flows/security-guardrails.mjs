@@ -115,7 +115,13 @@ export default async function run() {
     windows.includes("node e2e/windows-package.mjs") && !windows.includes("test-tooling"),
     "Windows CI builds and launches the production package without test tooling");
   assert(read(".github/workflows/nightly.yml").includes("parked"), "nightly soak stays parked until release hardening");
-  assert(read(".github/workflows/check.yml").includes("pnpm check"), "the Linux CI runs the typecheck and Rust check command");
+  const ci = read(".github/workflows/check.yml");
+  assert(ci.includes("pnpm check"), "the Linux CI runs the typecheck and Rust check command");
+  assert(ci.includes("needs.check.outputs.server_pr == 'true'") && ci.includes("apps/server") && ci.includes("packages/protocol"),
+    "server and protocol PRs run the release checks");
+  assert(/- id: bundle\s+if: github\.ref == 'refs\/heads\/master'/.test(ci) &&
+    /deploy:\s+needs: server\s+if: github\.ref == 'refs\/heads\/master'/.test(ci),
+    "only master can publish a server bundle or enter the deployment environment");
   const coreSource = read("apps/desktop/src/core.rs");
   assert(coreSource.includes("allow_env_store") && coreSource.includes("cfg!(debug_assertions)") && coreSource.includes("GOOFS_FILE_SECRETS"), "the file-secret env override is gated to test and debug builds");
   assert(coreSource.includes("rotate_install_capability") && coreSource.includes("rotate_instance_capability"), "the install and instance capabilities are rotatable");

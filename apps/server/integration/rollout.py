@@ -41,6 +41,9 @@ def compose(*args, **kwargs):
         return subprocess.run([docker, "exec", "-i", container, *args[3:]], check=True, **kwargs)
     if args[:3] == ("exec", "-T", "api"):
         return subprocess.run(["sha256sum", f"/proc/{api.pid}/exe"], check=True, **kwargs)
+    if args[0] == "stop" and args[-1] == "api":
+        stop()
+        return
     assert args[0] == "up" and "--no-deps" in args and args[-1] == "api"
     stop()
     version = Path(".env").read_text().strip().split("=")[1]
@@ -161,8 +164,8 @@ with tempfile.TemporaryDirectory() as work:
     Path("backups").mkdir()
     Path("private/api-origin").write_text("https://example.test")
     Path(".env").write_text("VERSION=01234567\n")
-    shutil.copytree(bundle, "releases/01234567")
-    Path("releases/01234567/inputs").unlink()
+    Path("releases/01234567").mkdir(parents=True)
+    shutil.copy2(root / "target/goofs-server-v4", "releases/01234567/goofs-server")
     with zipfile.ZipFile("server.zip", "w") as z:
         for path in bundle.iterdir():
             z.write(path, path.name)
@@ -173,8 +176,6 @@ with tempfile.TemporaryDirectory() as work:
 
     def local(request, **kwargs):
         assert request.startswith("https://example.test/")
-        if activations[-1] == sha and fail:
-            raise OSError("isolated candidate failed")
         try:
             response = remote(request.replace("https://example.test", origin), **kwargs)
         except urllib.error.HTTPError as error:
@@ -196,7 +197,13 @@ with tempfile.TemporaryDirectory() as work:
                 break
             time.sleep(.2)
         receiver.activate("01234567")
+        assert receiver.history() == b"1,2,3,4"
         receiver.db("CREATE TABLE sentinel AS SELECT 42 AS value")
+        receiver.db("""
+            INSERT INTO accounts (id,created_at_ms,updated_at_ms) VALUES ('fixture',1,1);
+            INSERT INTO beta_reports (account_id,report_id,kind,message,created_at_ms)
+              VALUES ('fixture',gen_random_uuid(),'feedback','before',extract(epoch FROM now())*1000)
+        """)
         branch = "feature"
         attempt("master", archive)
         branch = "master"
@@ -206,25 +213,45 @@ with tempfile.TemporaryDirectory() as work:
         shutil.copyfile(bundle / "schema", "private/approved-schema")
         urllib.request.urlopen = local
         head = "b" * 40
-        fail = False
         attempt("", archive)
         assert activations == ["01234567"]
         head = sha
-        fail = True
+        healthy = receiver.healthy
+
+        def fail_after_write(version, expected, endpoint):
+            assert healthy(version, expected, endpoint)
+            if version != sha:
+                return True
+            receiver.db("""
+                INSERT INTO beta_reports (account_id,report_id,kind,rating,created_at_ms)
+                  VALUES ('fixture',gen_random_uuid(),'feedback','{"verdict":"loved"}',extract(epoch FROM now())*1000)
+            """)
+            return False
+
+        receiver.healthy = fail_after_write
         attempt("previous API restored", archive)
         assert activations == ["01234567", sha, "01234567"]
-        fail = False
+        assert receiver.history() == b"1,2,3,4"
+        assert not Path("private/pending-rollout").exists()
+        reports = "SELECT coalesce(message,rating->>'verdict') FROM beta_reports ORDER BY created_at_ms"
+        assert receiver.db(reports) == b"before\nloved"
+        first_backup, = Path("backups").glob("goofs-before-api-*.dump")
+        receiver.healthy = healthy
         attempt("", archive)
         attempt("", archive)
         assert activations == ["01234567", sha, "01234567", sha]
+        assert receiver.history() == b"1,2,3,4,5"
+        assert receiver.db(reports) == b"before\nloved"
         assert receiver.db("SELECT value FROM sentinel") == b"42"
         assert receiver.idle()
         check_reservations()
         receiver.db("CREATE DATABASE recovery")
-        with next(Path("backups").glob("goofs-before-api-*.dump")).open("rb") as dump:
+        with first_backup.open("rb") as dump:
             compose("exec", "-T", "db", "pg_restore", "-e", "-U", "postgres", "-d", "recovery", stdin=dump)
         assert compose("exec", "-T", "db", "psql", "-U", "postgres", "-d", "recovery",
-                       "-Atc", "SELECT value FROM sentinel", stdout=subprocess.PIPE).stdout.strip() == b"42"
+                       "-Atc", "SELECT value FROM sentinel; SELECT message FROM beta_reports; "
+                       "SELECT max(version) FROM goofs_schema_migrations",
+                       stdout=subprocess.PIPE).stdout.strip() == b"42\nbefore\n4"
         print("Rollback, deployment, no-op and database restore passed.")
     finally:
         stop()

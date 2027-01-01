@@ -152,8 +152,9 @@ def deploy(sha, fingerprint, binary):
     pending = PRIVATE / "pending-rollout"
     require(not pending.exists(), "Interrupted rollout needs review")
     before = history()
-    approved = b"1,2,3,4"
-    require(before in (b"legacy", approved), "Unexpected migration history")
+    v4 = b"1,2,3,4"
+    approved = b"1,2,3,4,5"
+    require(before in (b"legacy", v4, approved), "Unexpected migration history")
     require(healthy(previous, before, origin), "Existing API failed preflight")
     if current.exists() and current.read_text() == fingerprint:
         require(before == approved, "Deployed migration history missing")
@@ -185,8 +186,22 @@ def deploy(sha, fingerprint, binary):
         activate(sha)
         require(healthy(sha, approved, origin), "New API verification failed")
     except Exception:
+        if before == v4:
+            # Stop the candidate before checking whether its startup transaction committed.
+            run("stop", "--timeout", "120", "api", stdout=subprocess.DEVNULL)
+            # The previous binary rejects version 5 but ignores the nullable rating column.
+            db("""
+                BEGIN;
+                SELECT pg_advisory_xact_lock(1735356262, 1);
+                LOCK goofs_schema_migrations IN EXCLUSIVE MODE;
+                DELETE FROM goofs_schema_migrations WHERE version = 5
+                  AND (SELECT array_agg(version ORDER BY version) FROM goofs_schema_migrations)
+                      = ARRAY[1,2,3,4,5];
+                COMMIT;
+            """)
         rollback_schema = history()
-        require(rollback_schema in (before, approved), "Schema changed unexpectedly; manual recovery required")
+        require(rollback_schema == before or (before == b"legacy" and rollback_schema == approved),
+                "Schema changed unexpectedly; manual recovery required")
         activate(previous)
         require(healthy(previous, rollback_schema, origin), "Rollback failed; manual recovery required")
         pending.unlink()
