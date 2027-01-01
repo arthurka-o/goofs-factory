@@ -109,11 +109,12 @@ async function exercise() {
     return (await response.json()).version === version;
   };
   const x = (...args) => command("xdotool", args, env);
+  const clickUpdate = () => x("mousemove", "350", "405", "click", "1");
   const openUpdates = async () => {
     const win = await waitFor(() => x("search", "--onlyvisible", "--name", "Goofs Factory"), { label: "visible Rune window" });
     x("windowfocus", win.split("\n")[0], "key", "ctrl+comma");
     await delay(400);
-    x("mousemove", "120", "434", "click", "1");
+    x("mousemove", "120", "488", "click", "1");
     await delay(400);
   };
   const check = async (label, offer, truncate = false) => {
@@ -121,7 +122,7 @@ async function exercise() {
     // Only a completed check enables the next click. Inspect staging before serving its response.
     await waitFor(() => {
       if (serving === next) return true;
-      x("mousemove", "314", "392", "click", "1");
+      clickUpdate();
       return false;
     }, { timeout: 15000, interval: 400, label: "manual update check: " + label });
     assert(!serving.wasReady, "no rejected update staged before " + label);
@@ -146,7 +147,7 @@ async function exercise() {
     renameSync(receipt, receipt + ".seen");
     // Make the relaunched app lose its in-place update target while fetching the signed offer.
     next = { manifest: readFileSync("beta.json"), move: image };
-    x("mousemove", "314", "392", "click", "1");
+    clickUpdate();
     await delay(500);
     x("mousemove", "810", "402", "click", "1");
     await waitFor(() => child.exitCode === 0 && serving === next, { timeout: 30000, label: "restart without installing" });
@@ -154,7 +155,7 @@ async function exercise() {
     assert(identity && read(root + "service.json").install_capability === identity, "restart kept the profile");
     await waitFor(() => {
       if (existsSync("opened-url")) return true;
-      x("mousemove", "314", "392", "click", "1");
+      clickUpdate();
       return false;
     }, { interval: 400, label: "manual update opened the browser" });
     assert(readFileSync("opened-url", "utf8") === "https://github.com/arthurka-o/goofs-factory/releases", "official releases page");
@@ -181,7 +182,7 @@ async function exercise() {
       // Staging precedes the next UI refresh. Retry until the supervisor starts.
       await waitFor(async () => {
         if (logSize() > before) return true;
-        x("mousemove", "314", "392", "click", "1");
+        clickUpdate();
         await delay(500);
         x("mousemove", "810", "402", "click", "1");
         return false;

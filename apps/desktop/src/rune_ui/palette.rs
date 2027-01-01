@@ -83,22 +83,6 @@ impl Entry {
     }
 }
 
-fn settings_pages() -> [SettingsPage; 11] {
-    [
-        SettingsPage::General,
-        SettingsPage::Appearance,
-        SettingsPage::Shortcuts,
-        SettingsPage::Twitch,
-        SettingsPage::Obs,
-        SettingsPage::Models,
-        SettingsPage::Tts,
-        SettingsPage::Updates,
-        SettingsPage::Extensions,
-        SettingsPage::Service,
-        SettingsPage::Workspace,
-    ]
-}
-
 fn all_entries(state: &Ui) -> Vec<Entry> {
     let mut entries = Vec::new();
     let missing = |id: &str| state.snapshot.library_goof(id).is_none();
@@ -360,14 +344,14 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
         }
     }
 
-    for page in settings_pages() {
+    for page in SettingsPage::ALL {
         entries.push(
             Entry::new(
                 "Settings",
                 message("Settings: {}", &[&page.label()]),
                 Action::GotoSettings(page),
             )
-            .detail(tr("Open settings page"))
+            .detail(tr("Open settings section"))
             .keywords("settings preferences configuration"),
         );
     }
@@ -583,7 +567,7 @@ pub fn selection(state: &Ui) -> (usize, Option<String>, usize) {
 fn run(state: &mut Ui, entry: &Entry, tx: &mut Tx) {
     match &entry.action {
         Action::Goto(screen) => state.goto(*screen),
-        Action::GotoSettings(page) => state.goto_settings(*page),
+        Action::GotoSettings(page) => state.goto_settings(*page, tx),
         Action::NewGoof => state.new_goof(),
         Action::ToggleTheme => state.toggle_theme(),
         Action::Quit => state.quit(tx),

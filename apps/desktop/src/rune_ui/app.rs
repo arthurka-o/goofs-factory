@@ -246,7 +246,9 @@ fn titlebar(
                 .w(size)
                 .key("update-ready")
                 .fill(p.info_bg)
-                .on_press(|s: &mut Ui| s.goto_settings(SettingsPage::Updates)),
+                .on_press(|s: &mut Ui, tx: &mut rune::Tx| {
+                    s.goto_settings(SettingsPage::Updates, tx)
+                }),
         );
     }
     let n = state.snapshot.alerts.len();
@@ -510,7 +512,7 @@ fn popover(state: &Ui, p: &Pal, layout: Layout) -> El {
                         },
                         p.text_muted,
                     ))
-                    .on_press(move |s: &mut Ui| s.goto_settings(page)),
+                    .on_press(move |s: &mut Ui, tx: &mut rune::Tx| s.goto_settings(page, tx)),
             );
         }
         body = body.child(rule(p)).child(update_footer(state, p));
@@ -723,9 +725,9 @@ fn update_footer(state: &Ui, pal: &Pal) -> El {
             .hover(pal.hover)
             .press(pal.pressed)
             .clickable(pal, label)
-            .on_press(|s: &mut Ui| {
+            .on_press(|s: &mut Ui, tx: &mut rune::Tx| {
                 crate::updater::check();
-                s.goto_settings(SettingsPage::Updates);
+                s.goto_settings(SettingsPage::Updates, tx);
             });
     }
     if *status == Status::Retry {
@@ -787,12 +789,12 @@ fn toast_stack(state: &Ui, pal: &Pal, win_w: f32) -> El {
                     .press(pal.pressed)
                     .clickable(pal, accessible)
                     .child(text(label).font(UI_SMALL).color(pal.text_accent).shrink())
-                    .on_press(move |s: &mut Ui| {
+                    .on_press(move |s: &mut Ui, tx: &mut rune::Tx| {
                         s.toasts.retain(|toast| toast.id != id);
                         match &kind {
                             ToastActionKind::Command(command) => s.send(command.clone()),
                             ToastActionKind::Goto(screen) => s.goto(*screen),
-                            ToastActionKind::GotoSettings(page) => s.goto_settings(*page),
+                            ToastActionKind::GotoSettings(page) => s.goto_settings(*page, tx),
                         }
                     }),
             );
