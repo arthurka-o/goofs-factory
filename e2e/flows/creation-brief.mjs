@@ -246,6 +246,40 @@ async function checkChosenIdea() {
   } finally { await d.close(); }
 }
 
+async function checkChosenEdit() {
+  const profile = tempDir("goofs-chosen-edit-");
+  const plan = {
+    name: "Spotlight", input: { kind: "button", value: "Show", quote: "press Show" }, viewerOverlay: true,
+    items: [{ text: "Press Show to display a star until I hide it.", outward: false }],
+  };
+  const ask = { question: "How long should the star stay?", choices: [
+    { label: "Briefly", description: "Hide it after two seconds." },
+    { label: "Longer", description: "Hide it after ten seconds." },
+  ] };
+  const changed = { id: "item-1", text: "Press Show to display a star for two seconds.", outward: false };
+  const confirmation = { reply: "Done, the star now disappears automatically." };
+  const conversationScript = [
+    plan, ask, confirmation,
+    { changes: [changed], expectPrompt: ["Correction for reply", ask.choices[0].description] },
+    ask, confirmation, confirmation,
+  ];
+  const d = await startDesktop({ profile, env: writeScripts(profile, { conversation: conversationScript }) });
+  try {
+    const c = conversation(d);
+    const original = await c.start("When I press Show, display a star until I hide it.");
+    const asked = await c.feedback(original, "Make it disappear automatically.");
+    const edited = await c.feedback(asked, "Briefly", 0);
+    assert(edited.contract.revision === 2 && edited.contract.items[0].text === changed.text &&
+      !edited.result.requiresAnswer && !edited.contract.approvedAt, "a selected edit must change the plan, not just the reply");
+    const again = await c.feedback(edited, "Change the duration.");
+    const failed = await c.feedback(again, "Longer", 1);
+    assertEqual(failed.contract, edited.contract, "two empty confirmations keep the last valid plan");
+    assert(failed.error?.tag === "invalid_interpret" && failed.result.retryChoice === 1,
+      "the selection survives a failed correction");
+    await expectRpcError(c.approve(failed), "invalid_state");
+  } finally { await d.close(); }
+}
+
 async function checkSourceIntent() {
   const profile = tempDir("goofs-intent-source-");
   const button = { ...goal.plan, input: { ...goal.plan.input, quote: "Goal button" } };
@@ -612,6 +646,7 @@ export default async function run() {
   await checkProvisionalQuestion();
   await checkChangingSource();
   await checkChosenIdea();
+  await checkChosenEdit();
   await checkSourceIntent();
   await checkIntentBoundaries();
   await checkEvidence();

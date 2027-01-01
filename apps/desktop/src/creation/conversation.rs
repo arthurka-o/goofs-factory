@@ -851,6 +851,12 @@ fn apply(
         );
     }
     if !proposing && !fact_change && !c.reply.trim().is_empty() {
+        if editing && prior["pendingChoice"].is_u64() && super::service::requires_answer(prior) {
+            return Err(invalid(
+                "reply",
+                "Apply the selected answer to the plan, including all affected rules. Use question if another decision is needed, or limit if the change is unsupported.",
+            ));
+        }
         if job.mode == CreationMode::Revise && !reviewing(job) {
             return finish(
                 job.clone(),
