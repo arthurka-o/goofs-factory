@@ -1,6 +1,9 @@
 {
   "I couldn’t update the plan. Your answer is saved. Try sending it again.": "Не удалось обновить план. Ваш ответ сохранён. Попробуйте отправить его ещё раз.",
   "I couldn’t turn that request into a plan. Try sending it again.": "Не удалось составить план по запросу. Попробуйте отправить его ещё раз.",
+  "Live permission needed: {}": "Нужно разрешение для эфира: {}",
+  "Choose a voice in Settings before going live.": "Перед эфиром выберите голос в настройках.",
+  "Attach your recording in Configure before going live.": "Перед эфиром добавьте запись в настройках гуфа.",
   "Recent work": "Недавние задачи",
   "Describe your idea on Home, then review and approve it here.": "Опишите идею на Главной, а здесь проверьте и одобрите план сборки.",
   "Request changes": "Предложить изменения",

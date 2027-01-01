@@ -17,6 +17,9 @@ fn history(job: &CreationRow) -> Vec<(bool, &str)> {
     if !turns.contains(&(false, job.description.as_str())) {
         turns.insert(0, (false, job.description.as_str()));
     }
+    if let Some(pending) = job.result_text("pendingAnswer") {
+        turns.push((false, pending));
+    }
     turns
 }
 
@@ -299,7 +302,8 @@ fn editor(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> El {
     let answer = workbench::answer(state, job);
     let ready = !answer.is_empty();
     let long = answer.chars().count() > 2000;
-    let locked = state.is_pending(&format!("creation-approve:{id}"))
+    let locked = state.is_pending(&format!("creation-discard:{id}"))
+        || state.is_pending(&format!("creation-approve:{id}"))
         || state.is_pending(&format!("creation-cancel:{id}"));
     let mut out = col().w_full().min_w(0.).gap(16.);
     let choices = job.choices();
@@ -340,9 +344,7 @@ fn editor(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> El {
         });
         out = out.child(area);
     }
-    if job.stage == JobStage::Brainstorming
-        && let Some(message) = job.error.as_deref()
-    {
+    if let Some(message) = job.error.as_deref() {
         let message = if job.error_tag.as_deref() == Some("invalid_interpret") {
             tr("I couldn’t update the plan. Your answer is saved. Try sending it again.")
         } else {
@@ -366,10 +368,24 @@ fn editor(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> El {
         cancel(state, p, job)
     } else {
         let field = workbench::feedback_key(&id);
+        let discard = id.clone();
+        let persisted = job.result_text("retryAnswer").is_some();
+        let updated_at = job.updated_at;
         muted(p, tr("Discard edit"))
             .key(format!("creation-discard:{id}"))
+            .disabled(locked)
             .on_press(move |s: &mut Ui| {
-                s.inputs.remove(&field);
+                if persisted {
+                    s.dispatch(
+                        format!("creation-discard:{discard}"),
+                        crate::rune_ui::Command::KeepReviewedPlan {
+                            job_id: discard.clone(),
+                            updated_at,
+                        },
+                    );
+                } else {
+                    s.inputs.remove(&field);
+                }
             })
     };
     let updated_at = job.updated_at;

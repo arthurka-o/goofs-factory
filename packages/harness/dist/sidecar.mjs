@@ -2434,7 +2434,7 @@ function expandActions(raw, controls, seen) {
     if (actions.has(actionId)) return "Duplicate action: " + actionId;
     actions.add(actionId);
     if (!Array.isArray(parameters) || !parameters.length || !Array.isArray(triggers) || !triggers.length) {
-      return actionId + ": supply non-empty parameters and bindings";
+      return actionId + ": supply non-empty parameters and bindings. For a fixed chat command, omit this action and handle the message in logic.ts.";
     }
     const params = /* @__PURE__ */ new Map();
     for (const p of parameters) {
@@ -2655,11 +2655,11 @@ function extractControls(sf, filePath) {
     if (typeof label2 === "string") control.label = label2;
     const group = entry["group"];
     if (group === "ready.argument") {
-      diagnostics.push(diagnostic("control_group", "Declare action arguments in the actions export", { path: filePath }));
+      diagnostics.push(diagnostic("control_group", "Only actions generate ready.argument controls. Remove them from the controls array and declare action parameters instead.", { path: filePath }));
       return;
     }
     if (group === "ready.trigger") {
-      diagnostics.push(diagnostic("control_group", "Declare action triggers in the actions export", { path: filePath }));
+      diagnostics.push(diagnostic("control_group", "Only actions generate ready.trigger controls. Remove them from the controls array; handle fixed commands directly in logic.ts.", { path: filePath }));
       return;
     }
     if (typeof group === "string") control.group = group;

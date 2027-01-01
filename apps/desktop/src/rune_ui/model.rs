@@ -231,6 +231,7 @@ pub struct CreationItemRow {
     pub id: String,
     pub text: String,
     pub outward: bool,
+    pub action: Option<String>,
     pub status: String,
 }
 

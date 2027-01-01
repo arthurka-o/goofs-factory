@@ -1050,6 +1050,15 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                     changed = true;
                 }
             }
+            Event::ReviewedPlanKept(id, updated_at) => {
+                if state
+                    .creation_job(&id)
+                    .is_some_and(|row| row.updated_at == updated_at)
+                {
+                    state.inputs.remove(&screens::workbench::feedback_key(&id));
+                    changed = true;
+                }
+            }
             Event::CreationFeedbackFailed(id) => {
                 state.pending.remove(&format!("creation-feedback:{id}"));
                 state.workbench.feedback_failed(&id, &mut state.inputs);

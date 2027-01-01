@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { repoRoot, startDesktop } from "../lib/desktop.mjs";
+import { FIXED_LOGIC, TWO_CHAT_TEST } from "./creation-flow.mjs";
 import { assert, assertEqual, expectRpcError, freePort, readJson, sha256Hex, waitFor } from "../lib/util.mjs";
 
 const b64url = (buffer) => buffer.toString("base64url");
@@ -174,7 +175,7 @@ export default async function run() {
             output: {
               _tag: "llm.complete",
               text: "",
-              toolCalls: [{ id: "managed_call_1", name: "list_files", arguments: { path: "." } }],
+              toolCalls: [{ id: "managed_call_1", name: "list_files", arguments: {} }],
             },
             usage: { inputTokens: 12, outputTokens: 4, estimated: false },
             finishReason: "stop",
@@ -192,25 +193,31 @@ export default async function run() {
           finishReason: "stop",
         });
       }
-      if (url.pathname === "/v1/gateway/llm/complete" && text.includes("Streamer request:")) {
-        const fixture = JSON.stringify({
-          outcome: "contract",
+      if (url.pathname === "/v2/gateway/llm/complete" && text.includes("Raise the score when chat messages arrive.")) {
+        const fixture = {
+          input: { kind: "chat", value: "", quote: "chat messages" },
           name: "Managed Gateway Goof",
-          reason: "",
+          viewerOverlay: false,
           items: [{ text: "When a viewer chats, the goof raises its score by one.", outward: false }],
-        });
+        };
         return sendJson(res, 200, {
           requestId: payload.requestId,
-          output: { _tag: "llm.complete", text: fixture },
-          usage: { inputTokens: 12, outputTokens: 4, estimated: false },
+          output: { _tag: "llm.complete", text: JSON.stringify(fixture) },
+          usage: { inputTokens: 12, outputTokens: 4, estimated: true },
           finishReason: "stop",
         });
       }
-      if (url.pathname === "/v1/gateway/llm/complete" && text.includes("Streamer idea:")) {
+      if (text.includes("When a viewer chats, the goof raises its score by one.")) {
+        const creator = payload.input.tools?.some(tool => tool.name === "edit_file");
+        const done = messages.some(message => message.toolCallId === "repair");
+        const calls = done ? [{ id: "finish", name: "finish", arguments: { summary: "Counted each chat." } }] : [
+          { id: "first", name: "write_file", arguments: { path: "logic.ts", content: FIXED_LOGIC.replace("+ 1", "+ 2") } },
+          { id: "repair", name: "edit", arguments: { file_path: "logic.ts", old_string: "+ 2", new_string: "+ 1" } },
+        ];
         return sendJson(res, 200, {
           requestId: payload.requestId,
-          output: { _tag: "llm.complete", text: "Managed Gateway Goof" },
-          usage: { inputTokens: 12, outputTokens: 4, estimated: false },
+          output: creator ? { _tag: "llm.complete", text: "", toolCalls: calls } : { _tag: "llm.complete", text: TWO_CHAT_TEST },
+          usage: { inputTokens: 25, outputTokens: 15, estimated: false },
           finishReason: "stop",
         });
       }
@@ -410,8 +417,9 @@ export default async function run() {
     const continuation = agentCalls[1].payload.input.messages;
     const callMessage = continuation.find((message) => message.role === "assistant" && Array.isArray(message.toolCalls));
     const resultMessage = continuation.find((message) => message.role === "tool" && message.toolCallId === "managed_call_1");
-    assert(callMessage && callMessage.toolCalls.length === 1 && callMessage.toolCalls[0].name === "list_files" && callMessage.toolCalls[0].arguments?.path === ".", "managed agent forwards the native tool call");
-    assert(resultMessage && String(resultMessage.content).includes("workspace.list") && String(resultMessage.content).includes('"ok":true'), "managed agent forwards the paired tool result");
+    assert(callMessage && callMessage.toolCalls.length === 1 && callMessage.toolCalls[0].name === "list_files" && Object.keys(callMessage.toolCalls[0].arguments).length === 0, "the native continuation keeps the original empty arguments");
+    assert(resultMessage && String(resultMessage.content).includes("workspace.list") && String(resultMessage.content).includes('"ok":true') &&
+      JSON.parse(resultMessage.content).value.path === ".", "an omitted list path resolves to the scoped workspace root");
     await desktop.rpc("settings.set", { key: "integration.llm.mode", value: "byok" });
     const changedRoute = await desktop.rpc("agent.session.message", {
       sessionId: agentSession.id, content: "follow up on the same thread",
@@ -426,14 +434,36 @@ export default async function run() {
     }, { timeout: 10000, interval: 50, label: "managed creation interpretation" });
     assert(interpreted.stage === "awaiting_contract", "managed creation interpretation reaches the contract: " + JSON.stringify(interpreted.error || null));
     assert(interpreted.contract && interpreted.contract.items.some((item) => item.text === "When a viewer chats, the goof raises its score by one."), "managed creation interpretation uses the gateway fixture contract");
-    const interpretCall = gatewayCalls.find((call) => call.path === "/v1/gateway/llm/complete" && call.payload.input?.messages?.some((message) => typeof message.content === "string" && message.content.includes("Streamer request:\nRaise the score when chat messages arrive.")));
-    assert(interpretCall && interpretCall.authorization.startsWith("Bearer ") && interpretCall.payload.model !== "gpt-4o-mini", "managed creation interpretation uses the managed gateway despite stale settings");
-    assert(interpretCall.payload.input.messages.some((message) => message.role === "system" && message.content.includes("Goofs Factory creation interpreter")), "managed creation interpretation sends the creation interpreter system prompt");
-    const policy = interpretCall.payload.input.messages.find((message) => message.role === "system").content;
-    assert(policy.includes("streamer-chosen game") && policy.includes("automatic triggering") && policy.includes("once armed"), "interpretation distinguishes game phrases and armed automatic triggers");
-    assert(interpretCall.payload.input.messages.some((message) => message.role === "user" && message.content.includes('"obs.stream.stop"')), "the interpreter receives the stop capability for chat goofs");
-    assert(!(interpretCall.payload.input.tools || []).length, "managed creation interpretation is tool-free");
-    await desktop.rpc("creation.cancel", { jobId: creation.id });
+    const interpretCalls = gatewayCalls.filter(call => call.payload.input?.messages?.some(message =>
+      message.role === "user" && message.content?.includes("Raise the score when chat messages arrive.")));
+    assert(interpretCalls.length === 1 && interpretCalls[0].path === "/v2/gateway/llm/complete",
+      "a clear request needs one v2 turn without a separate naming pass");
+    const [interpretCall] = interpretCalls;
+    assert(interpretCall.authorization.startsWith("Bearer ") && interpretCall.payload.model !== "gpt-4o-mini",
+      "managed creation uses the managed gateway despite stale settings");
+    const policy = interpretCall.payload.input.messages.find(message => message.role === "system").content;
+    assert(policy.includes("game phrase") && policy.includes("automatic triggering") && policy.includes("once armed") &&
+      policy.includes("obs.stream.stop"), "the broker distinguishes chat games and armed automatic triggers");
+    assert(!interpretCall.payload.input.tools?.length && policy.includes("Return one JSON object"),
+      "the conversation requests data and has no workspace tools");
+    assert(!interpreted.contract.approvedAt && interpreted.contract.items[0].example?.input.kind === "chat",
+      "the desktop binds the input and waits for approval");
+    const trace = await desktop.rpc("creation.trace", { jobId: creation.id });
+    assert(trace.events.some(row => row.kind === "model_call" && row.payload.estimated && row.payload.inputTokens === 12),
+      "metered estimates retain the gateway flag in the saved job");
+    await desktop.rpc("creation.approve", { jobId: creation.id, ifUpdatedAt: interpreted.updatedAt });
+    const installed = await waitFor(async () => {
+      const current = await desktop.rpc("creation.get", { jobId: creation.id });
+      return ["done", "failed", "blocked"].includes(current.stage) && current;
+    }, { timeout: 60000, label: "managed scoped edit and delivery" });
+    assert(installed.stage === "done", "the builder applies a linked partial edit: " + JSON.stringify(installed.error));
+    const build = gatewayCalls.filter(call => call.payload.input?.tools?.some(tool => tool.name === "edit_file"));
+    const edit = build.at(-1)?.payload.input.messages.find(message => message.toolCalls?.some(call => call.id === "repair"));
+    const result = build.at(-1)?.payload.input.messages.find(message => message.toolCallId === "repair");
+    assert(build.length === 2 && edit?.toolCalls[1].name === "edit" && edit.toolCalls[1].arguments.file_path === "logic.ts" &&
+      JSON.parse(result.content).value.digest === sha256Hex(Buffer.from(FIXED_LOGIC)),
+      "the native edit keeps its original arguments and the full result digest");
+    assert(!agentCalls[0].payload.input.tools.some(tool => tool.name === "edit_file"), "partial edits stay within the builder");
 
     assert(expired.every(name => !existsSync(join(diagnostics, name))) && existsSync(join(diagnostics, "unrelated.jsonl")),
       "retention removes only expired diagnostic files");
@@ -475,32 +505,47 @@ export default async function run() {
     const cacheRows = [
       { tsMs: 1, event: "creation.stage", jobId: cacheJob, sessionId: cacheSession },
       { tsMs: 2, event: "gateway.response", route: "/v1/gateway", sessionId: cacheSession, requestId: cacheRequest, inputTokens: 100, cachedInputTokens: 40, model: "model-a" },
-      { tsMs: 3, event: "model.response", sessionId: cacheSession, requestId: cacheRequest, inputTokens: 100, model: "desktop-model", stage: "build" },
+      { tsMs: 3, event: "model.response", sessionId: cacheSession, requestId: cacheRequest, inputTokens: 100, outputTokens: 12, estimated: true, model: "desktop-model", stage: "build" },
       { tsMs: 4, event: "gateway.response", route: "/v1/gateway", sessionId: cacheSession, requestId: cacheRequest, inputTokens: 100, cachedInputTokens: 40, replayed: true },
-      { tsMs: 5, event: "gateway.response", route: "/v1/gateway", sessionId: cacheSession, requestId: "4".repeat(32), inputTokens: 50, cachedInputTokens: 0, model: "model-a", stage: "build" },
+      { tsMs: 5, event: "gateway.response", route: "/v1/gateway", sessionId: cacheSession, requestId: "4".repeat(32), inputTokens: 50, outputTokens: 10, cachedInputTokens: 0, model: "model-a", stage: "build" },
       { tsMs: 6, event: "gateway.response", route: "/v1/gateway", sessionId: cacheSession, requestId: "5".repeat(32), inputTokens: 999, model: "model-b", stage: "repair" },
       { tsMs: 7, event: "gateway.response", route: "/v1/gateway", sessionId: cacheSession, requestId: "6".repeat(32), inputTokens: 10, cachedInputTokens: 30, cacheInvalid: "above_prompt", model: "model-b", stage: "repair" },
       { tsMs: 8, event: "gateway.response", route: "/v1/gateway", sessionId: cacheSession, requestId: "7".repeat(32), inputTokens: 20, cachedInputTokens: -5, model: "__proto__" },
       { tsMs: 9, event: "gateway.response", route: "/v1/gateway", sessionId: cacheSession, requestId: "8".repeat(32), inputTokens: 30, cachedInputTokens: 12.5, model: "model-c" },
       { tsMs: 10, event: "gateway.response", route: "/v1/gateway", sessionId: cacheSession, requestId: "9".repeat(32), characters: 12 },
+      { tsMs: 11, event: "gateway.error", operation: "tts.speak", sessionId: cacheSession, requestId: "a".repeat(32) },
+      { tsMs: 12, event: "model.request", sessionId: cacheSession, requestId: "b".repeat(32) },
+      { tsMs: 13, event: "gateway.error", operation: "llm.complete", sessionId: cacheSession, requestId: "b".repeat(32) },
+      { tsMs: 14, event: "model.error", sessionId: cacheSession, requestId: "b".repeat(32) },
+      { tsMs: 15, event: "gateway.request", operation: "llm.complete", sessionId: cacheSession, requestId: "c".repeat(32) },
+      { tsMs: 16, event: "model.response", sessionId: cacheSession, requestId: "d".repeat(32), inputTokens: 100, outputTokens: 4 },
+      { tsMs: 17, event: "gateway.response", sessionId: cacheSession, requestId: "d".repeat(32), replayed: true, inputTokens: 100, outputTokens: 4 },
     ];
     writeFileSync(join(cacheDir, `events-${cacheStamp}.jsonl`), cacheRows.map(row => JSON.stringify(row)).join("\n") + "\n");
-    const cacheRun = spawnSync(process.execPath, ["scripts/debug.mjs", "diagnostics", cacheJob, "--profile", cacheRoot, "--server-dir", cacheDir],
+    const cacheRun = spawnSync(process.execPath, ["scripts/debug.mjs", "diagnostics", cacheJob, "--profile", cacheRoot, "--server-dir", cacheDir,
+      "--input-usd-per-million", "1", "--output-usd-per-million", "2", "--cached-input-usd-per-million", "0.02"],
       { cwd: repoRoot, encoding: "utf8" });
     assert(cacheRun.status === 0, "the diagnostics CLI reads the cache fixture: " + cacheRun.stderr);
     const cacheReport = JSON.parse(cacheRun.stdout);
-    assertEqual(cacheReport.cache.calls, 6, "cache summary counts each request once");
+    assertEqual(cacheReport.cache.calls, 8, "cache summary counts each request once");
     assertEqual(cacheReport.cache.reportedCalls, 5, "cache summary counts reported calls");
     assertEqual(cacheReport.cache.invalidCalls, 3, "cache summary flags invalid counts");
-    assertEqual(cacheReport.cache.unknownCalls, 1, "an absent cache report is unknown");
-    assertEqual(cacheReport.cache.replayedRows, 1, "cache summary skips replays");
-    assertEqual(cacheReport.cache.collapsedRows, 1, "cache summary collapses repeated request rows");
+    assertEqual(cacheReport.cache.unknownCalls, 3, "an absent cache report is unknown");
+    assertEqual(cacheReport.cache.replayedRows, 2, "cache summary skips replays");
+    assertEqual(cacheReport.cache.collapsedRows, 3, "cache summary collapses repeated request rows");
     assertEqual(cacheReport.cache.promptInputTokens, 150, "invalid counts leave the hit rate denominator");
     assertEqual(cacheReport.cache.cachedInputTokens, 40, "invalid counts leave the hit rate numerator");
+    assertEqual(cacheReport.cache.knownFreshInputTokens, 110, "fresh input excludes both cache reads and unknown prompts");
+    assertEqual(cacheReport.cache.unknownCacheInputTokens, 1059, "unpriced input includes absent and invalid cache figures once");
+    assertEqual(cacheReport.cache.outputTokens, 22, "the desktop can supply missing output for the matching request");
+    assertEqual(cacheReport.cache.missingUsageCalls, 6, "an LLM error and an interrupted request each count once alongside partial usage");
+    assertEqual(cacheReport.cache.estimatedUsageCalls, 1, "an estimated fallback completion stays marked in a merged request");
+    assertEqual(cacheReport.cache.estimatedUsd, null, "incomplete diagnostics cannot give a complete price");
     assertEqual(cacheReport.cache.hitRate, 40 / 150, "hit rate covers valid cached over prompt input");
-    assertEqual(cacheReport.cache.reportingCoverage, 5 / 6, "reporting coverage includes invalid reports");
+    assertEqual(cacheReport.cache.reportingCoverage, 5 / 8, "reporting coverage includes invalid reports");
     assert(Array.isArray(cacheReport.cache.byModel) && Array.isArray(cacheReport.cache.byStage), "aggregates are entry arrays");
     const modelA = cacheReport.cache.byModel.find((entry) => entry.model === "model-a");
+    assertEqual(modelA.estimatedUsd, (110 + 40 * .02 + 22 * 2) / 1e6, "merged diagnostics price each metered request once");
     assertEqual(modelA?.hitRate, 40 / 150, "the model aggregate uses the gateway model");
     assert(cacheReport.cache.byModel.every((entry) => entry.model !== "desktop-model"), "a desktop model label does not override the gateway model");
     const stageBuild = cacheReport.cache.byStage.find((entry) => entry.stage === "build");

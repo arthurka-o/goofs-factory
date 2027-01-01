@@ -1,11 +1,13 @@
 // QA case: a stuck revision reconstructs from its pinned base; a changed base blocks first.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { executeCase } from "../../scripts/debug/qa/run.mjs";
 import * as phrase from "../../scripts/debug/scenarios/qa/phrase-revision.mjs";
+import { conversation, goal } from "./creation-brief.mjs";
+import { replayGoal } from "./creation-observations.mjs";
 import { repoRoot } from "../lib/desktop.mjs";
 import { assert, waitFor } from "../lib/util.mjs";
 
@@ -30,7 +32,7 @@ function linkCalls(db, session, batches) {
   let cursor = 0;
   batches.forEach((tools, turn) => {
     const calls = tools.map(({ tool, ...args }, i) => ({ id: "call-" + i, name: tool, arguments: args }));
-    insert.run("builder-" + turn, session, time++, JSON.stringify(calls));
+    insert.run(session + "-builder-" + turn, session, time++, JSON.stringify(calls));
     for (const call of calls) link.run(call.id, time++, rows[cursor++].id);
   });
 }
@@ -77,8 +79,222 @@ async function checkFailedTurn(runDebug, removeEvidence) {
   finally { if (report.runId) removeEvidence(report); }
 }
 
+async function checkReapproval(runDebug, removeEvidence) {
+  const scripts = replayGoal();
+  const invalid = { text: "{invalid" };
+  const button = label => ({ kind: "button", value: label, quote: label + " button" });
+  const count = "show a private count";
+  const rule = label => ({ text: `Press ${label} to say GOAL! via TTS and ${count}.`, outward: true });
+  const chosen = "Use the Goal button";
+  const question = { outcome: "clarify", reply: "Which button should mark a goal?", choices: [
+    { label: chosen, description: "You mark the goal in Studio." },
+    { label: "Let chat send !goal", description: "Anyone can mark a goal." },
+  ] };
+  const source = event => "export const scenarios = " + JSON.stringify([
+    { id: "item-1", steps: [{ event, expect: [{ path: "score", equals: 1 }] }] },
+  ]) + ";";
+  scripts.creation.conversation.splice(2, 3,
+    { input: button("Cheer"), condition: count, items: [rule("Cheer")], viewerOverlay: false },
+    { input: button("Goal"), changes: [{ id: "item-1", ...rule("Goal") }] },
+    invalid, invalid);
+  scripts.creation.acceptance = [
+    { source: source({ type: "custom", name: "game.goal" }) }, question,
+    { source: "export const scenarios = [];" }, { source: source({ type: "control", id: "goal", value: true }) },
+  ];
+  const { report, exitCode } = await executeCase({
+    id: "qa-reapprove", inputs: {}, required: ["clarify", "discard", "reapprove", "replay", "reject.stale"],
+    run: ({ session, check }) => session("reapprove", scripts, async desktop => {
+      const c = conversation(desktop);
+      const job = await c.feedback(await c.feedback(await c.start(goal.description), goal.voice), "Use a Cheer button and " + count + ".");
+      const { id } = job;
+      const settled = () => waitFor(async () => {
+        const row = await c.settled(id);
+        return !["accepting", "building", "verifying"].includes(row.stage) && row;
+      }, { label: "verification", timeout: 45000 });
+      await c.approve(job);
+      const prompt = await settled();
+      check("clarify", prompt.result?.requiresAnswer && !prompt.contract?.approvedAt && prompt.result.review.at(-1).choices[0] === chosen);
+      const updated = await c.feedback(prompt, chosen);
+      const failed = await c.feedback(updated, "Try this optional edit.");
+      await desktop.rpc("creation.keep", { jobId: id, ifUpdatedAt: failed.updatedAt });
+      const kept = await c.settled(id);
+      check("discard", !kept.error && !kept.result.retryAnswer && kept.contract.revision === 2);
+      await c.approve(kept);
+      const finished = await settled();
+      check("reapprove", finished.stage === "done" && finished.contract.revision === 2);
+      await desktop.close();
+      const db = new DatabaseSync(join(desktop.profile, "goofs.db"));
+      const replay = () => reportOf(runDebug(["qa", "run", "--job", id, "--mode", "reconstructed", "--profile", desktop.profile]));
+      try {
+        linkCalls(db, finished.result.sessionId, scripts.agent.map(turn => turn.tool_calls));
+        const made = replay();
+        try {
+          check("replay", made?.status === "pass" && made.substitutions.includes("creation.synthetic_custom_input") &&
+            made.substitutions.includes("creation.synthetic_invalid_acceptance") && made.checks.some(c => c.id === "repro.approval") &&
+            !JSON.stringify(made).includes(chosen), "replay", made?.firstIssue ?? "ok");
+        } finally { if (made?.runId) removeEvidence(made); }
+        db.prepare(`UPDATE creation_events SET payload_json = json_set(payload_json, '$.revision', 2)
+          WHERE job_id = ? AND kind = 'contract_approved' AND json_extract(payload_json, '$.revision') = 1`).run(id);
+        const refused = replay();
+        try { check("reject.stale", refused?.firstIssue === "approval_revision_mismatch" && !refused.runId); }
+        finally { if (refused?.runId) removeEvidence(refused); }
+      } finally { db.close(); }
+    }),
+  });
+  try {
+    assert(exitCode === 0, "re-approval failed at " + report.firstIssue + " " + (report.errorCode ?? "") +
+      " " + JSON.stringify(report.checks.filter(row => row.status !== "pass")));
+  } finally { if (report.runId) removeEvidence(report); }
+}
+async function checkBriefReplay(runDebug, removeEvidence) {
+  const scripts = replayGoal();
+  scripts.creation.conversation[0].choices = [
+    { label: goal.voice, description: "Use your configured voice." },
+    { label: "Play my own recording", description: "Use a clip in Configure." },
+  ];
+  const invalid = { outcome: "not-an-answer" };
+  scripts.creation.conversation.splice(2, 0, invalid, invalid);
+  const interrupted = { conversation: [...scripts.creation.conversation.slice(0, 4),
+    ...scripts.creation.conversation.slice(0, 3), { delayMs: 15000, ...invalid }] };
+  const first = scripts.agent[0].tool_calls;
+  first.unshift({ tool: "list_files" }, { tool: "list_files", path: "assets" });
+  const panel = first.splice(first.findIndex(c => c.path === "panel.tsx"), 1)[0];
+  first.push({ ...panel, content: "export default 0;" }, { ...panel, content: "export default 1;" });
+  scripts.agent[1].tool_calls.unshift(
+    { tool: "edit_file", path: "panel.tsx", old_string: "absent", new_string: "unchanged" },
+    { tool: "edit_file", path: "panel.tsx", old_string: "1;", new_string: "'счёт';" }, panel);
+  const revise = { tool_calls: [{ tool: "edit_file", file_path: "logic.ts", old_string: "GOAL!", new_string: "BRAVO!" }, ...scripts.agent.at(-1).tool_calls] };
+  scripts.creation.conversation.push({ line: "BRAVO!" });
+  const { report, exitCode } = await executeCase({
+    id: "qa-brief-turns", inputs: {}, required: ["resume", "failed.turn", "replay.delivery", "reject.reordered", "reject.length", "reject.superseded",
+      "reject.edit", "reject.observation", "reject.summary", "revised", "replay.revision", "reject.base", "reject.archive", "reject.delivery", "reject.prior"],
+    run: ({ session, check }) => session("brief", { agent: [...scripts.agent, revise], creation: interrupted }, async (desktop, restart) => {
+      let c = conversation(desktop);
+      const ask = async () => c.feedback(await c.start(goal.description), goal.voice, 0);
+      const failed = await c.feedback(await ask(), goal.signal);
+      const pending = await ask();
+      await desktop.rpc("creation.feedback", { jobId: pending.id, ifUpdatedAt: pending.updatedAt, message: goal.signal });
+      await waitFor(async () => (await desktop.rpc("creation.events", { jobId: pending.id })).events
+        .some(e => e.kind === "interpret_rejected"), { label: "correction in flight", timeout: 5000 });
+      await desktop.close();
+      writeFileSync(join(desktop.profile, "creation.json"), JSON.stringify({ conversation: scripts.creation.conversation.slice(2) }));
+      desktop = await restart();
+      c = conversation(desktop);
+      check("resume", (await c.settled(pending.id)).stage === "interrupted");
+      await desktop.rpc("creation.resume", { jobId: pending.id });
+      const dropped = await c.settled(pending.id);
+      if (dropped.error?.tag !== "invalid_interpret") throw Object.assign(new Error(), { reason: "missing.retry" });
+      const edited = await c.feedback(dropped, "I press the Goal button in Studio. Audio only, please.");
+      const answered = await c.feedback(edited, "Where is the button?");
+      const ready = await c.feedback(answered, "Change the Studio button label to Goal. Keep GOAL!");
+      if (ready.error) throw Object.assign(new Error(),{ reason: "ready." + ready.error.tag });
+      await c.approve(ready);
+      await waitFor(async () => {
+        const job = await c.settled(ready.id);
+        return ["failed", "done"].includes(job.stage);
+      }, { label: "brief delivery", timeout: 30000 });
+      const completed = await c.settled(ready.id);
+      if (completed.stage !== "done") throw Object.assign(new Error(),{reason:"delivery." + completed.error?.tag});
+      await desktop.rpc("goofs.rename", { goofId: completed.goofId, name: "Announcer in Studio" });
+      const message = "Say BRAVO! instead with the same button and voice.";
+      const revision = await desktop.rpc("creation.revise", { goofId: completed.goofId, message });
+      await c.approve(await c.settled(revision.id));
+      const delivered = await waitFor(async () => {
+        const job = await c.settled(revision.id);
+        return ["done", "failed"].includes(job.stage) && job;
+      }, { label: "revision delivery", timeout: 30000 });
+      check("revised", delivered.stage === "done" && delivered.result.treeSha256 !== completed.result.treeSha256 &&
+        delivered.contract.revision === completed.contract.revision + 1);
+      await desktop.close();
+      const sessionDb = new DatabaseSync(join(desktop.profile, "goofs.db"));
+      let basePin;
+      try {
+        basePin = JSON.parse(sessionDb.prepare("SELECT request_json FROM creation_jobs WHERE id = ?").get(revision.id).request_json).baseTree;
+        linkCalls(sessionDb, completed.result.sessionId, scripts.agent.map(turn => turn.tool_calls));
+        linkCalls(sessionDb, delivered.result.sessionId, [revise.tool_calls]);
+      } finally { sessionDb.close(); }
+      function checkReplay(id, key, verify) {
+        const result = runDebug(["qa", "run", "--job", id, "--mode", "reconstructed", "--profile", desktop.profile]);
+        const made = reportOf(result);
+        try {
+          if (!verify(made)) throw Object.assign(new Error(), { reason: key + " " + state(made, result) });
+          check(key, !JSON.stringify(made).includes(goal.signal));
+        } finally { if (made?.runId) removeEvidence(made); }
+      }
+      checkReplay(revision.id, "replay.revision", r => r?.status === "pass" &&
+        r.substitutions.includes("creation.base_from_accepted_candidate") && r.substitutions.includes("creation.renamed_manifest_from_backup") &&
+        r.substitutions.includes("agent.edit_from_linked_call") &&
+        r.checks.some(c => c.id === "repro.delivery"));
+      const backups = join(desktop.profile, "backups", "goofs", completed.goofId);
+      const old = readdirSync(backups).find(name => name.endsWith(basePin.slice(0, 12)));
+      const archive = join(backups, old, "goof.json");
+      const bytes = readFileSync(archive);
+      try {
+        writeFileSync(archive, Buffer.concat([bytes, Buffer.from("\n")]));
+        checkReplay(revision.id, "reject.archive", r => r?.firstIssue === "base_changed" && !r.runId);
+      } finally { writeFileSync(archive, bytes); }
+      const prior = join(desktop.profile, "candidates", completed.goofId, completed.result.candidateId, "source", "logic.ts");
+      const source = readFileSync(prior);
+      try {
+        writeFileSync(prior, Buffer.concat([source, Buffer.from("\n")]));
+        checkReplay(revision.id, "reject.base", r => r?.firstIssue === "base_changed" && !r.runId);
+      } finally { writeFileSync(prior, source); }
+      checkReplay(failed.id, "failed.turn", r => r?.status === "pass" &&
+        r.substitutions.includes("creation.synthetic_invalid_contribution"));
+      checkReplay(ready.id, "replay.delivery", r => r?.status === "pass" &&
+        r.substitutions.includes("creation.interrupted_attempt_omitted") &&
+        r.substitutions.includes("creation.host_examples") && r.substitutions.includes("agent.operation_from_receipt") &&
+        r.substitutions.includes("creation.synthetic_discarded_reply") && r.substitutions.includes("agent.write_from_linked_call") &&
+        r.checks.some(c => c.id === "repro.delivery"));
+      const db = new DatabaseSync(join(desktop.profile, "goofs.db"));
+      try {
+        const batches = scripts.agent.map(turn => turn.tool_calls);
+        const changedEdit = structuredClone(batches);
+        changedEdit[1][1].new_string = "2;";
+        linkCalls(db, completed.result.sessionId, changedEdit);
+        checkReplay(ready.id, "reject.edit", r => r?.firstIssue === "tool_receipt_mismatch" && !r.runId);
+        const changedWrites = structuredClone(batches);
+        changedWrites[0].at(-2).content = "export default 2;";
+        linkCalls(db, completed.result.sessionId, changedWrites);
+        checkReplay(ready.id, "reject.superseded", r => r?.firstIssue === "write_digest_mismatch" && !r.runId);
+        linkCalls(db, completed.result.sessionId, batches);
+        const reply = db.prepare("SELECT seq, payload_json FROM creation_events WHERE job_id = ? AND kind = 'reply_submitted' ORDER BY seq LIMIT 1").get(ready.id);
+        const update = db.prepare("UPDATE creation_events SET payload_json = ? WHERE job_id = ? AND seq = ?");
+        update.run(JSON.stringify({ ...JSON.parse(reply.payload_json), messageChars: 42 }), ready.id, reply.seq);
+        checkReplay(ready.id, "reject.length", r => r?.firstIssue === "conversation_receipt_mismatch" && !r.runId);
+        update.run(reply.payload_json, ready.id, reply.seq);
+        const delivery = db.prepare("SELECT seq, payload_json FROM creation_events WHERE job_id = ? AND kind = 'delivered'").get(ready.id);
+        update.run(JSON.stringify({ ...JSON.parse(delivery.payload_json), candidateId: delivered.result.candidateId }), ready.id, delivery.seq);
+        checkReplay(ready.id, "reject.delivery", r => r?.firstIssue === "delivery_receipt_mismatch" && !r.runId);
+        checkReplay(revision.id, "reject.prior", r => r?.firstIssue === "base_candidate_missing" && !r.runId);
+        update.run(delivery.payload_json, ready.id, delivery.seq);
+        const verification = db.prepare("SELECT seq, payload_json FROM creation_events WHERE job_id = ? AND kind = 'verification' ORDER BY seq LIMIT 1").get(ready.id);
+        const round = JSON.parse(verification.payload_json);
+        round.observations[0].calls += 1;
+        update.run(JSON.stringify(round), ready.id, verification.seq);
+        checkReplay(ready.id, "reject.observation", r => r?.firstIssue === "repro.verifier");
+        update.run(verification.payload_json, ready.id, verification.seq);
+        const storedPlan = db.prepare("SELECT contract_json FROM creation_jobs WHERE id = ?").get(ready.id);
+        const setPlan = db.prepare("UPDATE creation_jobs SET contract_json = ? WHERE id = ?");
+        setPlan.run(JSON.stringify({ ...JSON.parse(storedPlan.contract_json), cardDescription: "A different promise." }), ready.id);
+        checkReplay(ready.id, "reject.summary", r => r?.firstIssue === "repro.contract");
+        setPlan.run(storedPlan.contract_json, ready.id);
+        const receipt = db.prepare("SELECT result_json FROM creation_jobs WHERE id = ?").get(ready.id);
+        const changed = JSON.parse(receipt.result_json);
+        changed.briefTurns.reverse();
+        db.prepare("UPDATE creation_jobs SET result_json = ? WHERE id = ?").run(JSON.stringify(changed), ready.id);
+      } finally { db.close(); }
+      checkReplay(ready.id, "reject.reordered", r => r?.status === "blocked" && r.firstIssue === "conversation_receipt_mismatch");
+    }),
+  });
+  try { assert(exitCode === 0, "conversation receipts: " + report.firstIssue + " " + (report.errorCode ?? "")); }
+  finally { if (report.runId) removeEvidence(report); }
+}
+
 export async function checkRevisionHistory({ runDebug, removeEvidence }) {
   await checkFailedTurn(runDebug, removeEvidence);
+  await checkBriefReplay(runDebug, removeEvidence);
+  await checkReapproval(runDebug, removeEvidence);
   const creation = structuredClone(phrase.creation);
   const selected = "Match a chat message";
   const choice = "Use a countdown";

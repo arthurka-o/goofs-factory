@@ -61,6 +61,12 @@ pub struct ScenarioStep {
     pub event: Option<Value>,
     #[serde(default)]
     pub expect: Vec<Expectation>,
+    #[serde(
+        default,
+        rename = "expectSpeech",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub expect_speech: Option<Vec<String>>,
 }
 
 /// One approved scenario with a stable id.
@@ -81,10 +87,24 @@ pub struct ScenarioReport {
     pub ok: bool,
     pub failures: Vec<String>,
     pub calls: Vec<RecordedCall>,
-    pub final_state: Value,
-    /// States seen after each scenario step, used to fork preview states.
     #[serde(skip)]
-    pub states: Vec<(String, Value)>,
+    pub(crate) seed: u64,
+    #[serde(skip)]
+    pub(crate) steps: Vec<StepTrace>,
+    #[serde(skip)]
+    pub(crate) errors: Vec<super::TaskError>,
+    pub final_state: Value,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct StepTrace {
+    pub calls: std::ops::Range<usize>,
+    pub trigger_off: bool,
+    pub after_clock: usize,
+    pub failed_checks: Vec<usize>,
+    pub last_wakeup: Option<i64>,
+    pub input: String,
+    pub at_ms: i64,
 }
 
 /// The simulated host: seeded answers, no process boundary.
@@ -126,6 +146,10 @@ impl TestHost {
         events.push_back(event);
     }
 
+    fn call_count(&self) -> usize {
+        self.calls.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
     #[cfg(feature = "rune-ui")]
     pub(crate) fn take_calls(&self) -> Vec<RecordedCall> {
         std::mem::take(&mut *self.calls.lock().unwrap_or_else(|e| e.into_inner()))
@@ -155,17 +179,32 @@ impl SimulationHost for TestHost {
     }
 
     fn simulate(&self, effect: &HostEffect, at_ms: i64) -> Result<Value, SimulationError> {
-        let binding = effect.binding().to_string();
-        let args = serde_json::to_value(effect).unwrap_or(Value::Null);
+        let activity = match effect {
+            HostEffect::Twitch { binding, args }
+                if matches!(
+                    binding.as_str(),
+                    "twitch.poll.manage" | "twitch.prediction.manage"
+                ) =>
+            {
+                Some(self.manage_activity(binding, args))
+            }
+            _ => None,
+        };
         self.calls
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .push(RecordedCall {
-                binding: binding.clone(),
-                args,
+                binding: effect.binding().to_owned(),
+                args: serde_json::to_value(effect).unwrap_or(Value::Null),
                 at_ms,
+                activity: activity
+                    .as_ref()
+                    .and_then(|r| r.as_ref().ok())
+                    .map(|(op, _)| *op),
             });
-
+        if let Some(result) = activity {
+            return result.map(|(_, data)| data);
+        }
         let answer = match effect {
             HostEffect::ChatSend { text, .. } => json!({
                 "sent": true,
@@ -220,11 +259,6 @@ impl SimulationHost for TestHost {
                 "code": "played",
                 "cue": asset,
             }),
-            HostEffect::Twitch { binding, args }
-                if binding == "twitch.poll.manage" || binding == "twitch.prediction.manage" =>
-            {
-                return self.manage_activity(binding, args);
-            }
             HostEffect::Twitch { binding, args } => self.simulate_twitch(binding, args),
             HostEffect::SetState { .. }
             | HostEffect::Emit { .. }
@@ -242,7 +276,11 @@ impl SimulationHost for TestHost {
 }
 
 impl TestHost {
-    fn manage_activity(&self, binding: &str, args: &Value) -> Result<Value, SimulationError> {
+    fn manage_activity(
+        &self,
+        binding: &str,
+        args: &Value,
+    ) -> Result<(&'static str, Value), SimulationError> {
         let poll = binding == "twitch.poll.manage";
         let mut records = if poll { &self.polls } else { &self.predictions }
             .lock()
@@ -251,11 +289,14 @@ impl TestHost {
         let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
         let action = text("action").to_ascii_lowercase();
         if matches!(action.as_str(), "read" | "list") {
-            return Ok(if poll {
-                json!({"polls":*records})
-            } else {
-                json!({"predictions":*records})
-            });
+            return Ok((
+                "read",
+                if poll {
+                    json!({"polls":*records})
+                } else {
+                    json!({"predictions":*records})
+                },
+            ));
         }
         let id = text(if poll { "pollId" } else { "predictionId" });
         if id.is_empty() && matches!(action.as_str(), "" | "create") {
@@ -288,7 +329,7 @@ impl TestHost {
             if !poll {
                 result["outcomes"] = json!(choices);
             }
-            return Ok(result);
+            return Ok(("create", result));
         }
         let record = records
             .iter_mut()
@@ -300,12 +341,12 @@ impl TestHost {
         } else {
             status.as_str()
         };
-        let (status, state) = match (poll, op) {
-            (true, "archive" | "archived") => ("ARCHIVED", "archived"),
-            (true, "" | "end" | "terminate" | "terminated") => ("TERMINATED", "closed"),
-            (false, "lock" | "locked") => ("LOCKED", "locked"),
-            (false, "cancel" | "canceled" | "cancelled") => ("CANCELED", "closed"),
-            (false, "" | "end" | "resolve" | "resolved") => ("RESOLVED", "closed"),
+        let (status, state, operation) = match (poll, op) {
+            (true, "archive" | "archived") => ("ARCHIVED", "archived", "archive"),
+            (true, "" | "end" | "terminate" | "terminated") => ("TERMINATED", "closed", "end"),
+            (false, "lock" | "locked") => ("LOCKED", "locked", "lock"),
+            (false, "cancel" | "canceled" | "cancelled") => ("CANCELED", "closed", "cancel"),
+            (false, "" | "end" | "resolve" | "resolved") => ("RESOLVED", "closed", "resolve"),
             _ => return Err(invalid("unknown activity action")),
         };
         if record["status"] != "ACTIVE"
@@ -329,7 +370,7 @@ impl TestHost {
             result["winningOutcomeId"] = json!(winner);
         }
         record["status"] = json!(status);
-        Ok(result)
+        Ok((operation, result))
     }
 
     fn simulate_twitch(&self, binding: &str, args: &Value) -> Value {
@@ -430,11 +471,26 @@ impl ScenarioRunner {
     pub fn run_bundle(&self, bundle: &LogicBundle, scenarios: &[Scenario]) -> Vec<ScenarioReport> {
         scenarios
             .iter()
-            .map(|scenario| self.run_one(bundle, scenario))
+            .map(|scenario| self.run_resolving(bundle, scenario, |_, event| Ok(event)))
             .collect()
     }
 
-    fn run_one(&self, bundle: &LogicBundle, scenario: &Scenario) -> ScenarioReport {
+    pub(crate) fn run_resolving(
+        &self,
+        bundle: &LogicBundle,
+        scenario: &Scenario,
+        resolve: impl FnMut(&PsychoRunner, HostEvent) -> Result<HostEvent, String>,
+    ) -> ScenarioReport {
+        self.run_traced(bundle, scenario, resolve, |_, _, _, _| {})
+    }
+
+    pub(crate) fn run_traced(
+        &self,
+        bundle: &LogicBundle,
+        scenario: &Scenario,
+        mut resolve: impl FnMut(&PsychoRunner, HostEvent) -> Result<HostEvent, String>,
+        mut inspect: impl FnMut(usize, &StepTrace, Value, &PsychoRunner),
+    ) -> ScenarioReport {
         let seed = scenario.seed.unwrap_or(self.config.random_seed);
         let mut config = self.config.clone();
         config.instance_id = format!("{}-{}", self.config.instance_id, scenario.id);
@@ -450,11 +506,13 @@ impl ScenarioRunner {
             failures.push(format!("load failed: {}", error.tag()));
             return ScenarioReport {
                 scenario_id: scenario.id.clone(),
+                seed,
                 ok: false,
                 failures,
                 calls: host.calls(),
                 final_state: Value::Null,
-                states: Vec::new(),
+                steps: Vec::new(),
+                errors: runner.task_errors(),
             };
         }
         runner.preset_controls(self.defaults.clone());
@@ -463,26 +521,49 @@ impl ScenarioRunner {
             let _ = runner.stop();
             return ScenarioReport {
                 scenario_id: scenario.id.clone(),
+                seed,
                 ok: false,
                 failures,
                 calls: host.calls(),
                 final_state: runner.state(),
-                states: Vec::new(),
+                steps: Vec::new(),
+                errors: runner.task_errors(),
             };
         }
 
         let mut clock = config.clock_seed as i64;
-        let mut states: Vec<(String, Value)> = Vec::new();
+        let mut steps = Vec::new();
+        let mut from = 0;
         for (index, step) in scenario.steps.iter().enumerate() {
+            let mut trigger_off = false;
+            let mut input = "clock".to_string();
+            let mut last_wakeup = None;
             if let Some(at_ms) = step.at_ms {
                 clock = at_ms;
-                if !advance_clock(&mut runner, at_ms, index, &mut failures) {
-                    break;
+                match advance_clock(&mut runner, at_ms, index) {
+                    Ok(deadline) => last_wakeup = deadline,
+                    Err(message) => {
+                        failures.push(message);
+                        break;
+                    }
                 }
             }
+            let after_clock = host.call_count();
             if let Some(event) = &step.event {
                 match host_event_from_sdk(event, clock) {
                     Ok(host_event) => {
+                        let host_event = match resolve(&runner, host_event) {
+                            Ok(event) => event,
+                            Err(message) => {
+                                failures.push(format!("step {index}: {message}"));
+                                break;
+                            }
+                        };
+                        input = match &host_event {
+                            HostEvent::Control { id, .. } => format!("control.{id}"),
+                            HostEvent::Twitch { kind, .. } => format!("twitch.{kind}"),
+                            _ => host_event.kind().to_owned(),
+                        };
                         if let HostEvent::Control { id, .. } = &host_event
                             && config.pinned_arguments.contains(id)
                         {
@@ -492,9 +573,12 @@ impl ScenarioRunner {
                         if let HostEvent::Twitch { kind, payload } = &host_event {
                             host.remember_twitch(kind, payload);
                         }
-                        if let Err(error) = runner.push_event(host_event) {
-                            failures.push(format!("step {index}: {}", error.tag()));
-                            break;
+                        match runner.push_event(host_event) {
+                            Ok(status) => trigger_off = status == super::InputStatus::TriggerOff,
+                            Err(error) => {
+                                failures.push(format!("step {index}: {}", error.tag()));
+                                break;
+                            }
                         }
                     }
                     Err(error) => {
@@ -507,29 +591,50 @@ impl ScenarioRunner {
                 failures.push(format!("step {index}: tick failed: {}", error.tag()));
                 break;
             }
+            let end = host.call_count();
             let state = runner.state();
-            if !state.is_null() {
-                states.push((format!("{}:step{}", scenario.id, index + 1), state.clone()));
-            }
-            for expectation in &step.expect {
+            let mut failed_checks = Vec::new();
+            for (check, expectation) in step.expect.iter().enumerate() {
                 if let Some(failure) = check_expectation(&state, expectation) {
+                    failed_checks.push(check);
                     failures.push(format!("step {index}: {failure}"));
                 }
             }
+            if let Some(expected) = &step.expect_speech {
+                let calls = host.calls.lock().unwrap_or_else(|e| e.into_inner());
+                if !speech_matches(expected, calls[from..end].iter()) {
+                    failures.push(format!(
+                        "step {}: speech requests did not match expectSpeech",
+                        index + 1
+                    ));
+                }
+            }
+            let trace = StepTrace {
+                calls: from..end,
+                after_clock,
+                failed_checks,
+                last_wakeup,
+                trigger_off,
+                input,
+                at_ms: clock,
+            };
+            inspect(index, &trace, state, &runner);
+            steps.push(trace);
+            from = end;
         }
-
         let final_state = runner.state();
-        if !final_state.is_null() && !states.last().is_some_and(|(_, last)| last == &final_state) {
-            states.push((format!("{}:final", scenario.id), final_state.clone()));
-        }
+        // Stopping cancels pending nextEvent calls; those cancellations are not scenario failures.
+        let errors = runner.task_errors();
         let _ = runner.stop();
         ScenarioReport {
             scenario_id: scenario.id.clone(),
+            seed,
             ok: failures.is_empty(),
             failures,
             calls: host.calls(),
             final_state,
-            states,
+            steps,
+            errors,
         }
     }
 }
@@ -537,37 +642,43 @@ impl ScenarioRunner {
 /// The most timer wakeups one scenario step may run before the logic is treated as looping.
 const MAX_TIMER_WAKEUPS: usize = 4_096;
 
+// Return the last deadline actually run, not the next one scheduled at the start of the step.
 pub(crate) fn advance_clock(
     runner: &mut PsychoRunner,
     target_ms: i64,
     step: usize,
-    failures: &mut Vec<String>,
-) -> bool {
+) -> Result<Option<i64>, String> {
     let mut wakeups = 0usize;
+    let mut last = None;
     while let Some(deadline) = runner.next_timer_ms() {
         if deadline > target_ms {
             break;
         }
         if wakeups >= MAX_TIMER_WAKEUPS {
-            failures.push(format!(
+            return Err(format!(
                 "step {step}: the logic scheduled more than {MAX_TIMER_WAKEUPS} timer wakeups before {target_ms}ms"
             ));
-            return false;
         }
         wakeups += 1;
-        if let Err(error) = runner.tick(deadline) {
-            failures.push(format!(
-                "step {step}: tick at {deadline}ms failed: {}",
-                error.tag()
-            ));
-            return false;
-        }
+        runner.tick(deadline).map_err(|error| {
+            format!("step {step}: tick at {deadline}ms failed: {}", error.tag())
+        })?;
+        last = Some(deadline);
     }
-    if let Err(error) = runner.tick(target_ms) {
-        failures.push(format!("step {step}: tick failed: {}", error.tag()));
-        return false;
-    }
-    true
+    runner
+        .tick(target_ms)
+        .map_err(|error| format!("step {step}: tick failed: {}", error.tag()))?;
+    Ok(last)
+}
+
+pub(crate) fn speech_matches<'a>(
+    expected: &[String],
+    calls: impl Iterator<Item = &'a RecordedCall>,
+) -> bool {
+    calls
+        .filter(|call| call.binding == "tts.speak")
+        .map(|call| call.args["text"].as_str())
+        .eq(expected.iter().map(|line| Some(line.as_str())))
 }
 
 pub(crate) fn check_expectation(state: &Value, expectation: &Expectation) -> Option<String> {
@@ -837,7 +948,29 @@ fn step_from_value(value: &Value) -> Result<ScenarioStep, ScenarioError> {
             });
         }
     }
+    let expect_speech = object
+        .get("expectSpeech")
+        .map(|list| {
+            let invalid = || {
+                ScenarioError::new(
+                    "goofs_scenario_shape",
+                    "expectSpeech must list exact, nonempty lines, or [] for silence",
+                )
+            };
+            let lines = list.as_array().ok_or_else(invalid)?;
+            lines
+                .iter()
+                .map(|v| {
+                    v.as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_owned)
+                        .ok_or_else(invalid)
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?;
     Ok(ScenarioStep {
+        expect_speech,
         at_ms,
         event,
         expect,

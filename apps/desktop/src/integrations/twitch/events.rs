@@ -62,6 +62,16 @@ impl TwitchEventKind {
         );
     }
 
+    pub(crate) fn scenario_example(self) -> Value {
+        let (_, mut sample) = super::deterministic_event(self).for_host(0, "scenario-");
+        sample["id"] = json!("event-1");
+        if self == Self::Redemption {
+            sample["redemptionId"] = sample["id"].clone();
+            sample["rewardId"] = json!("reward-1");
+        }
+        sample
+    }
+
     pub(crate) fn normalize_scenario(name: &str, payload: &mut Value) -> Result<(), String> {
         let Some(kind) = Self::activities().find(|kind| kind.wire() == name) else {
             return Ok(());

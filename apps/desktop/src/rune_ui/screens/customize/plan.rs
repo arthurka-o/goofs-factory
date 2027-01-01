@@ -103,8 +103,14 @@ fn contract(mut rules: El, p: &Pal, l: Metrics, job: &CreationRow) -> El {
             )));
         }
         if item.outward {
+            let permission = item
+                .action
+                .as_deref()
+                .and_then(super::super::live::permission_detail)
+                .map(|detail| message("Live permission needed: {}", &[&detail]))
+                .unwrap_or_else(|| tr("Requires permission for live use").to_owned());
             rule = rule.child(
-                small(tr("Requires permission for live use"), p.text_muted)
+                small(&permission, p.text_muted)
                     .w_full()
                     .pl(if l.small { 28. } else { 31. })
                     .wrap(),
@@ -157,7 +163,7 @@ pub(super) fn proposal(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> El
     } else if let Some(summary) = job
         .card_description
         .as_deref()
-        .filter(|s| !job.active_items().any(|i| i.text == *s))
+        .filter(|s| !job.active_items().any(|i| i.text.starts_with(*s)))
     {
         plan = plan.child(body(summary, p.text).w_full().wrap());
     }
@@ -308,6 +314,14 @@ pub(super) fn card(state: &Ui, p: &Pal, job: &CreationRow, l: Metrics) -> El {
         rules = draft(rules, p, l, job);
     } else {
         rules = contract(rules, p, l, job);
+    }
+    let setup = match job.result_text("setup") {
+        Some("tts") => Some(tr("Choose a voice in Settings before going live.")),
+        Some("clip") => Some(tr("Attach your recording in Configure before going live.")),
+        _ => None,
+    };
+    if let Some(text) = setup {
+        rules = rules.child(line(p, l, Line::Rule(Glyph::Edit), text));
     }
     let answer = workbench::answer(state, job);
     if question(job) && !busy {

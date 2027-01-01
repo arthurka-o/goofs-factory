@@ -183,7 +183,8 @@ const MAX_CHOICES: usize = 4;
 const MAX_CHOICE_CHARS: usize = 80;
 const MAX_CHOICE_DETAIL: usize = 160;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Choice {
     pub label: String,
     pub description: String,

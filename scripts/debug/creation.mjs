@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { copyProfile, defaultProfileDir, openDesktop, profileSecrets } from "./desktop.mjs";
 import { redactText, redactValue } from "./redact.mjs";
+import { addUsage, benchmarkRates, finishUsage, tokenCost, usageTotals } from "./usage.mjs";
 import { tempDir } from "../../e2e/lib/util.mjs";
 
 const DROPPED_KEYS = new Set([
@@ -154,94 +155,19 @@ function duration(from, to) {
   return from !== null && to !== null && to >= from ? to - from : null;
 }
 
-function emptyCacheFields() {
-  return {
-    cachedInputTokens: 0,
-    cachePromptInputTokens: 0,
-    cacheReportedCalls: 0,
-    cacheInvalidCalls: 0,
-    cacheUnknownCalls: 0,
-    cacheHitRate: null,
-    cacheReportingCoverage: null,
-  };
-}
-
-function addCacheCall(totals, payload) {
-  if (typeof payload.cacheInvalid === "string") {
-    totals.cacheReportedCalls += 1;
-    totals.cacheInvalidCalls += 1;
-    return;
-  }
-  if (typeof payload.cachedInputTokens !== "number") {
-    totals.cacheUnknownCalls += 1;
-    return;
-  }
-  totals.cacheReportedCalls += 1;
-  if (!Number.isSafeInteger(payload.inputTokens) || payload.inputTokens < 0 ||
-      !Number.isSafeInteger(payload.cachedInputTokens) || payload.cachedInputTokens < 0 ||
-      payload.cachedInputTokens > payload.inputTokens) {
-    totals.cacheInvalidCalls += 1;
-    return;
-  }
-  totals.cachePromptInputTokens += payload.inputTokens;
-  totals.cachedInputTokens += payload.cachedInputTokens;
-}
-
-function finishCache(totals) {
-  totals.cacheHitRate = totals.cachePromptInputTokens > 0
-    ? totals.cachedInputTokens / totals.cachePromptInputTokens
-    : null;
-  totals.cacheReportingCoverage = totals.calls > 0
-    ? totals.cacheReportedCalls / totals.calls
-    : null;
-}
+const isAttempt = ({ kind }) => ["model_call", "model_error", "model_retry"].includes(kind);
 
 function modelTotals(calls) {
-  const out = {
-    calls: calls.length,
-    inputTokens: 0,
-    outputTokens: 0,
-    totalTokens: 0,
-    durationMs: 0,
-    ...emptyCacheFields(),
-    byStage: {},
-    byModel: {},
-  };
-  for (const call of calls) {
-    const payload = call.payload ?? {};
-    const input = Number(payload.inputTokens ?? 0) || 0;
-    const output = Number(payload.outputTokens ?? 0) || 0;
-    const durationMs = Number(payload.durationMs ?? 0) || 0;
-    out.inputTokens += input;
-    out.outputTokens += output;
-    out.totalTokens += input + output;
-    out.durationMs += durationMs;
-    addCacheCall(out, payload);
-    const stage = String(payload.stage ?? call.stage ?? "build");
-    const model = String(payload.model ?? "unknown");
-    const stageEntry = out.byStage[stage] ?? {
-      calls: 0, inputTokens: 0, outputTokens: 0, durationMs: 0, ...emptyCacheFields(),
-    };
-    stageEntry.calls += 1;
-    stageEntry.inputTokens += input;
-    stageEntry.outputTokens += output;
-    stageEntry.durationMs += durationMs;
-    addCacheCall(stageEntry, payload);
-    out.byStage[stage] = stageEntry;
-    const modelEntry = out.byModel[model] ?? {
-      calls: 0, inputTokens: 0, outputTokens: 0, durationMs: 0, ...emptyCacheFields(),
-    };
-    modelEntry.calls += 1;
-    modelEntry.inputTokens += input;
-    modelEntry.outputTokens += output;
-    modelEntry.durationMs += durationMs;
-    addCacheCall(modelEntry, payload);
-    out.byModel[model] = modelEntry;
+  const totals = usageTotals();
+  const byStage = Object.create(null);
+  const byModel = Object.create(null);
+  for (const { payload = {}, stage } of calls) {
+    addUsage(totals, payload);
+    addUsage(byStage[payload.stage ?? stage ?? "build"] ??= usageTotals(), payload);
+    addUsage(byModel[payload.model ?? "unknown"] ??= usageTotals(), payload);
   }
-  finishCache(out);
-  for (const entry of Object.values(out.byStage)) finishCache(entry);
-  for (const entry of Object.values(out.byModel)) finishCache(entry);
-  return out;
+  for (const entry of [...Object.values(byStage), ...Object.values(byModel)]) finishUsage(entry);
+  return { ...finishUsage(totals), byStage, byModel };
 }
 
 function toolTotals(steps) {
@@ -309,10 +235,10 @@ function summarize(db, row, events, steps, secrets, trace) {
       failures: Array.isArray(event.payload.failures) ? event.payload.failures : [],
     }));
   const creationCalls = events
-    .filter((event) => event.kind === "model_call")
+    .filter(isAttempt)
     .map((event) => ({ stage: event.payload.stage ?? "unknown", payload: event.payload, createdAt: event.createdAt }));
   const buildCalls = steps
-    .filter((step) => step.kind === "model_call")
+    .filter(isAttempt)
     .map((step) => ({ stage: "build", payload: step.payload, createdAt: step.createdAt }));
   return {
     job: summary,
@@ -355,45 +281,28 @@ function summarize(db, row, events, steps, secrets, trace) {
 function benchmark(db, row, rates) {
   const events = readEvents(db, row.id);
   const sessionId = parseJson(row.result_json, {})?.sessionId;
-  const calls = readSteps(db, sessionId).filter(step => step.kind === "model_call");
-  const totals = modelTotals([...events.filter(event => event.kind === "model_call"), ...calls]);
+  const calls = readSteps(db, sessionId).filter(isAttempt);
+  const totals = modelTotals([...events.filter(isAttempt), ...calls]);
   const buildTotals = modelTotals(calls);
+  const { byStage, byModel, ...usage } = totals;
   const start = events.findLast(event => event.kind === "build_started")?.payload;
-  const systemChars = calls.at(-1)?.payload.systemChars ?? start?.systemChars;
+  const systemChars = calls.findLast(c => c.kind === "model_call")?.payload.systemChars ?? start?.systemChars;
   // Match the desktop reservation estimator. Provider usage covers the whole request.
   const estimated = chars => Number.isFinite(chars) ? Math.ceil(chars / 4) : null;
   const sdk = estimated(start?.viewSdkChars);
-  const spend = rates ? (totals.inputTokens * rates.input + totals.outputTokens * rates.output) / 1e6 : null;
   return {
-    jobId: row.id, stage: row.stage, calls: totals.calls, buildCalls: calls.length,
+    jobId: row.id, stage: row.stage, buildCalls: calls.length,
     processingMs: processingMs(row, events),
     failedVerifications: events.filter(e => e.kind === "verification" && e.payload.ok === false).length,
     maxBuildSteps: start?.maxSteps ?? null, maxBuildOutputTokens: start?.maxOutputTokens ?? null,
     buildOutputTokens: buildTotals.outputTokens,
-    inputTokens: totals.inputTokens, outputTokens: totals.outputTokens, totalTokens: totals.totalTokens,
-    cachedInputTokens: totals.cachedInputTokens,
-    cachePromptInputTokens: totals.cachePromptInputTokens,
-    cacheReportedCalls: totals.cacheReportedCalls,
-    cacheInvalidCalls: totals.cacheInvalidCalls,
-    cacheUnknownCalls: totals.cacheUnknownCalls,
-    cacheHitRate: totals.cacheHitRate,
-    cacheReportingCoverage: totals.cacheReportingCoverage,
-    estimatedUsd: spend,
+    ...usage,
+    ...tokenCost(totals, rates),
     estimatedBuildSystemTokens: estimated(systemChars),
     estimatedViewSdkTokensPerCall: sdk,
     estimatedViewSdkInputTokens: sdk === null ? null : sdk * calls.length,
-    estimatedViewSdkUsd: sdk === null || !rates ? null : sdk * calls.length * rates.input / 1e6,
+    estimatedViewSdkUsd: sdk === null || !rates || rates.cachedInput !== undefined ? null : sdk * calls.length * rates.input / 1e6,
   };
-}
-
-function benchmarkRates(options) {
-  const input = options["input-usd-per-million"];
-  const output = options["output-usd-per-million"];
-  const rates = input === undefined && output === undefined ? null : { input: Number(input), output: Number(output) };
-  if (rates && [input, output].some(n => typeof n !== "string" || !n.trim() || !Number.isFinite(Number(n)) || Number(n) < 0)) {
-    throw new Error("supply both non-negative USD rates per million tokens");
-  }
-  return rates;
 }
 
 function benchmarkReport(db, reference, options) {
@@ -406,7 +315,12 @@ function benchmarkReport(db, reference, options) {
     report.delta = {};
     for (const [field, value] of Object.entries(current)) {
       if (typeof value === "number" && typeof report.baseline[field] === "number") {
-        report.delta[field] = value - report.baseline[field];
+        let other = field;
+        if (current.jobId !== report.baseline.jobId) {
+          if (field === "estimatedUsdLow") other = "estimatedUsdHigh";
+          if (field === "estimatedUsdHigh") other = "estimatedUsdLow";
+        }
+        report.delta[field] = value - report.baseline[other];
       }
     }
   }
@@ -450,16 +364,15 @@ function suiteReport(db, cases, options) {
   const passed = completed.filter(r => r.behavior === "pass");
   const times = completed.map(r => r.processingMs).filter(Number.isFinite).sort((a, b) => a - b);
   const percentile = p => times[Math.ceil(times.length * p) - 1] ?? null;
-  const usage = { ...emptyCacheFields(), calls: 0, inputTokens: 0, outputTokens: 0 };
+  const usage = usageTotals();
   for (const run of runs) {
     for (const key of Object.keys(usage)) {
       if (typeof usage[key] === "number") usage[key] += run[key];
     }
   }
-  finishCache(usage);
-  const estimatedUsd = rates ? runs.reduce((sum, run) => sum + run.estimatedUsd, 0) : null;
+  finishUsage(usage);
   return {
-    ok: true, usage, usdPerMillion: rates, estimatedUsd,
+    ok: true, usage, usdPerMillion: rates, ...tokenCost(usage, rates),
     cases: runs.length, completed: completed.length, behaviorPassed: passed.length,
     passedWithoutVerifierRepair: passed.filter(r => r.failedVerifications === 0).length,
     passedAfterVerifierRepair: passed.filter(r => r.failedVerifications > 0).length,

@@ -84,6 +84,7 @@ pub enum Command {
         job_id: String,
         updated_at: i64,
         message: String,
+        choice_index: Option<usize>,
     },
     KeepReviewedPlan {
         job_id: String,
@@ -296,6 +297,7 @@ pub enum Event {
     SetupRoute(String, bool),
     RevisionSubmitted(String, String),
     CreationFeedbackFailed(String),
+    ReviewedPlanKept(String, i64),
     PracticeReady(String),
     Replayed(String, String),
     PracticeStopped(String),
@@ -1029,9 +1031,10 @@ impl Worker {
             Command::CreationFeedback {
                 job_id,
                 message,
+                choice_index,
                 updated_at,
             } => {
-                let notices = self.creation_feedback(&job_id, &message, updated_at);
+                let notices = self.creation_feedback(&job_id, &message, updated_at, choice_index);
                 if !notices.is_empty() {
                     let _ = events.send(Event::CreationFeedbackFailed(job_id));
                 }
@@ -1045,7 +1048,10 @@ impl Worker {
                     .keep_reviewed_plan(&job_id, updated_at);
                 self.invalidate();
                 match result {
-                    Ok(()) => Vec::new(),
+                    Ok(()) => {
+                        let _ = events.send(Event::ReviewedPlanKept(job_id, updated_at));
+                        Vec::new()
+                    }
                     Err(error) => vec![Notice::detailed_error(Op::RefineContract, error)],
                 }
             }
@@ -1517,13 +1523,19 @@ impl Worker {
         }
     }
 
-    fn creation_feedback(&mut self, job_id: &str, message: &str, updated_at: i64) -> Vec<Notice> {
-        match self
-            .state
-            .services()
-            .creation
-            .refine_contract(job_id, message, Some(updated_at))
-        {
+    fn creation_feedback(
+        &mut self,
+        job_id: &str,
+        message: &str,
+        updated_at: i64,
+        choice_index: Option<usize>,
+    ) -> Vec<Notice> {
+        match self.state.services().creation.refine_contract(
+            job_id,
+            message,
+            Some(updated_at),
+            choice_index,
+        ) {
             Ok(_) => {
                 self.invalidate();
                 Vec::new()
@@ -3146,6 +3158,11 @@ fn creation_row(job: CreationJob) -> CreationRow {
                     id: item.id.clone(),
                     text: item.text.clone(),
                     outward: item.outward,
+                    action: item
+                        .example
+                        .as_ref()
+                        .and_then(|ex| ex.effect.binding())
+                        .map(str::to_owned),
                     status: match item.status {
                         ContractItemStatus::Active => "active".to_string(),
                         ContractItemStatus::Removed => "removed".to_string(),

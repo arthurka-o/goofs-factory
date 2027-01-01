@@ -17,6 +17,7 @@ use crate::integrations::usage::UsageLedger;
 #[serde(rename_all = "snake_case")]
 pub enum CreationModelKind {
     Interpret,
+    Conversation,
     Delta,
     Acceptance,
 }
@@ -26,6 +27,7 @@ impl CreationModelKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Interpret => "interpret",
+            Self::Conversation => "conversation",
             Self::Delta => "delta",
             Self::Acceptance => "acceptance",
         }
@@ -52,6 +54,8 @@ pub struct CreationModelReply {
     #[serde(default)]
     pub output_units: f64,
     #[serde(default)]
+    pub estimated: bool,
+    #[serde(default)]
     pub finish_reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -65,6 +69,9 @@ pub struct CreationModelReply {
 
 /// The model seam of the creation workers.
 pub trait CreationModelBroker: Send + Sync {
+    fn conversation(&self) -> Option<super::jobs::Conversation> {
+        Some(super::jobs::Conversation::BriefV1)
+    }
     /// Completes one creation request.
     fn complete(&self, request: &CreationModelRequest) -> GoofResult<CreationModelReply>;
 }
@@ -91,6 +98,7 @@ impl CreationModelBroker for DesktopCreationModelBroker {
             "maxOutputTokens": request.max_output_tokens,
         });
         let context = ModelCallContext {
+            gateway_v2: request.kind == CreationModelKind::Conversation,
             model_attempt: Some(request.model_attempt),
             job_id: Some(request.job_id.clone()),
             stage: Some(request.kind.as_str().to_string()),
@@ -98,7 +106,15 @@ impl CreationModelBroker for DesktopCreationModelBroker {
         };
         let ModelCallOutcome { response, context } =
             complete_llm_with_context(&self.core, &self.usage, &params, context)?;
-        let Some(text) = response.get("text").and_then(Value::as_str) else {
+        let text = if request.kind == CreationModelKind::Conversation
+            && response["toolCalls"]
+                .as_array()
+                .is_some_and(|calls| !calls.is_empty())
+        {
+            String::new()
+        } else if let Some(text) = response.get("text").and_then(Value::as_str) {
+            text.to_owned()
+        } else {
             let mut fields = json!({
                 "errorCategory": "model_output",
                 "elapsedMs": started.elapsed().as_millis() as u64,
@@ -115,7 +131,7 @@ impl CreationModelBroker for DesktopCreationModelBroker {
             .unwrap_or("stop")
             .to_string();
         Ok(CreationModelReply {
-            text: text.to_string(),
+            text,
             input_units: usage
                 .get("input_units")
                 .or_else(|| usage.get("inputUnits"))
@@ -131,6 +147,7 @@ impl CreationModelBroker for DesktopCreationModelBroker {
                 .get("model")
                 .and_then(Value::as_str)
                 .map(str::to_string),
+            estimated: response["estimated"] == true,
             cached_input_tokens: response.get("cachedInputTokens").and_then(Value::as_u64),
             cache_invalid: response
                 .get("cacheInvalid")
@@ -143,6 +160,7 @@ impl CreationModelBroker for DesktopCreationModelBroker {
 /// A deterministic broker driven by a JSON script file for the e2e build.
 pub struct ScriptedCreationModelBroker {
     queues: Mutex<HashMap<String, Vec<Value>>>,
+    conversation: bool,
 }
 
 impl ScriptedCreationModelBroker {
@@ -160,12 +178,18 @@ impl ScriptedCreationModelBroker {
             }
         }
         Some(Self {
+            conversation: queues.contains_key("conversation"),
             queues: Mutex::new(queues),
         })
     }
 }
 
 impl CreationModelBroker for ScriptedCreationModelBroker {
+    fn conversation(&self) -> Option<super::jobs::Conversation> {
+        self.conversation
+            .then_some(super::jobs::Conversation::BriefV1)
+    }
+
     fn complete(&self, request: &CreationModelRequest) -> GoofResult<CreationModelReply> {
         let key = request.kind.as_str().to_string();
         let entry = {
@@ -249,6 +273,7 @@ impl CreationModelBroker for ScriptedCreationModelBroker {
             object.remove("cache_invalid");
         }
         let text = match &entry {
+            Value::Object(object) if object.contains_key("toolCalls") => String::new(),
             Value::String(text) => text.clone(),
             Value::Object(object) if object.contains_key("text") => object
                 .get("text")
@@ -269,6 +294,7 @@ impl CreationModelBroker for ScriptedCreationModelBroker {
             output_units: 200.0,
             finish_reason,
             model: Some("scripted".to_string()),
+            estimated: false,
             cached_input_tokens,
             cache_invalid,
         })

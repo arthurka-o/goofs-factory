@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use rune::{El, ScrollSpec, TextEdit, col, el, row};
 
 use super::customize;
-use crate::creation::{jobs::JobStage, service::requires_answer};
+use crate::creation::{jobs::JobStage, service::review_pending};
 use crate::rune_ui::i18n::{message, tr};
 use crate::rune_ui::model::CreationRow;
 use crate::rune_ui::surface::{self, Glyph, body, glyph, small, txt};
@@ -53,7 +53,11 @@ impl Workbench {
         inputs: &mut HashMap<String, TextEdit>,
     ) {
         for job in jobs {
-            if job.stage != JobStage::Brainstorming || self.sending(job) {
+            if !matches!(
+                job.stage,
+                JobStage::Brainstorming | JobStage::AwaitingContract
+            ) || self.sending(job)
+            {
                 continue;
             }
             let Some(text) = job.result_text("retryAnswer") else {
@@ -67,13 +71,17 @@ impl Workbench {
                 self.feedback_failed(&job.id, inputs);
                 continue;
             }
-            // After a restart only the submitted string is durable.
+            // Older replies stored just the label. New ones distinguish a typed answer with identical text.
             let choices = job.choices();
             if !choices.is_empty() {
-                let index = choices
-                    .iter()
-                    .position(|v| v.as_str() == Some(text))
-                    .unwrap_or(choices.len());
+                let index = match job.result.get("retryChoice") {
+                    Some(v) => v
+                        .as_u64()
+                        .and_then(|n| usize::try_from(n).ok())
+                        .filter(|&i| i < choices.len()),
+                    None => choices.iter().position(|v| v.as_str() == Some(text)),
+                }
+                .unwrap_or(choices.len());
                 self.selected.insert(job.id.clone(), index);
                 if index < choices.len() {
                     continue;
@@ -99,7 +107,7 @@ impl Workbench {
     }
 }
 
-pub(super) fn feedback_key(id: &str) -> String {
+pub(in crate::rune_ui) fn feedback_key(id: &str) -> String {
     format!("creation.feedback.{id}")
 }
 
@@ -144,6 +152,10 @@ pub(super) fn submit(state: &mut Ui, id: &str, updated_at: i64) {
         crate::rune_ui::Command::CreationFeedback {
             job_id: id.to_owned(),
             message: text.clone(),
+            choice_index: state
+                .workbench
+                .selected(id)
+                .filter(|&i| i < job.choices().len()),
             updated_at,
         },
     ) {
@@ -173,7 +185,7 @@ pub(super) fn submit(state: &mut Ui, id: &str, updated_at: i64) {
 pub fn can_approve(state: &Ui, id: &str) -> bool {
     state.creation_job(id).is_some_and(|job| {
         job.stage == JobStage::AwaitingContract
-            && !requires_answer(&job.result)
+            && !review_pending(&job.result)
             && !state.workbench.sending(job)
             && !state.inputs.contains_key(&feedback_key(id))
             && !state.is_pending(&format!("creation-approve:{id}"))

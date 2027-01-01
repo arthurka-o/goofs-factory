@@ -348,6 +348,16 @@ async function caseCreate() {
     const summary = parseJson(scored.stdout, "creation suite");
     assert(scored.status === 0 && summary.behaviorPassed === 1 && summary.completedTiming.p50Ms === current.processingMs &&
       summary.usage.cachedInputTokens === 64 && summary.estimatedUsd === null, "suite uses job metrics and leaves unpriced usage unpriced");
+    const rates = ["--input-usd-per-million", "1", "--output-usd-per-million", "2", "--cached-input-usd-per-million", "0.02"];
+    const priced = parseJson(score([trial], "--profile", keptProfile, ...rates).stdout, "cache pricing");
+    const unknown = current.inputTokens - 200;
+    const known = 136 + 64 * .02 + 2 * current.outputTokens;
+    assert(unknown > 0 && current.knownFreshInputTokens === 136 && current.unknownCacheInputTokens === unknown &&
+      priced.estimatedUsd === null && priced.estimatedUsdLow === (known + unknown * .02) / 1e6 &&
+      priced.estimatedUsdHigh === (known + unknown) / 1e6 && priced.runs[0].estimatedUsdLow === priced.estimatedUsdLow,
+      "unknown cache usage widens the price range instead of counting as fresh input");
+    assert(score([trial], "--profile", keptProfile, "--cached-input-usd-per-million", "1").status !== 0,
+      "a cache-read price needs ordinary input and output prices");
     assert(!scored.stdout.includes(trial.prompt) && !scored.stdout.includes(trial.checks[0].expect), "suite omits prompts and check descriptions");
     assert(score([trial, { ...trial, id: "another" }], "--profile", keptProfile).status !== 0, "one job cannot count twice");
     assert(score([{ ...trial, prompt: "different" }], "--profile", keptProfile).status !== 0, "an unrelated job cannot satisfy a case");
@@ -381,6 +391,37 @@ async function caseCreate() {
     assert(degraded.cacheInvalidCalls === 1 && degraded.cacheUnknownCalls === 1 &&
       degraded.cachePromptInputTokens === 100 && degraded.cacheHitRate === 64 / 100 &&
       degraded.totalTokens === current.totalTokens, "invalid cache counts affect neither weighted hits nor usage");
+    const complete = new DatabaseSync(join(keptProfile, "goofs.db"));
+    try {
+      complete.prepare(`UPDATE creation_events SET payload_json = json_set(payload_json, '$.cachedInputTokens', 0)
+        WHERE job_id = ? AND kind = 'model_call'`).run(current.jobId);
+    } finally { complete.close(); }
+    const charge = parseJson(score([trial], "--profile", keptProfile, ...rates).stdout, "complete cache figures");
+    assert(charge.usage.unknownCacheInputTokens === 0 && charge.usage.knownFreshInputTokens === current.inputTokens - 64 &&
+      charge.estimatedUsd === (current.inputTokens - 64 + 64 * .02 + 2 * current.outputTokens) / 1e6,
+      "with full coverage each cache read is priced once, at the cached rate");
+    const failed = new DatabaseSync(join(keptProfile, "goofs.db"));
+    try {
+      failed.prepare(`INSERT INTO agent_steps (session_id, seq, kind, payload_json, created_at)
+        SELECT session_id, MAX(seq) + 1, 'model_retry', '{}', MAX(created_at) FROM agent_steps WHERE session_id = ?`)
+        .run(showReport.job.sessionId);
+      failed.prepare(`INSERT INTO creation_events (job_id, seq, kind, payload_json, created_at)
+        SELECT job_id, MAX(seq) + 1, 'model_error', '{}', MAX(created_at) FROM creation_events WHERE job_id = ?`)
+        .run(current.jobId);
+    } finally { failed.close(); }
+    const partial = parseJson(score([trial], "--profile", keptProfile, ...rates).stdout, "failed attempts");
+    assert(partial.usage.missingUsageCalls === 2 && partial.usage.calls === charge.usage.calls + 2 &&
+      partial.usage.totalTokens === charge.usage.totalTokens && partial.estimatedUsdHigh === null,
+      "unmetered failures in conversation and build do not disappear behind a successful retry");
+    const broken = new DatabaseSync(join(keptProfile, "goofs.db"));
+    try {
+      broken.prepare(`UPDATE creation_events SET payload_json = json_set(payload_json, '$.inputTokens', -1, '$.outputTokens', 1.5)
+        WHERE job_id = ? AND kind = 'model_call'`).run(current.jobId);
+    } finally { broken.close(); }
+    const incomplete = parseJson(score([trial], "--profile", keptProfile, ...rates).stdout, "incomplete pricing");
+    assert(incomplete.usage.missingUsageCalls === 4 && incomplete.usage.inputTokens === 100 &&
+      incomplete.estimatedUsd === null && incomplete.estimatedUsdHigh === null && incomplete.estimatedUsdLow === null,
+      "invalid usage stays visible without a misleading full price");
   } finally {
     rmSync(keptProfile, { recursive: true, force: true });
   }
@@ -672,7 +713,7 @@ async function caseOfflineQa() {
       "the running desktop sees only loopback and the allowlisted scripts");
     assert(report.effects.fakeStops === 1 && report.effects.fakeAttempts === 1 && report.effects.externalAccess === "blocked_by_network_namespace",
       "exactly one stop reached only the fake backend");
-    for (const id of ["delivery.coverage", "overlay.idle", "overlay.celebration", "invalid.control", "failed.review", "manual.review"]) {
+    for (const id of ["delivery.coverage", "overlay.idle", "overlay.celebration", "overlay.linked", "invalid.control", "failed.review", "manual.review"]) {
       assert(report.checks.some(c => c.id === id && c.status === "pass"), "QA verified " + id);
     }
     const saved = JSON.parse(readFileSync(join(report.evidenceDir, "result.json"), "utf8"));

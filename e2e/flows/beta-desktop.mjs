@@ -72,9 +72,9 @@ export default async function run() {
       speechCalls++;
       return reply(403);
     }
-    if (req.url === "/v1/gateway/llm/complete") {
-      const prompt = body.input.messages.find(m => m.content?.includes("Available TTS:"));
-      if (prompt) speechMetadata = JSON.parse(prompt.content.split("Available TTS:\n")[1].split("\n\n")[0]);
+    if (req.url === "/v1/gateway/llm/complete" || req.url === "/v2/gateway/llm/complete") {
+      const prompt = body.input.messages.find(m => m.role === "user" && m.content?.includes("Latest message:"));
+      if (prompt) speechMetadata = JSON.parse(prompt.content.split("\n").find(line => line.startsWith("{")));
       if (failProvider) return reply(429, { tag: "quota_exceeded", message: "private provider detail", retryable: false, charged: false });
       if (auth !== "Bearer rotated") return reply(401, { tag: "unauthorized", message: "rotate", retryable: false, charged: false });
       return reply(200, {
@@ -380,8 +380,8 @@ export default async function run() {
       await screen("managed generation failed", s => s.creation.some(job => job.id === id && job.stage === "failed"));
     };
     await failCreation();
-    assert(speechMetadata?.mode === "managed" && speechMetadata.available === false &&
-      speechMetadata.setup === "chooseEngine", "Studio knows the selected speech gateway is unavailable");
+    assertEqual(Object.keys(speechMetadata).sort(), ["decisions", "platforms"],
+      "the first planning turn keeps speech readiness and installed voices on the desktop");
     await waitFor(() => errors.length === 2, { label: "generation failure right after launch failure", timeout: 5000 });
     assertEqual(errors.map(r => r.diagnostics.events[0]), ["goof_start_failed", "creation_failed"], "distinct failures");
     assertEqual(errors.map(r => r.diagnostics.events[2]), ["setup", "budget_exceeded"], "safe host error types");

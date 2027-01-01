@@ -24,7 +24,8 @@ is the contract the host validates every publish against, so it must be exact:
     };
 
 Use the generated state constraints, with additionalProperties: false for objects.
-Represent changing collections as arrays of records.
+Represent changing collections as arrays of records. Use one string for each type. For example,
+`number | null` uses `{ type: "number", nullable: true }` in the schema.
 
 `controls.ts` exports the streamer-facing controls:
 
@@ -53,6 +54,10 @@ Each entry is one nonblank line up to 128 UTF-16 units. Configure lets the strea
 add, remove, reorder and rename entries. Read ctx.controls.slices as string[].
 Derive the draw range and displayed slices from the same pinned list. Preserve
 duplicates by index and render entries as plain text.
+
+Handle an exact, fixed chat trigger directly in logic.ts, comparing event.message.body to
+the literal message. It needs no action or setting. The host generates ready.trigger and
+ready.argument controls from actions; declare only your own controls in the controls array.
 
 For a behavior with a variable amount, expose one action with bounded integer parameters.
 Alongside controls, export static actions matching ActionDefinition. Use editable: true for

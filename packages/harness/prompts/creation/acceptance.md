@@ -17,12 +17,25 @@ The test file is frozen after you write it; the builder will see it but cannot c
   `{ type: "control", id: "goal", value: true }`. For a chat command use a chat event
   with the approved message. Reserve custom events for exact names from the live input list.
   Model a score earned within the goof by playing the steps that earn it.
+- Exercise each approved example. Use the exact chat text, event name or labelled Studio
+  button. Cover all requested button actions, not just the first one. For a clock input in
+  milliseconds, test just before it and at the exact time in a scenario with no prior events.
+  An example with after must follow that item within the same activation.
+  For newly written scenarios assert state. Keep any inherited expectSpeech checks intact.
+- A start input means the goof starts itself. Assert the initial state at `atMs: 0`
+  with only `expect` alongside it. Use a button only when the rule asks for one.
+- Use Live-shaped payloads for Twitch events. A redemption's `reward` is its title.
+  A `twitch.gift` carries `total` gifted subscriptions. For poll progress, use
+  `choices` for titles and `choiceResults` for counts. Keep timing examples compact.
+- For chat use the typed form literally. A command input needs the given prefix, a space and a non-empty argument in each success case. Check that the bare prefix does nothing. For an exact chat message include an unrelated message as a negative example.
+- Check interactions between rules. For Undo, exercise it across a winning move. For a cooldown following an effect, count from the end of the effect. Exercise an early retry and a retry at the first allowed instant.
 - Test a scheduled delay with a trigger followed by steps containing only `atMs` and `expect`
   just before and at the deadline. For a visible countdown, also assert a lower positive
   remaining time midway through it. The simulator delivers scheduled wakeups itself. Test
   cancellation by advancing past the cancelled deadline and checking the state.
 - Use only literal JSON values in the test file: strings, numbers, booleans, arrays, objects and
   null. No imports, no function calls, no computed values.
+- For each button and event, assert a result that changes because of that input. For viewer graphics include a step while the effect is visible.
 - Assert only observable state fields the goof keeps, not internal functions or file contents.
   For webcam and other source overlays, test drawing logic in local coordinates. OBS placement
   is verified separately in Studio; describe only what the scenario checks.

@@ -76,13 +76,63 @@ enum ToolAvailability {
     Never,
 }
 
+fn scoped_diagnostics(report: &mut Value, root: &Path) {
+    if report["preview"]["states"]
+        .as_array()
+        .is_some_and(|states| {
+            states
+                .iter()
+                .any(|state| state["overlay"]["widgetOverlap"] == true)
+        })
+    {
+        report["ok"] = json!(false);
+        if let Some(errors) = report["errors"].as_array_mut() {
+            errors.push(json!(crate::goofs::preview::WIDGET_OVERLAP));
+        }
+    }
+    for name in ["validate", "typecheck", "lint"] {
+        let Some(items) = report
+            .pointer_mut(&format!("/checks/{name}/diagnostics"))
+            .and_then(Value::as_array_mut)
+        else {
+            continue;
+        };
+        for item in items.iter_mut() {
+            if let Some(path) = item["path"].as_str().map(Path::new)
+                && path.is_absolute()
+                && let Some(local) = path
+                    .strip_prefix(root)
+                    .ok()
+                    .or_else(|| path.file_name().map(Path::new))
+            {
+                item["path"] = json!(local.to_string_lossy().replace('\\', "/"));
+            }
+        }
+        items.dedup();
+    }
+}
+
+fn workspace_root() -> String {
+    ".".to_owned()
+}
+
 workspace_tool_enum! {
     /// Read one UTF-8 file from the goof workspace.
     ReadFile { path: String } => "read_file", App;
     /// Create or replace one file in the goof workspace.
     WriteFile { path: String, content: String } => "write_file", Build;
-    /// List one directory of the goof workspace.
-    ListFiles { path: String } => "list_files", App;
+    /// Replace one exact, unique old_string in a UTF-8 file. Include enough context to match just once.
+    EditFile {
+        #[serde(alias = "file_path")]
+        path: String,
+        old_string: String,
+        new_string: String,
+    } => "edit_file", Build;
+    /// List one directory, defaulting to the goof workspace root.
+    ListFiles {
+        #[serde(default = "workspace_root")]
+        path: String,
+    } => "list_files", App;
     /// Delete one file or directory from the goof workspace.
     Delete { path: String } => "delete", Build;
     /// Move or rename one path in the goof workspace.
@@ -114,7 +164,7 @@ impl WorkspaceTool {
     pub fn action(&self) -> &'static str {
         match self {
             Self::ReadFile { .. } => ACTION_READ,
-            Self::WriteFile { .. } => ACTION_WRITE,
+            Self::WriteFile { .. } | Self::EditFile { .. } => ACTION_WRITE,
             Self::ListFiles { .. } => ACTION_LIST,
             Self::Delete { .. } => ACTION_DELETE,
             Self::Move { .. } => ACTION_MOVE,
@@ -142,6 +192,7 @@ impl WorkspaceTool {
         match self {
             Self::ReadFile { path }
             | Self::WriteFile { path, .. }
+            | Self::EditFile { path, .. }
             | Self::ListFiles { path }
             | Self::Delete { path } => path.clone(),
             Self::Move { from, .. } => from.clone(),
@@ -159,6 +210,7 @@ impl WorkspaceTool {
         matches!(
             self,
             Self::WriteFile { .. }
+                | Self::EditFile { .. }
                 | Self::Delete { .. }
                 | Self::Move { .. }
                 | Self::ApplyGoof { .. }
@@ -170,6 +222,7 @@ impl WorkspaceTool {
         match self {
             Self::ReadFile { path }
             | Self::WriteFile { path, .. }
+            | Self::EditFile { path, .. }
             | Self::ListFiles { path }
             | Self::Delete { path } => vec![path.clone()],
             Self::Move { from, to } => vec![from.clone(), to.clone()],
@@ -632,14 +685,26 @@ impl WorkspaceTools {
         Ok(Some(crate::contract::fingerprint_bytes(&bytes)))
     }
 
+    fn read_text(&self, path: &str) -> AgentResult<String> {
+        String::from_utf8(self.read(path)?).map_err(|_| {
+            AgentError::new("not_text", "the file is not text").with_path(path.to_owned())
+        })
+    }
+
+    fn write_text(&self, path: &str, content: &str) -> AgentResult<ToolOutcome> {
+        self.write(path, content.as_bytes())?;
+        Ok(ToolOutcome::ok(json!({
+            "path": path,
+            "bytes": content.len(),
+            "digest": crate::contract::fingerprint_bytes(content.as_bytes()),
+        })))
+    }
+
     /// Runs one tool.
     pub fn execute(&self, tool: &WorkspaceTool, ctx: &ToolContext<'_>) -> AgentResult<ToolOutcome> {
         match tool {
             WorkspaceTool::ReadFile { path } => {
-                let bytes = self.read(path)?;
-                let text = String::from_utf8(bytes).map_err(|_| {
-                    AgentError::new("not_text", "the file is not text").with_path(path.clone())
-                })?;
+                let text = self.read_text(path)?;
                 let (content, truncated) = truncate_tool_output(&text);
                 Ok(ToolOutcome::ok(json!({
                     "path": path,
@@ -647,13 +712,21 @@ impl WorkspaceTools {
                     "truncated": truncated,
                 })))
             }
-            WorkspaceTool::WriteFile { path, content } => {
-                self.write(path, content.as_bytes())?;
-                Ok(ToolOutcome::ok(json!({
-                    "path": path,
-                    "bytes": content.len(),
-                    "digest": crate::contract::fingerprint_bytes(content.as_bytes()),
-                })))
+            WorkspaceTool::WriteFile { path, content } => self.write_text(path, content),
+            WorkspaceTool::EditFile {
+                path,
+                old_string,
+                new_string,
+            } => {
+                let mut text = self.read_text(path)?;
+                let start = text.find(old_string).filter(|i| {
+                    !old_string.is_empty() && old_string != new_string && text.rfind(old_string) == Some(*i)
+                }).ok_or_else(|| AgentError::new(
+                    "edit_mismatch",
+                    "File unchanged. Use a different replacement and copy one exact, unique old_string from the current file, including surrounding lines if necessary.",
+                ).with_path(path.clone()))?;
+                text.replace_range(start..start + old_string.len(), new_string);
+                self.write_text(path, &text)
             }
             WorkspaceTool::ListFiles { path } => {
                 let entries = self.list(path)?;
@@ -672,7 +745,8 @@ impl WorkspaceTools {
                     AgentError::new("goofs_unavailable", "the goof layer is not loaded")
                 })?;
                 if let Some(scope) = ctx.scope {
-                    let report = goofs.validate_candidate_summary(&scope.candidate_id)?;
+                    let mut report = goofs.validate_candidate_summary(&scope.candidate_id)?;
+                    scoped_diagnostics(&mut report, self.root());
                     return Ok(ToolOutcome::ok(report));
                 }
                 if matches!(tool, WorkspaceTool::ValidateGoof { .. }) {

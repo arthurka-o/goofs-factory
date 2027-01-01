@@ -48,7 +48,13 @@ pub fn revision_plan(base: &Contract, next: &Contract) -> RevisionPlan {
     let mut plan = RevisionPlan::default();
     for item in next.active_items() {
         match base_active.get(item.id.as_str()) {
-            Some(old) if old.text == item.text => plan.unchanged_ids.push(item.id.clone()),
+            Some(old)
+                if old.text == item.text
+                    && old.outward == item.outward
+                    && old.example == item.example =>
+            {
+                plan.unchanged_ids.push(item.id.clone())
+            }
             Some(_) => plan.changed_ids.push(item.id.clone()),
             None => plan.added_ids.push(item.id.clone()),
         }
@@ -66,7 +72,14 @@ pub fn revision_plan(base: &Contract, next: &Contract) -> RevisionPlan {
 pub struct ScenarioObject {
     pub id: String,
     pub raw: String,
-    pub normalized: String,
+    value: Value,
+}
+
+impl ScenarioObject {
+    fn same_body(&self, other: &Self) -> bool {
+        // Spaces inside commands and spoken lines are data, even when formatting may change.
+        self.value == other.value && self.raw.split_whitespace().eq(other.raw.split_whitespace())
+    }
 }
 
 /// Reads the top-level scenario object literals with their raw source.
@@ -102,11 +115,10 @@ pub fn scenario_objects(source: &str) -> GoofResult<Vec<ScenarioObject>> {
             )
             .with_path("scenarios"));
         }
-        let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
         objects.push(ScenarioObject {
             id,
             raw,
-            normalized,
+            value: parsed,
         });
     }
     Ok(objects)
@@ -138,8 +150,7 @@ pub fn align_control_ids(source: &str, controls: &Value) -> GoofResult<(String, 
     let mut count = 0;
     let mut raws = Vec::new();
     for object in scenario_objects(source)? {
-        let mut value = parse_literal(&object.raw)
-            .ok_or_else(|| GoofError::new("invalid_acceptance", "expected a static scenario"))?;
+        let mut value = object.value;
         let before = count;
         for step in value
             .get_mut("steps")
@@ -205,7 +216,7 @@ pub fn unchanged_scenario_changes(
     let mut changes = Vec::new();
     for id in unchanged_ids {
         match (base.get(id), next.get(id)) {
-            (Some(old), Some(new)) if old.normalized == new.normalized => {}
+            (Some(old), Some(new)) if old.same_body(new) => {}
             (Some(_), Some(_)) => changes.push(format!("unchanged scenario {id} was modified")),
             (Some(_), None) => changes.push(format!("unchanged scenario {id} is missing")),
             (None, _) => changes.push(format!("baseline scenario {id} is missing")),
@@ -268,7 +279,7 @@ pub fn merge_revision_source(
             )
             .with_path("scenarios")
         })?;
-        if old.normalized != new.normalized {
+        if !old.same_body(new) {
             return Err(GoofError::new(
                 "invalid_acceptance",
                 format!("unchanged scenario {id} was rewritten; copy it verbatim"),
@@ -294,8 +305,30 @@ pub fn merge_revision_source(
         render_scenarios(&raws)
     };
     let (source, aligned) = align_control_ids(&merged, controls)?;
-    validate_detailed(next_contract, &source)?;
+    validate_detailed(next_contract, &source, Some(base_contract))?;
     Ok((source, plan, aligned))
+}
+
+// Derive a public, replayable suite only for the entire behaviour the host can prove.
+// The independent verifier varies its inputs, exercises Studio and repeats with access denied.
+pub(super) fn speech_source(contract: &Contract) -> Option<String> {
+    let (item, input, line) = contract.fixed_speech()?;
+    let first = input.event()?;
+    let mut second = first.clone();
+    if let super::example::Input::Chat(body) = input {
+        second = super::example::chat_event(body, "viewer-2");
+    }
+    let test = serde_json::json!({
+        "id":item.id,"description":item.text,"seed":1,
+        "steps":[
+            {"atMs":0,"expectSpeech":[]},
+            {"atMs":1000,"event":first,"expectSpeech":[line]},
+            {"atMs":2500,"expectSpeech":[]},
+            {"atMs":3000,"event":second,"expectSpeech":[line]},
+            {"atMs":8000,"expectSpeech":[]},
+        ]
+    });
+    Some(render_scenarios(&[test.to_string()]))
 }
 
 fn render_scenarios(raws: &[String]) -> String {
@@ -495,7 +528,11 @@ pub fn validate_source(contract: &Contract, source: &str) -> GoofResult<Acceptan
 }
 
 /// Validates coverage, the scenario literal and the supported event shapes.
-pub fn validate_detailed(contract: &Contract, source: &str) -> GoofResult<AcceptanceReport> {
+pub fn validate_detailed(
+    contract: &Contract,
+    source: &str,
+    base: Option<&Contract>,
+) -> GoofResult<AcceptanceReport> {
     if source.trim().is_empty() {
         return Err(
             GoofError::new("invalid_acceptance", "acceptance source is empty")
@@ -529,7 +566,7 @@ pub fn validate_detailed(contract: &Contract, source: &str) -> GoofResult<Accept
         )
         .with_path("scenarios"));
     }
-    validate_live_inputs(source, None)?;
+    validate_live_inputs(contract, source, base, None)?;
     Ok(report)
 }
 
@@ -543,21 +580,116 @@ pub fn live_input_reference() -> String {
     )
 }
 
+// Use Live's own serialized events: a model and its tests can otherwise agree on a fictional field.
+pub(super) fn activity_reference(contract: &Contract) -> String {
+    use super::example::Input;
+    let items = contract.active_items();
+    let mut samples = BTreeMap::new();
+    for kind in TwitchEventKind::activities() {
+        let name = format!("twitch.{}", kind.wire());
+        if items.iter().any(|item| {
+            matches!(item.example.as_ref().map(|ex| &ex.input), Some(Input::Event(event)) if event == &name)
+                || super::conversation::notification_in(&name, &item.text)
+        }) {
+            samples.insert(name, kind.scenario_example());
+        }
+    }
+    if samples.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\nExamples of Live custom event payloads. Use the actual field names and types, distinct ids, and the values in the approved rules:\n{}",
+        serde_json::json!(samples)
+    )
+}
+
+fn matches_payload(value: &Value, sample: &Value) -> bool {
+    match sample {
+        Value::Object(fields) => value.as_object().is_some_and(|object| {
+            object.iter().all(|(key, v)| {
+                fields
+                    .get(key)
+                    .is_some_and(|shape| matches_payload(v, shape))
+            })
+        }),
+        Value::Array(values) => value.as_array().is_some_and(|array| {
+            array.iter().all(|v| {
+                values
+                    .first()
+                    .is_some_and(|shape| matches_payload(v, shape))
+            })
+        }),
+        Value::String(_) => value.is_string(),
+        Value::Number(_) => value.is_u64(),
+        Value::Bool(_) => value.is_boolean(),
+        Value::Null => value.is_null() || value.is_string(),
+    }
+}
+
+fn check_activity(kind: &str, payload: &Value) -> Result<(), String> {
+    let Some(event) = TwitchEventKind::activities().find(|e| e.wire() == kind) else {
+        return Err(format!("unknown activity twitch.{kind}"));
+    };
+    let sample = event.scenario_example();
+    if !matches_payload(payload, &sample) {
+        return Err(format!(
+            "twitch.{kind} payload fields or types differ from Live. Use this shape with your values: {sample}"
+        ));
+    }
+    if matches!(event, TwitchEventKind::Poll | TwitchEventKind::Prediction)
+        && let Some(status) = payload.get("status")
+        && !matches!(status.as_str(), Some("begin" | "progress" | "end"))
+        && !(event == TwitchEventKind::Prediction && status == "lock")
+    {
+        return Err(format!(
+            "twitch.{kind} status is begin, progress or end. Predictions also have lock. Put the final result in endStatus."
+        ));
+    }
+    Ok(())
+}
+
 // The simulator accepts injected events that a running instance never receives.
 pub fn validate_live_inputs(
+    contract: &Contract,
     source: &str,
+    base: Option<&Contract>,
     candidate: Option<(&Value, &GrantSet)>,
-) -> GoofResult<()> {
-    let twitch = TwitchEventKind::activity_names();
+) -> GoofResult<Vec<crate::runner::Scenario>> {
     let scenarios = parse_scenarios(source).map_err(|error| {
         GoofError::new("invalid_acceptance", error.to_string()).with_path("scenarios")
     })?;
+    let typed = contract
+        .active_items()
+        .iter()
+        .any(|item| item.example.is_some());
+    let inherited = base
+        .map(|b| revision_plan(b, contract).unchanged_ids)
+        .unwrap_or_default();
     for scenario in &scenarios {
-        if !scenario
-            .steps
+        let speech = contract
+            .items
             .iter()
-            .flat_map(|step| &step.expect)
-            .any(|e| e.equals.is_some() || e.exists.is_some() || e.gt.is_some() || e.lt.is_some())
+            .find(|item| item.id == scenario.id)
+            .and_then(|item| item.example.as_ref())
+            .is_some_and(|example| {
+                let super::example::Effect::Speech(line) = &example.effect else {
+                    return false;
+                };
+                example.direct
+                    && scenario.steps.iter().any(|s| {
+                        s.expect_speech
+                            .as_ref()
+                            .is_some_and(|expected| expected.contains(line))
+                    })
+            });
+        if !speech
+            && !scenario
+                .steps
+                .iter()
+                .flat_map(|step| &step.expect)
+                .any(|e| {
+                    e.equals.is_some() || e.exists.is_some() || e.gt.is_some() || e.lt.is_some()
+                })
         {
             return Err(GoofError::new(
                 "invalid_acceptance",
@@ -591,7 +723,12 @@ pub fn validate_live_inputs(
                         )?;
                     }
                 }
-                HostEvent::Twitch { kind, .. } if twitch.contains(&format!("twitch.{kind}")) => {
+                HostEvent::Twitch { kind, payload }
+                    if super::example::live_notification(&format!("twitch.{kind}")) =>
+                {
+                    if typed && !inherited.contains(&scenario.id) {
+                        check_activity(kind, payload).map_err(|why| invalid(&why))?;
+                    }
                     if let Some((_, grants)) = candidate
                         && !crate::instances::can_receive_twitch_activity(grants)
                     {
@@ -601,9 +738,7 @@ pub fn validate_live_inputs(
                     }
                 }
                 HostEvent::Custom { name, .. }
-                    if name
-                        .strip_prefix("obs.")
-                        .is_some_and(|kind| TRACKED_EVENTS.contains(&kind)) =>
+                    if name.starts_with("obs.") && super::example::live_notification(name) =>
                 {
                     if let Some((_, grants)) = candidate
                         && !grants.covers("obs.state.read", "obs")
@@ -625,18 +760,54 @@ pub fn validate_live_inputs(
             }
         }
     }
-    Ok(())
+    for item in contract.active_items() {
+        let Some(example) = &item.example else {
+            continue;
+        };
+        let covered = scenarios.iter().any(|case| {
+            case.steps
+                .iter()
+                .enumerate()
+                .any(|(i, _)| example.input.demonstrated(case, i))
+        });
+        if !covered {
+            use super::example::Input;
+            let hint = match &example.input {
+                Input::Start => "Assert the initial state at atMs: 0 with expect alone.",
+                Input::Clock(_) => {
+                    "Use that exact millisecond with no preceding or simultaneous events."
+                }
+                Input::Command(_) => "Supply the command, one space and a non-empty argument.",
+                Input::Chat(body) if !body.is_empty() => {
+                    "Match the complete original message body."
+                }
+                Input::Chat(_) => "Use a chat message with a non-empty body.",
+                Input::Button(_) => "Send a control event for the panel button.",
+                Input::Event(_) => "Use a custom event with that exact name and its Live payload.",
+            };
+            let input = serde_json::to_string(&example.input)?;
+            return Err(GoofError::new(
+                "invalid_acceptance",
+                format!(
+                    "Exercise the approved input for {} in the suite: {input}. {hint}",
+                    item.id
+                ),
+            )
+            .with_path("scenarios"));
+        }
+    }
+    Ok(scenarios)
 }
 
 /// Freezes the acceptance source and digest on an approved contract.
-pub fn freeze(contract: &Contract, source: &str) -> GoofResult<Contract> {
+pub fn freeze(contract: &Contract, source: &str, base: Option<&Contract>) -> GoofResult<Contract> {
     if !contract.is_approved() {
         return Err(GoofError::new(
             "contract_not_approved",
             "a contract must be approved before acceptance is frozen",
         ));
     }
-    validate_detailed(contract, source)?;
+    validate_detailed(contract, source, base)?;
     let mut frozen = contract.clone();
     frozen.acceptance_digest = Some(digest(source));
     frozen.acceptance_source = Some(source.to_string());

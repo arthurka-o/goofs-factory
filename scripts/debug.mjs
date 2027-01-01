@@ -31,11 +31,12 @@ Commands:
     --managed uses the loopback server gateway from an isolated copied profile
   creation list [--profile DIR] [--limit N]
   creation show [JOB_ID|latest] [--profile DIR] [--trace]
-  creation benchmark [JOB_ID|latest] [--baseline JOB_ID] [--profile DIR] [--input-usd-per-million N --output-usd-per-million N]
+  creation benchmark [JOB_ID|latest] [--baseline JOB_ID] [--profile DIR]
   creation suite CASES.json (--preview | --profile DIR)
   creation replay [JOB_ID|latest] [--profile DIR] [--keep]
   diagnostics [JOB_ID|latest] [--profile DIR] [--server-dir DIR]
     merged desktop and server diagnostics trace for a creation job
+  Prices for benchmark, suite and diagnostics: --input-usd-per-million N --output-usd-per-million N [--cached-input-usd-per-million N]
   tts [--scenario NAME] [--model ID] [--download] [--speak TEXT] [--expect-non-silent] [--wav PATH] [--profile new|copy|DIR] [--keep]
   overlay --instance ID [--live | --goof ID [--source DIR]] [--profile new|copy|DIR] [--eval EXPR] [--screenshot PATH] [--audio] [--keep]
   audio --file PATH [--expect-silent | --expect-non-silent] [--expect-clipped] [--expect-channels N] [--expect-rate N] [--expect-format pcm|float]

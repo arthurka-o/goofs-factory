@@ -8,10 +8,11 @@ use serde_json::Value;
 #[cfg(feature = "test-tooling")]
 use serde_json::json;
 
-use super::panel_host::{Bindings, PanelTarget, literal_str, node_action};
+use super::panel_host::PanelTarget;
 use super::shortcuts;
 use super::theme::Tone;
 use super::{Screen, Ui, Workspace};
+use crate::goofs::panel::bindings::{buttons, literal_str, node_action};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionStyle {
@@ -117,7 +118,6 @@ pub fn action_key(
 
 pub fn shortcuts_for(ui: &Ui, manifest: &PanelManifest, state: &Value) -> Vec<PanelShortcut> {
     let tree = &manifest.tree;
-    let nodes: HashMap<_, _> = tree.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
     let mut counts = HashMap::new();
     for button in tree
         .nodes
@@ -128,25 +128,11 @@ pub fn shortcuts_for(ui: &Ui, manifest: &PanelManifest, state: &Value) -> Vec<Pa
             *counts.entry(action).or_insert(0) += 1;
         }
     }
-    let bindings = Bindings { state, item: None };
-    let mut stack = vec![(tree.root_id.as_str(), true)];
     let mut chords = shortcuts::PANEL_SHORTCUT_SPECS.iter().copied();
     let mut out = Vec::new();
-    while let Some((id, parent_visible)) = stack.pop() {
-        let Some(node) = nodes.get(id).copied() else {
-            continue;
-        };
-        if node.props.contains_key("repeat") {
-            continue;
-        }
-        let visible = parent_visible && bindings.visible(node);
-        if node.kind != PanelNodeKind::UiButton {
-            stack.extend(node.children.iter().rev().map(|id| (id.as_str(), visible)));
-            continue;
-        }
-        let Some(action) = node_action(node) else {
-            continue;
-        };
+    for button in buttons(tree, state) {
+        let node = button.node;
+        let action = button.action;
         if counts.get(&action) != Some(&1)
             || ActionTemplate::for_node(node).style == ActionStyle::Destructive
         {
@@ -169,15 +155,13 @@ pub fn shortcuts_for(ui: &Ui, manifest: &PanelManifest, state: &Value) -> Vec<Pa
         {
             continue;
         }
-        let payload = bindings.button_payload(node);
-        let enabled = visible && !bindings.disabled(node, &payload);
         out.push(PanelShortcut {
             node_id: node.id.clone(),
             action,
             bind,
             label,
-            payload,
-            enabled,
+            payload: button.payload,
+            enabled: button.enabled,
             #[cfg(feature = "test-tooling")]
             spec,
         });

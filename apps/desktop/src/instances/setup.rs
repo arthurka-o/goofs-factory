@@ -207,8 +207,7 @@ impl Setup {
     }
 
     pub fn selected(&self, field: &Field) -> &Value {
-        let v = &self.values[&field.id];
-        v.get("slot").unwrap_or(v)
+        selected_slot(&self.values, field)
     }
 
     pub fn replacement(&self, field: &Field) -> Option<&str> {
@@ -272,11 +271,7 @@ impl Setup {
                 continue;
             };
             let slot = self.selected(field);
-            if self.fields.iter().any(|other| {
-                other.id != field.id
-                    && matches!(other.group.as_str(), "audio" | "image")
-                    && self.selected(other) == slot
-            }) {
+            if shared_slot(&self.fields, &self.values, field) {
                 return Err(GoofError::new(
                     "setup",
                     "Choose separate slots for custom media.",
@@ -334,6 +329,44 @@ pub(crate) fn assignment(def: &Value) -> Option<&str> {
         | ("toggle" | "slider" | "text" | "collection", "setting") => Some(group),
         _ => None,
     }
+}
+
+fn selected_slot<'a>(values: &'a Value, field: &Field) -> &'a Value {
+    let v = &values[&field.id];
+    v.get("slot").unwrap_or(v)
+}
+
+fn shared_slot(fields: &[Field], values: &Value, field: &Field) -> bool {
+    let cue = selected_slot(values, field);
+    fields.iter().any(|other| {
+        other.id != field.id
+            && matches!(other.group.as_str(), "audio" | "image")
+            && selected_slot(values, other) == cue
+    })
+}
+
+// Use the same bundled audio and valid defaults as Configure, including generated cues.
+pub(crate) fn recording_slots(
+    dir: &std::path::Path,
+    artifact: &crate::goofs::sidecar_job::BundleArtifact,
+    defs: &Value,
+) -> GoofResult<Vec<String>> {
+    let view = InstanceManager::read_view(dir, artifact)?;
+    let defaults = controls_map(defs);
+    let fields = fields(defs, &view.assets);
+    Ok(fields
+        .iter()
+        .filter_map(|field| {
+            let cue = &defaults[&field.id];
+            if field.group != "audio"
+                || !field.accepts(cue)
+                || shared_slot(&fields, &defaults, field)
+            {
+                return None;
+            }
+            cue.as_str().map(str::to_owned)
+        })
+        .collect())
 }
 
 fn fields(defs: &Value, assets: &BTreeMap<String, BootAsset>) -> Vec<Field> {

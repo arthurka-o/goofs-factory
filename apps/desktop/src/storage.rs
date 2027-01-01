@@ -668,11 +668,7 @@ impl Storage {
         kind: &str,
         payload_json: &str,
     ) -> StorageResult<()> {
-        self.with_transaction(|conn| {
-            write_creation_job(conn, record)?;
-            insert_creation_event(conn, &record.id, kind, payload_json, record.updated_at)?;
-            Ok(())
-        })
+        self.write_profile(|tx| tx.creation_step(record, kind, payload_json))
     }
 
     /// Reads a creation job.
@@ -817,32 +813,6 @@ impl Storage {
                 })
             })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()
-        })
-    }
-
-    /// Inserts or updates a contract snapshot of a goof version.
-    pub fn upsert_goof_contract(&self, record: &GoofContractRecord) -> StorageResult<()> {
-        self.with_writer(|conn| {
-            conn.execute(
-                "INSERT INTO goof_contracts (goof_id, version, revision, contract_json, acceptance_digest, acceptance_source, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT(goof_id, version, revision) DO UPDATE SET
-                    contract_json = excluded.contract_json,
-                    acceptance_digest = excluded.acceptance_digest,
-                    acceptance_source = excluded.acceptance_source,
-                    updated_at = excluded.updated_at",
-                params![
-                    record.goof_id,
-                    record.version,
-                    record.revision,
-                    record.contract_json,
-                    record.acceptance_digest,
-                    record.acceptance_source,
-                    record.created_at,
-                    record.updated_at
-                ],
-            )?;
-            Ok(())
         })
     }
 
@@ -1506,6 +1476,40 @@ pub(crate) fn upsert_durable_state(
 pub(crate) struct ProfileWriter<'a>(&'a Connection);
 
 impl ProfileWriter<'_> {
+    pub(crate) fn creation_step(
+        &self,
+        record: &CreationJobRecord,
+        kind: &str,
+        payload_json: &str,
+    ) -> StorageResult<()> {
+        write_creation_job(self.0, record)?;
+        insert_creation_event(self.0, &record.id, kind, payload_json, record.updated_at)?;
+        Ok(())
+    }
+
+    /// Inserts or updates a contract snapshot of a goof version.
+    pub(crate) fn upsert_goof_contract(&self, record: &GoofContractRecord) -> StorageResult<()> {
+        self.0.execute(
+                "INSERT INTO goof_contracts (goof_id, version, revision, contract_json, acceptance_digest, acceptance_source, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 ON CONFLICT(goof_id, version, revision) DO UPDATE SET
+                    contract_json = excluded.contract_json,
+                    acceptance_digest = excluded.acceptance_digest,
+                    acceptance_source = excluded.acceptance_source,
+                    updated_at = excluded.updated_at",
+                params![
+                    record.goof_id,
+                    record.version,
+                    record.revision,
+                    record.contract_json,
+                    record.acceptance_digest,
+                    record.acceptance_source,
+                    record.created_at,
+                    record.updated_at
+                ],
+            )?;
+        Ok(())
+    }
     pub(crate) fn set_setting(&self, key: &str, value: &str) -> rusqlite::Result<()> {
         upsert_setting(self.0, key, value)
     }

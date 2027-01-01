@@ -631,6 +631,8 @@ pub struct StepResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecordedCall {
     pub binding: String,
+    #[serde(skip)]
+    pub(crate) activity: Option<&'static str>,
     pub args: Value,
     pub at_ms: i64,
 }

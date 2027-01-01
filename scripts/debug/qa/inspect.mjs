@@ -169,6 +169,37 @@ function candidateFacts(candidate) {
     testDiff: isObject(report.testDiff) ? report.testDiff : null,
   };
 }
+function matchesDelivery(goofId, result, candidate, receipts) {
+  const receipt = receipts.length === 1 && json(receipts[0].payload_json);
+  const tree = digest(result?.treeSha256);
+  return !!tree && !!result.version && !!receipt && candidate?.status === "accepted" &&
+    candidate.goofId === goofId && candidate.id === result.candidateId && digest(candidate.report?.treeSha256) === tree &&
+    result.goofId === goofId && receipt.goofId === goofId && receipt.candidateId === candidate.id &&
+    receipt.version === result.version && digest(receipt.treeSha256) === tree;
+}
+
+// A delivered revision has already replaced its workspace. Its prior delivery owns the state schema.
+function deliveredBase(db, job, request, candidate, listed) {
+  const tree = digest(candidate.baseTreeSha256);
+  const contract = request.baseContract;
+  if (!tree || tree !== digest(request.baseTree) || !candidate.baseVersion || !contract?.acceptanceDigest) return null;
+  const row = db.prepare(`SELECT id, result_json, contract_json, updated_at FROM creation_jobs
+    WHERE goof_id = ? AND stage = 'done' AND updated_at <= ? AND id <> ? AND contract_revision = ?
+    ORDER BY updated_at DESC LIMIT 1`).get(job.goof_id, job.created_at, job.id, contract.revision);
+  const delivered = json(row?.result_json);
+  const original = digest(delivered?.treeSha256);
+  const id = identifier(delivered?.candidateId);
+  if (!original || !id || !listed.includes(id) || id === candidate.id || delivered.version !== candidate.baseVersion ||
+      json(row.contract_json)?.acceptanceDigest !== contract.acceptanceDigest) return null;
+  const base = json(db.prepare("SELECT value FROM settings WHERE key = ?").get("goof.candidate." + id)?.value);
+  const receipts = db.prepare("SELECT payload_json FROM creation_events WHERE job_id = ? AND kind = 'delivered' LIMIT 2").all(row.id);
+  if (!matchesDelivery(job.goof_id, delivered, base, receipts) ||
+      !isObject(base.report.stateContract) || !isObject(base.report.initialState)) return null;
+  const accepted = { contract: base.report.stateContract, initialState: base.report.initialState,
+    treeSha256: tree, acceptedAt: row.updated_at };
+  return { id, original, root: base.root, source: base.source, accepted: { value: JSON.stringify(accepted), updated_at: row.updated_at } };
+}
+
 export function inspectJob(profileDir, jobId) {
   const reasons = [];
   const evidence = {};
@@ -243,11 +274,11 @@ export function inspectJob(profileDir, jobId) {
     const events = db.prepare("SELECT job_id, seq, kind, payload_json, created_at FROM creation_events WHERE job_id = ? ORDER BY seq").all(resolvedJobId);
     inputs.events = events;
     const eventsMeta = eventSummary(events);
-    if ((!contract || jobError?.tag === "acceptance_invalid") && !goofId && !candidateId && !sessionId && mode === "create" && jobError &&
-        (stage === "brainstorming" || stage === "failed")) {
+    if ((!contract || jobError?.tag === "acceptance_invalid" || requestObject.conversation && !contract.approvedAt) && !goofId && !candidateId && !sessionId && mode === "create" && jobError &&
+        (stage === "brainstorming" || stage === "failed" || stage === "awaiting_contract")) {
       evidence.events = eventsMeta;
       evidence.conversation = { messages: resultObject.review?.length ?? 0, retrySaved: !!resultObject.retryAnswer,
-        field: jobError.path === "outcome" ? "outcome" : null, approved: !!contract?.approvedAt };
+        field: ["outcome", "contribution"].includes(jobError.path) ? jobError.path : null, approved: !!contract?.approvedAt };
       block(!eventsMeta.contiguous, "event_sequence_changed");
       block(eventsMeta.invalidPayloads > 0, "event_payload_invalid");
       block(!validDescription(requestObject.description), "job_description_missing");
@@ -285,7 +316,9 @@ export function inspectJob(profileDir, jobId) {
     inputs.goofContracts = goofContractRows;
     const rowDigests = goofContractRows.map((row) => digest(row.acceptance_digest)).filter(Boolean);
     block(meta.acceptance && !rowDigests.includes(meta.acceptance) && ["done", "answered"].includes(stage), "contract_record_missing");
-    block(baseMeta.acceptance && !rowDigests.includes(baseMeta.acceptance), "base_contract_record_missing");
+    // Older aligned jobs rewrote their comparison baseline in place. Its original inputs cannot be inferred.
+    block(baseMeta.acceptance && !rowDigests.includes(baseMeta.acceptance),
+      events.some(row => row.kind === "acceptance_controls_aligned") ? "legacy_control_baseline_unavailable" : "base_contract_record_missing");
 
     // goof.contract is the accepted state record, not the behavior contract; keep it for reconstruction only.
     const acceptedRow = goofId ? db.prepare("SELECT key, value, updated_at FROM settings WHERE key = ?").get("goof.contract." + goofId) : null;
@@ -301,8 +334,6 @@ export function inspectJob(profileDir, jobId) {
       for (const [bad, reason] of [
         [identifier(candidate.goofId) && goofId && identifier(candidate.goofId) !== goofId, "candidate_goof_mismatch"],
         [candidate.status === "staging", "candidate_incomplete"],
-        [candidate.baseVersion && workspace?.version && candidate.baseVersion !== workspace.version, "base_changed"],
-        [candidate.baseTreeSha256 && workspace?.digest && digest(candidate.baseTreeSha256) !== digest(workspace.digest), "base_changed"],
         [mode === "revise" && workspace && !candidate.baseTreeSha256, "base_digest_missing"],
       ]) block(bad, reason);
       const activeIds = items.filter((item) => isObject(item) && item.status !== "removed" && typeof item.id === "string").map((item) => item.id);
@@ -314,6 +345,18 @@ export function inspectJob(profileDir, jobId) {
         const listed = Array.isArray(index) ? index.filter((id) => typeof id === "string") : [];
         if (!indexRow) block(true, "candidate_index_missing");
         else block(!listed.includes(candidateId), "candidate_index_mismatch");
+        if (mode === "revise" && stage === "done") {
+          const base = deliveredBase(db, job, request, candidate, listed);
+          block(!base, "base_candidate_missing");
+          if (base) {
+            inputs.baseCandidate = base;
+            inputs.acceptedContract = base.accepted;
+            inputs.workspace = { ...workspace, version: candidate.baseVersion, digest: candidate.baseTreeSha256 };
+          }
+        } else {
+          block(candidate.baseVersion && workspace?.version && candidate.baseVersion !== workspace.version, "base_changed");
+          block(candidate.baseTreeSha256 && workspace?.digest && digest(candidate.baseTreeSha256) !== digest(workspace.digest), "base_changed");
+        }
       }
     }
 
@@ -339,7 +382,11 @@ export function inspectJob(profileDir, jobId) {
     block(meta.present && !hasEvent("contract_ready"), "contract_ready_missing");
     block(meta.approved && !hasEvent("contract_approved"), "contract_approved_missing");
     block(meta.acceptance && !hasEvent("acceptance_frozen"), "acceptance_frozen_missing");
-    block(stage === "done" && !hasEvent("delivered"), "delivery_event_missing");
+    if (stage === "done") {
+      const receipts = events.filter(row => row.kind === "delivered");
+      block(!receipts.length, "delivery_event_missing");
+      block(!matchesDelivery(goofId, result, candidate, receipts), "delivery_receipt_mismatch");
+    } else block(hasEvent("delivered"), "delivery_unexpected");
 
     const verifier = verifierSummary(events);
     evidence.verifier = verifier;
@@ -360,6 +407,8 @@ export function inspectJob(profileDir, jobId) {
       const derived = deriveScripts(inputs);
       if (derived.reason) block(true, derived.reason);
       else {
+        if (inputs.baseCandidate) derived.substitutions.push("creation.base_from_accepted_candidate");
+        if (evidence.base.renamed) derived.substitutions.push("creation.renamed_manifest_from_backup");
         inputs.derived = derived;
         evidence.substitutions = derived.substitutions;
       }
