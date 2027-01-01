@@ -63,6 +63,12 @@ async function exercise(db, url, scenario) {
     assert.deepEqual(await snapshot(db, false), before);
     await db`DROP TABLE beta_reports`;
   }
+  if (shipped) {
+    await db`ALTER TABLE beta_reports ADD COLUMN rating TEXT`;
+    await assert.rejects(boot(url), /migration 5 failed.*restart/s);
+    assert.deepEqual(await snapshot(db, true), before);
+    await db`ALTER TABLE beta_reports DROP COLUMN rating`;
+  }
 
   await boot(url);
   const history = () => db`SELECT version, applied_at FROM goofs_schema_migrations ORDER BY version`.values();
