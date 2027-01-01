@@ -228,13 +228,16 @@ pub(super) fn context(job: &CreationJob, history: &[Value]) -> GoofResult<(Strin
     );
     let mut turns = messages(job);
     let latest = turns.pop().unwrap_or_default();
+    if latest["choiceIndex"].is_u64()
+        && let Some(question) = turns.last_mut()
+    {
+        // Only the chosen option is evidence. Keep the original question for context.
+        *question = json!({"role":"assistant","text":question["text"]});
+    }
     let mut prompt = json!({
         "decisions":current(job)?,
         "platforms":job.platforms,
     });
-    if let Some(detail) = latest["chosenDetail"].as_str() {
-        prompt["chosenDetail"] = json!(detail);
-    }
     if !turns.is_empty() {
         prompt["recent"] = json!(&turns[turns.len().saturating_sub(6)..]);
         if turns.len() > 6 {
@@ -247,10 +250,12 @@ pub(super) fn context(job: &CreationJob, history: &[Value]) -> GoofResult<(Strin
     if !history.is_empty() {
         prompt["earlierEdits"] = json!(&history[history.len().saturating_sub(4)..]);
     }
-    Ok((
-        system,
-        format!("{prompt}\nLatest message: {}", latest["text"]),
-    ))
+    let mut request = format!("{prompt}\nLatest message: {}", latest["text"]);
+    if let Some(detail) = latest["chosenDetail"].as_str() {
+        request.push_str("\nchosenDetail: ");
+        request.push_str(detail);
+    }
+    Ok((system, request))
 }
 
 impl Contribution {
@@ -851,6 +856,12 @@ fn apply(
         );
     }
     if !proposing && !fact_change && !c.reply.trim().is_empty() {
+        if editing && prior["pendingChoice"].is_u64() && super::service::requires_answer(prior) {
+            return Err(invalid(
+                "reply",
+                "Apply the selected answer to the plan, including all affected rules. Use question if another decision is needed, or limit if the change is unsupported.",
+            ));
+        }
         if job.mode == CreationMode::Revise && !reviewing(job) {
             return finish(
                 job.clone(),
