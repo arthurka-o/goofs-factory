@@ -44,10 +44,41 @@ fn slug(value: &str) -> bool {
         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
 }
 
+fn valid_rating(r: &goofs_protocol::BetaGoofRating) -> bool {
+    let mut paths = std::collections::HashSet::new();
+    matches!(
+        r.verdict.as_str(),
+        "loved" | "changes" | "missed" | "broken"
+    ) && matches!(r.context.as_str(), "rehearsal" | "live")
+        && uuid::Uuid::parse_str(&r.job_id).is_ok()
+        && slug(&r.goof_id)
+        && r.tree_sha256.len() == 64
+        && r.tree_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        && r.failures <= r.interactions
+        && !r.approved.is_empty()
+        && r.conversation
+            .iter()
+            .all(|t| matches!(t.role.as_str(), "assistant" | "user"))
+        && r.stages.iter().all(|s| slug(s))
+        && r.calls.iter().all(|c| {
+            slug(&c.stage)
+                && c.cached_input_tokens
+                    .zip(c.input_tokens)
+                    .is_none_or(|(cached, input)| cached <= input)
+        })
+        && r.checks
+            .iter()
+            .all(|c| c.kind.split('.').all(|part| !part.is_empty() && slug(part)))
+        && (r.partial || !r.source.is_empty())
+        && r.source
+            .iter()
+            .all(|f| paths.insert(&f.path) && goofs_protocol::BetaRatingFile::allows_path(&f.path))
+}
+
 fn parse(value: Value) -> Result<BetaReportRequest, ApiError> {
     if !value.is_object()
         || value.get("diagnostics").is_some_and(|d| !d.is_object())
-        || ["message", "screenshotPng"]
+        || ["message", "screenshotPng", "rating"]
             .iter()
             .any(|key| value.get(key).is_some_and(Value::is_null))
     {
@@ -56,6 +87,14 @@ fn parse(value: Value) -> Result<BetaReportRequest, ApiError> {
     let report: BetaReportRequest = serde_json::from_value(value).map_err(|_| invalid())?;
     report.validate().map_err(|_| invalid())?;
     if report.report_id.len() != 36 || uuid::Uuid::parse_str(&report.report_id).is_err() {
+        return Err(invalid());
+    }
+    if let Some(rating) = &report.rating
+        && (report.kind != "feedback"
+            || report.screenshot_png.is_some()
+            || report.diagnostics.is_none()
+            || !valid_rating(rating))
+    {
         return Err(invalid());
     }
     match report.kind.as_str() {
@@ -129,6 +168,18 @@ pub(crate) async fn submit(
         ),
         None => None,
     };
+    let rating = report
+        .rating
+        .map(serde_json::to_value)
+        .transpose()
+        .map_err(|_| invalid())?;
+    if let Some(value) = &rating
+        && serde_json::to_string(value)
+            .map_err(|_| invalid())?
+            .contains("\\u0000")
+    {
+        return Err(invalid());
+    }
     let diagnostics = report
         .diagnostics
         .map(serde_json::to_value)
@@ -149,6 +200,7 @@ pub(crate) async fn submit(
         .query_opt(
             "SELECT kind = $3 AND message IS NOT DISTINCT FROM $4
             AND screenshot_png IS NOT DISTINCT FROM $5 AND diagnostics IS NOT DISTINCT FROM $6
+            AND rating IS NOT DISTINCT FROM $7
          FROM beta_reports WHERE account_id = $1 AND report_id = $2::text::uuid",
             &[
                 &account,
@@ -157,6 +209,7 @@ pub(crate) async fn submit(
                 &report.message,
                 &image,
                 &diagnostics,
+                &rating,
             ],
         )
         .await?;
@@ -176,9 +229,9 @@ pub(crate) async fn submit(
             return Err(limited());
         }
         tx.execute(
-            "INSERT INTO beta_reports (account_id, report_id, kind, message, screenshot_png, diagnostics, created_at_ms)
-             VALUES ($1, $2::text::uuid, $3, $4, $5, $6, $7)",
-            &[&account, id, &report.kind, &report.message, &image, &diagnostics, &now],
+            "INSERT INTO beta_reports (account_id, report_id, kind, message, screenshot_png, diagnostics, created_at_ms, rating)
+             VALUES ($1, $2::text::uuid, $3, $4, $5, $6, $7, $8)",
+            &[&account, id, &report.kind, &report.message, &image, &diagnostics, &now, &rating],
         ).await?;
     }
     tx.commit().await?;

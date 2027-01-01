@@ -460,6 +460,7 @@ fn upload(session: &Session, marker: Marker, event: Event) {
         .into(),
         message: None,
         screenshot_png: None,
+        rating: None,
         diagnostics: Some(BetaDiagnostics {
             version: marker.version,
             platform: platform.into(),

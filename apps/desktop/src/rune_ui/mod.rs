@@ -18,6 +18,7 @@ mod panel_actions;
 mod panel_host;
 mod placement;
 mod preview;
+mod rating;
 mod reports;
 mod screens;
 pub(crate) mod shortcuts;
@@ -196,6 +197,7 @@ pub struct Ui {
     pub inputs: HashMap<String, TextEdit>,
     notes: changelog::Notes,
     feedback: Option<feedback::Draft>,
+    kept_feedback: Option<(feedback::Draft, TextEdit)>,
     /// The notices the window shows, oldest first.
     pub toasts: Vec<Toast>,
     /// The confirmation the window waits on.
@@ -269,6 +271,7 @@ impl Ui {
             panel_inputs: HashMap::new(),
             notes: Default::default(),
             feedback: None,
+            kept_feedback: None,
             inputs: HashMap::from([
                 ("library.search".to_string(), TextEdit::default()),
                 ("library.importPath".to_string(), TextEdit::default()),
@@ -955,6 +958,7 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                 {
                     if !state.snapshot.integrations.server.account_id.is_empty() {
                         feedback::reset(state);
+                        state.kept_feedback = None;
                     }
                     reports::clear();
                 }
@@ -971,6 +975,7 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                     state.library_menu = None;
                 }
                 state.snapshot = *snapshot;
+                feedback::sync(state);
                 if state.studio_sheet == Some(screens::Sheet::Obs)
                     && state.snapshot.integrations.obs.online
                 {

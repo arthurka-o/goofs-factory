@@ -10,6 +10,7 @@ pub(super) use goofs_protocol::BetaDiagnostics as Diagnostics;
 pub struct Report {
     pub(super) request: Arc<BetaReportRequest>,
     pub(super) account: String,
+    pub(super) rating: Option<Box<super::rating::Target>>,
 }
 
 impl std::fmt::Debug for Report {
@@ -33,14 +34,43 @@ impl Report {
         });
         Self {
             account: String::new(),
+            rating: None,
             request: Arc::new(BetaReportRequest {
                 report_id: uuid::Uuid::new_v4().to_string(),
                 kind: "feedback".into(),
                 message: Some(message),
                 screenshot_png,
                 diagnostics: Some(diagnostics),
+                rating: None,
             }),
         }
+    }
+
+    pub(super) fn send(&mut self, state: &crate::core::AppState) -> bool {
+        let services = state.services();
+        if let Some(t) = &self.rating {
+            let Some(rating) = super::rating::evidence(state, t, &self.account) else {
+                return false;
+            };
+            let report = Arc::make_mut(&mut self.request);
+            if report.message.as_deref() == Some("") {
+                report.message = Some(format!("Goof rating: {}", rating.verdict));
+            }
+            report.rating = Some(rating);
+            if serde_json::to_vec(report).is_ok_and(|s| s.len() > 2_800_000)
+                && let Some(r) = &mut report.rating
+            {
+                r.source.clear();
+                r.partial = true;
+            }
+        }
+        if !services.server.submit_report(&self.request, &self.account) {
+            return false;
+        }
+        if let Some(t) = &self.rating {
+            super::rating::dismiss(services.core.storage(), t);
+        }
+        true
     }
 
     pub(super) fn id(&self) -> &str {

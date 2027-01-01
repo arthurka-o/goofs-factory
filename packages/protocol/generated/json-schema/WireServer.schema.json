@@ -245,6 +245,271 @@
       "additionalProperties": false,
       "maxProperties": 4
     },
+    "BetaGoofRating": {
+      "type": "object",
+      "properties": {
+        "jobId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "goofId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "treeSha256": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "verdict": {
+          "type": "string",
+          "maxLength": 24,
+          "minLength": 1
+        },
+        "context": {
+          "type": "string",
+          "maxLength": 16,
+          "minLength": 1
+        },
+        "interactions": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "failures": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "request": {
+          "type": "string",
+          "maxLength": 16384,
+          "minLength": 1
+        },
+        "conversation": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BetaRatingTurn"
+          },
+          "maxItems": 128
+        },
+        "approved": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 1
+          },
+          "maxItems": 64
+        },
+        "source": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BetaRatingFile"
+          },
+          "maxItems": 96
+        },
+        "harness": {
+          "type": "string",
+          "maxLength": 96,
+          "minLength": 1
+        },
+        "isRevision": {
+          "type": "boolean"
+        },
+        "contractRevision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "viewerOverlay": {
+          "type": "boolean"
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BetaRatingCheck"
+          },
+          "maxItems": 128
+        },
+        "calls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BetaRatingCall"
+          },
+          "maxItems": 96
+        },
+        "stages": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "maxItems": 256
+        },
+        "partial": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "jobId",
+        "goofId",
+        "version",
+        "treeSha256",
+        "verdict",
+        "context",
+        "interactions",
+        "failures",
+        "request",
+        "conversation",
+        "approved",
+        "source",
+        "harness",
+        "isRevision",
+        "contractRevision",
+        "checks",
+        "calls",
+        "stages",
+        "partial"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 20
+    },
+    "BetaRatingCall": {
+      "type": "object",
+      "properties": {
+        "stage": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "model": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
+        },
+        "inputTokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        "outputTokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        "cachedInputTokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        "estimated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "stage"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 7
+    },
+    "BetaRatingCheck": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        "failures": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "testsOk": {
+          "type": "boolean"
+        },
+        "checksOk": {
+          "type": "boolean"
+        },
+        "digestMatches": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "ok"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 7
+    },
+    "BetaRatingFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "content": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 65536,
+            "minLength": 1
+          },
+          "maxItems": 16
+        }
+      },
+      "required": [
+        "path",
+        "content"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 2
+    },
+    "BetaRatingTurn": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "maxLength": 16,
+          "minLength": 1
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 16384,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "role",
+        "text"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 2
+    },
     "BetaReportRequest": {
       "type": "object",
       "properties": {
@@ -274,6 +539,9 @@
         },
         "diagnostics": {
           "$ref": "#/$defs/BetaDiagnostics"
+        },
+        "rating": {
+          "$ref": "#/$defs/BetaGoofRating"
         }
       },
       "required": [
@@ -281,7 +549,7 @@
         "kind"
       ],
       "additionalProperties": false,
-      "maxProperties": 5
+      "maxProperties": 6
     },
     "BetaReportResponse": {
       "type": "object",

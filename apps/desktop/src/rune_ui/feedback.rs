@@ -8,6 +8,7 @@ use rune::{El, Pixels, Tx, col, el, row};
 
 use super::i18n::{message, tr};
 use super::model::BetaStep;
+use super::rating::Target;
 use super::reports::{self, Diagnostics, Report};
 use super::theme::{DIALOG_RADIUS, H1, Pal, ROW_RADIUS, UI, UI_MED, UI_SMALL};
 use super::widgets::{Clickable, button, neutral_button, text, text_area};
@@ -22,6 +23,7 @@ struct Screenshot {
 }
 
 enum Capture {
+    Rating(Box<Target>),
     Waiting(Receiver<Option<Screenshot>>, f64),
     Attached(Screenshot),
     Unavailable,
@@ -32,10 +34,40 @@ pub(super) struct Draft {
     capture: Capture,
     diagnostics: Diagnostics,
     preview: bool,
-    paused: bool,
     sending: bool,
     attempt: Option<(String, Report)>,
     receipt: Option<String>,
+}
+
+impl Draft {
+    fn new(capture: Capture, diagnostics: Diagnostics) -> Self {
+        Self {
+            capture,
+            diagnostics,
+            preview: false,
+            sending: false,
+            attempt: None,
+            receipt: None,
+        }
+    }
+
+    fn rating(&self) -> Option<&Target> {
+        match &self.capture {
+            Capture::Rating(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    fn ready(&self, value: &str) -> bool {
+        valid(value)
+            && self
+                .rating()
+                .map_or(!value.is_empty(), |t| t.verdict().is_some())
+    }
+}
+
+fn valid(value: &str) -> bool {
+    value.chars().count() <= 4000 && !value.contains('\0')
 }
 
 pub(super) fn reset(state: &mut Ui) {
@@ -43,11 +75,33 @@ pub(super) fn reset(state: &mut Ui) {
     state.feedback = None;
 }
 
+pub(super) fn rate(s: &mut Ui) {
+    s.studio_sheet = None;
+    if let Some(t) = s.snapshot.rating.clone() {
+        let mut diagnostics = reports::diagnostics(s.screen);
+        diagnostics.screen = "studio".into();
+        diagnostics.events = vec!["goof_rating".into()];
+        s.feedback = Some(Draft::new(Capture::Rating(Box::new(t)), diagnostics));
+    }
+}
+
+pub(super) fn sync(state: &mut Ui) {
+    if let Some(t) = state.feedback.as_ref().and_then(Draft::rating)
+        && state
+            .snapshot
+            .rating
+            .as_ref()
+            .is_none_or(|current| current.job != t.job || current.tree != t.tree)
+    {
+        reset(state);
+    }
+}
+
 pub(super) fn open(state: &Ui) -> bool {
     state
         .feedback
         .as_ref()
-        .is_some_and(|d| !d.paused && !matches!(d.capture, Capture::Waiting(..)))
+        .is_some_and(|d| !matches!(d.capture, Capture::Waiting(..)))
 }
 
 pub(super) fn dismiss(state: &mut Ui) {
@@ -89,8 +143,9 @@ fn code_visible(state: &Ui) -> bool {
 }
 
 fn start(state: &mut Ui, tx: &mut Tx) {
-    if let Some(d) = &mut state.feedback {
-        d.paused = false;
+    if let Some((d, text)) = state.kept_feedback.take() {
+        state.inputs.insert(INPUT.into(), text);
+        state.feedback = Some(d);
         return;
     }
     let mut diagnostics = reports::diagnostics(state.screen);
@@ -116,15 +171,7 @@ fn start(state: &mut Ui, tx: &mut Tx) {
         tx.wake_after(Duration::from_millis(16));
         Capture::Waiting(receiver, state.now + 5.)
     };
-    state.feedback = Some(Draft {
-        capture,
-        diagnostics,
-        preview: false,
-        paused: false,
-        sending: false,
-        attempt: None,
-        receipt: None,
-    });
+    state.feedback = Some(Draft::new(capture, diagnostics));
 }
 
 pub(super) fn poll(state: &mut Ui, tx: &mut Tx) -> bool {
@@ -145,18 +192,13 @@ pub(super) fn poll(state: &mut Ui, tx: &mut Tx) -> bool {
     true
 }
 
-fn valid(value: &str) -> bool {
-    !value.is_empty() && !value.contains('\0') && value.chars().count() <= 4000
-}
-
 fn send(state: &mut Ui) {
-    let value = state.input(INPUT).text.trim().to_owned();
-    if !valid(&value) || state.snapshot.integrations.twitch.beta != BetaStep::Ready || !open(state)
-    {
+    if state.snapshot.integrations.twitch.beta != BetaStep::Ready || !open(state) {
         return;
     }
+    let value = state.input(INPUT).text.trim().to_owned();
     let Some(d) = &mut state.feedback else { return };
-    if d.sending || d.preview || d.receipt.is_some() {
+    if !d.ready(&value) || d.sending || d.preview || d.receipt.is_some() {
         return;
     }
     if d.attempt.as_ref().is_none_or(|(last, _)| last != &value) {
@@ -164,7 +206,10 @@ fn send(state: &mut Ui) {
             Capture::Attached(shot) => Some(shot.png.clone()),
             _ => None,
         };
-        let report = Report::feedback(value.clone(), image, d.diagnostics.clone());
+        let mut report = Report::feedback(value.clone(), image, d.diagnostics.clone());
+        if let Capture::Rating(t) = &d.capture {
+            report.rating = Some(t.clone());
+        }
         d.attempt = Some((value, report));
     }
     if let Some((_, report)) = &d.attempt {
@@ -182,7 +227,15 @@ pub(super) fn submitted(state: &mut Ui, success: bool) {
         && d.sending
     {
         d.sending = false;
-        if success && let Some((_, report)) = d.attempt.take() {
+        if success && d.rating().is_some() {
+            reset(state);
+            state.push_toast(
+                super::Level::Success,
+                "Rating sent".into(),
+                String::new(),
+                None,
+            );
+        } else if success && let Some((_, report)) = d.attempt.take() {
             d.receipt = Some(report.id().to_owned());
             d.capture = Capture::Removed;
             state.inputs.remove(INPUT);
@@ -191,7 +244,7 @@ pub(super) fn submitted(state: &mut Ui, success: bool) {
 }
 
 pub(super) fn icon(state: &Ui, pal: &Pal) -> El {
-    let paused = state.feedback.as_ref().is_some_and(|d| d.paused);
+    let paused = state.kept_feedback.is_some();
     let label = tr(if paused {
         "Resume feedback"
     } else {
@@ -203,7 +256,7 @@ pub(super) fn icon(state: &Ui, pal: &Pal) -> El {
 }
 
 pub(super) fn trigger(state: &Ui, pal: &Pal) -> El {
-    let paused = state.feedback.as_ref().is_some_and(|d| d.paused);
+    let paused = state.kept_feedback.is_some();
     neutral_button(
         pal,
         tr(if paused {
@@ -233,6 +286,88 @@ fn remove(s: &mut Ui) {
         d.preview = false;
         d.attempt = None;
     }
+}
+
+pub(super) fn prompt(s: &Ui, p: &Pal, width: f32) -> Option<El> {
+    let t = s.snapshot.rating.as_ref()?;
+    if t.hidden() || s.focus.goof_id.as_ref() != Some(&t.goof) {
+        return None;
+    }
+    let mut bar = row().key("rating-prompt").items_center().gap(8.).py(7.);
+    if width < 850. {
+        bar = bar.w_full();
+    }
+    if width >= 1220. || (650. ..850.).contains(&width) {
+        bar = bar.child(
+            text(tr("How did this version work for you?"))
+                .font(UI_MED)
+                .color(p.text)
+                .min_w(0.)
+                .shrink()
+                .wrap(),
+        );
+    }
+    Some(
+        bar.children((width < 850.).then(|| el().grow(1.)))
+            .child(
+                neutral_button(p, tr("Not now"))
+                    .key("rating-later")
+                    .on_press(|s: &mut Ui| {
+                        if let Some(t) = s.snapshot.rating.take() {
+                            s.send(Command::DismissRating(Box::new(t)));
+                        }
+                    }),
+            )
+            .child(button(p, tr("Rate goof")).key("rating-open").on_press(rate)),
+    )
+}
+
+fn choices(t: &Target, p: &Pal) -> El {
+    let mut choices = col()
+        .role("radiogroup")
+        .label(tr("Rate goof"))
+        .gap(4.)
+        .w_full();
+    for (value, label) in [
+        ("loved", tr("Loved it")),
+        ("changes", tr("Good, but needs changes")),
+        ("missed", tr("Not what I wanted")),
+        ("broken", tr("Didn't work")),
+    ] {
+        let selected = t.verdict() == Some(value);
+        choices = choices.child(
+            row()
+                .w_full()
+                .min_h(36.)
+                .px(10.)
+                .gap(10.)
+                .items_center()
+                .radius(ROW_RADIUS)
+                .fill(if selected { p.layer3 } else { p.layer1 })
+                .hover(p.hover)
+                .clickable(p, label)
+                .role("radio")
+                .checked(selected)
+                .key(format!("rating-{value}"))
+                .child(super::surface::radio(p, selected))
+                .child(
+                    super::surface::body(label, p.text)
+                        .min_w(0.)
+                        .shrink()
+                        .wrap(),
+                )
+                .on_press(move |s: &mut Ui| {
+                    if let Some(d) = &mut s.feedback
+                        && let Capture::Rating(t) = &mut d.capture
+                        && t.verdict() != Some(value)
+                    {
+                        t.select(value);
+                        d.attempt = None;
+                    }
+                }),
+        );
+    }
+    choices
 }
 
 fn attachment(d: &Draft, pal: &Pal, height: f32) -> El {
@@ -273,6 +408,12 @@ fn attachment(d: &Draft, pal: &Pal, height: f32) -> El {
                 .child(frame)
                 .child(note(pal, warning))
         }
+        Capture::Rating(_) => note(
+            pal,
+            tr(
+                "Includes your request, planning conversation, generated code and test results. No stream chat or recordings.",
+            ),
+        ),
         Capture::Unavailable => note(
             pal,
             tr("Screenshot unavailable. You can still send a message."),
@@ -282,6 +423,7 @@ fn attachment(d: &Draft, pal: &Pal, height: f32) -> El {
 }
 
 fn form(state: &Ui, d: &Draft, pal: &Pal, height: f32) -> El {
+    let rating = d.rating();
     let value = state.input(INPUT).text.trim();
     let ready = state.snapshot.integrations.twitch.beta == BetaStep::Ready;
     let mut body = col().w_full().min_w(0.).gap(12.);
@@ -291,7 +433,19 @@ fn form(state: &Ui, d: &Draft, pal: &Pal, height: f32) -> El {
             tr("Sign in to the beta to send. Your draft stays here while you sign in."),
         ));
     }
-    let placeholder = tr("What happened? What did you expect?");
+    let placeholder = if let Some(t) = rating {
+        body = body
+            .child(note(pal, &format!("{} · {}", t.name, t.version)))
+            .child(choices(t, pal));
+        tr("Comment (optional)")
+    } else {
+        tr("What happened? What did you expect?")
+    };
+    let label = if rating.is_some() {
+        placeholder
+    } else {
+        tr("Feedback message")
+    };
     body = body.child(
         text_area(state.input(INPUT), 94.)
             .key(INPUT)
@@ -306,11 +460,11 @@ fn form(state: &Ui, d: &Draft, pal: &Pal, height: f32) -> El {
             .color(pal.text)
             .placeholder(placeholder, pal.text_faint)
             .role("textbox")
-            .label(tr("Feedback message"))
+            .label(label)
             .focus_ring(2., 1., pal.border_focus)
             .on_edit(|s: &mut Ui| s.input_mut(INPUT)),
     );
-    if !value.is_empty() && !valid(value) {
+    if !valid(value) {
         body = body.child(note(pal, tr("Use up to 4,000 characters.")).color(pal.danger_fg));
     }
     body = body.child(attachment(d, pal, height));
@@ -326,8 +480,14 @@ fn form(state: &Ui, d: &Draft, pal: &Pal, height: f32) -> El {
         );
     if ready {
         let retry = d.attempt.as_ref().is_some_and(|(last, _)| last == value);
-        let label = tr(if retry { "Retry" } else { "Send feedback" });
-        let submit = if valid(value) {
+        let label = tr(if retry {
+            "Retry"
+        } else if rating.is_some() {
+            "Send rating"
+        } else {
+            "Send feedback"
+        });
+        let submit = if d.ready(value) {
             button(pal, label).on_press(send)
         } else {
             neutral_button(pal, label).disabled(true)
@@ -336,16 +496,20 @@ fn form(state: &Ui, d: &Draft, pal: &Pal, height: f32) -> El {
     } else {
         actions = actions.child(button(pal, tr("Keep draft")).key("feedback-keep").on_press(
             |s: &mut Ui| {
-                if let Some(d) = &mut s.feedback {
-                    d.paused = true;
-                }
+                let text = s.inputs.remove(INPUT).unwrap_or_default();
+                s.kept_feedback = s.feedback.take().map(|d| (d, text));
             },
         ));
     }
+    let title = if rating.is_some() {
+        tr("How did this version work for you?")
+    } else {
+        tr("Give feedback")
+    };
     let mut panel = col()
         .w_full()
         .gap(12.)
-        .child(text(tr("Give feedback")).font(H1).color(pal.text))
+        .child(text(title).font(H1).color(pal.text))
         .child(
             body.scroll(rune::ScrollSpec::default())
                 .max_h((height - 136.).max(60.)),
@@ -416,7 +580,11 @@ pub(super) fn overlay(root: El, state: &Ui, pal: &Pal, w: f32, h: f32) -> El {
     let dialog = col()
         .key("feedback-dialog")
         .role("dialog")
-        .label(tr("Give feedback"))
+        .label(tr(if d.rating().is_some() {
+            "Rate goof"
+        } else {
+            "Give feedback"
+        }))
         .w(width)
         .min_w(0.)
         .padding(16.)

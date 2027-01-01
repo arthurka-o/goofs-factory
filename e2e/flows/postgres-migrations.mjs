@@ -40,7 +40,9 @@ async function snapshot(db, shipped) {
   if (shipped) tables.push("beta_invites", "beta_daily_limits", "beta_daily_overrides", "beta_reports");
   return Promise.all(tables.map(table => table === "accounts"
     ? db`SELECT * FROM accounts WHERE id = 'twitch:1'`.values()
-    : db`SELECT * FROM ${db(table)} ORDER BY 1`.values()));
+    : table === "beta_reports"
+      ? db`SELECT account_id, report_id, kind, message, screenshot_png, diagnostics, created_at_ms FROM beta_reports ORDER BY 1`.values()
+      : db`SELECT * FROM ${db(table)} ORDER BY 1`.values()));
 }
 
 async function boot(databaseUrl) {
@@ -65,7 +67,8 @@ async function exercise(db, url, scenario) {
   await boot(url);
   const history = () => db`SELECT version, applied_at FROM goofs_schema_migrations ORDER BY version`.values();
   const applied = await history();
-  assert.deepEqual(applied.map(([version]) => version), [1, 2, 3, 4]);
+  assert.equal((await db`SELECT 1 FROM beta_reports WHERE rating IS NOT NULL`).length, 0);
+  assert.deepEqual(applied.map(([version]) => version), [1, 2, 3, 4, 5]);
   const [limits] = await db`SELECT user_limit::int, shared_limit::int FROM beta_daily_limits`;
   assert.equal(limits.user_limit, shipped ? 123 : 2000000);
   assert.equal(limits.shared_limit, shipped ? 456 : 8000000);
@@ -92,7 +95,7 @@ async function exercise(db, url, scenario) {
     await Promise.all([boot(url), boot(url)]);
     const upgraded = await history();
     assert.deepEqual(upgraded[0], applied[0]);
-    assert.deepEqual(upgraded.map(([version]) => version), [1, 2, 3, 4]);
+    assert.deepEqual(upgraded.map(([version]) => version), [1, 2, 3, 4, 5]);
     assert.deepEqual(await triggers(), installed);
     await db`SELECT account_id FROM beta_reports LIMIT 0`;
     await db`SELECT user_limit FROM beta_daily_limits`;
