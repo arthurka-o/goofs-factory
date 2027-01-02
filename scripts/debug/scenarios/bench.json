@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "seed": 1805,
+  "repeats": 2,
+  "arms": [{ "id": "bundled" }],
+  "cases": [
+    {
+      "id": "meter-chat-and-reset",
+      "input": {
+        "goofId": "chat-chaos-meter",
+        "steps": [
+          { "atMs": 0, "event": { "type": "chat", "message": { "author": "sam", "body": "hello" } } },
+          { "atMs": 20, "event": { "type": "chat", "message": { "author": "sam", "body": "!hype" } } },
+          { "atMs": 50, "event": { "type": "control", "id": "reset", "value": true } }
+        ]
+      },
+      "expect": {
+        "ok": true,
+        "calls": [],
+        "steps": [
+          { "state": { "meter": 0, "commands": 0 } },
+          { "state": { "meter": 10, "commands": 1 } },
+          { "state": { "meter": 0, "commands": 0 } }
+        ]
+      }
+    }
+  ]
+}

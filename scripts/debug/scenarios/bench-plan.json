@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "seed": 94,
+  "repeats": 1,
+  "arms": [{ "id": "recorded" }],
+  "cases": [
+    {
+      "id": "shorten-a-banner",
+      "input": {
+        "description": "When I press Show, display a banner until I hide it.",
+        "replies": [{ "message": "Hide it automatically." }, { "message": "Briefly", "choiceIndex": 0 }],
+        "responses": [
+          {
+            "name": "Banner", "input": { "kind": "button", "value": "Show", "quote": "press Show" },
+            "viewerOverlay": true,
+            "items": [{ "text": "Press Show to display a banner until I hide it.", "outward": false }]
+          },
+          {
+            "question": "How long should the banner stay?",
+            "choices": [
+              { "label": "Briefly", "description": "Hide it after two seconds." },
+              { "label": "Longer", "description": "Hide it after ten seconds." }
+            ]
+          },
+          { "reply": "Done." },
+          { "changes": [{ "id": "item-1", "text": "Press Show to display a banner for two seconds.", "outward": false }] }
+        ]
+      },
+      "expect": {
+        "ok": true,
+        "modelCalls": 4,
+        "turns": [
+          { "approved": false, "plan": { "revision": 1 } },
+          { "needsAnswer": true, "plan": { "revision": 1 } },
+          { "approved": false, "plan": { "revision": 2, "items": [{ "text": "Press Show to display a banner for two seconds." }] } }
+        ]
+      }
+    }
+  ]
+}

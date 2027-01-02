@@ -15,6 +15,13 @@ Start here before writing a debug script. `pnpm debug` wraps `e2e/lib` and the t
 
 ## Commands
 
+- `pnpm debug bench run scripts/debug/scenarios/bench.json --out DIR` starts an offline experiment in a new private directory on Linux. Try `bench-plan.json` for scripted planning. Keep inputs synthetic and store runs outside the checkout.
+- `pnpm debug bench replay DIR --out NEW_DIR` repeats simulations with the original inputs and seeds. `bench resume DIR` runs only unstarted trials. Supply `--source DIR` each time for a local goof.
+- Use `e2e/flows/bench.mjs::scriptedDelivery` to test an approved build. Review the saved turn’s `plan` before copying it into `build.approve`. Pass chat roles as `badges` so Live and the probe derive the same flags.
+- Check each saved turn in a planning case. Set `input.language` to `en` or `ru` and use `{"narrow":true}` only when the streamer accepts a proposed alternative. See `e2e/flows/bench.mjs::planningChoices`.
+- For runtime comparisons, add an arm with `"liveWorkers": true` for Live's default event loops or `"clockOriginMs": 1700000000000` for an epoch clock. Step times stay relative. Both use a simulated host; check Studio and viewer output separately.
+- For a panel text field, click the textbox, send `ui.key` with `{"key":"text:d4"}`, then click its Set button. See `e2e/flows/panel-composition.mjs` for a check against the actual control value.
+- `pnpm debug bench report DIR [--against BASELINE_DIR] [--rescore SUITE.json]` checks records offline. Compare equal suites or change only `expect` to regrade. Use `scripts/debug/bench/ledger.mjs` for custom drivers and `e2e/flows/bench.mjs` for examples.
 - `pnpm debug status [--profile DIR]` prints redacted service status: profile, port, version, instances, health and log path.
 - `pnpm debug rpc <method> [--params JSON] [--profile new|copy|DIR] [--keep]` launches a test desktop and calls one method, or reads JSON request lines from stdin.
 - `pnpm debug ui --script <name>` runs a scenario from `scripts/debug/scenarios/`; `--profile new|copy|DIR`, `--keep` and `--timeout MS` apply. A scenario with `"network": true` also needs `--allow-network`.

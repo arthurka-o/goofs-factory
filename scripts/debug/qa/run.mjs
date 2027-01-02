@@ -8,7 +8,7 @@ const scratch = existsSync("/tmp/opencode") ? "/tmp/opencode" : "/tmp";
 const statuses = ["pass", "fail", "blocked", "safety"];
 const fail = (reason, exitCode = 2) => Object.assign(new Error(reason), { reason, exitCode });
 
-function revision() {
+export function revision() {
   const git = (...args) => spawnSync("git", args, { cwd: repoRoot, encoding: "utf8", timeout: 5000 });
   const head = git("rev-parse", "HEAD");
   const diff = git("diff", "HEAD", "--");
@@ -22,6 +22,46 @@ function safeValue(value) {
   if (typeof value === "boolean" || Number.isFinite(value)) return value;
   if (typeof value === "string" && /^[a-zA-Z0-9 _.,:-]{1,90}$/.test(value)) return value;
   return null;
+}
+
+export function isolatedBinary() {
+  if (process.platform !== "linux" || !existsSync("/usr/bin/bwrap")) throw fail("isolation_unavailable");
+  if (process.env.GOOFS_DESKTOP_BIN) throw fail("binary_override", 3);
+  return ensureDesktopBuilt();
+}
+
+export async function isolatedSession(scripts, run, signal) {
+  signal.throwIfAborted();
+  const bin = isolatedBinary();
+  const profile = mkdtempSync(join(scratch, "goofs-qa-profile-"));
+  let desktop, isolation;
+  try {
+    const env = {};
+    for (const key of ["creation", "agent"]) {
+      const value = scripts[key];
+      if (!value || !Object.keys(value).length) throw fail("missing_script");
+      const path = join(profile, key + ".json");
+      const body = JSON.stringify(value);
+      writeFileSync(path, body, { flag: "wx", mode: 0o600 });
+      if (readFileSync(path, "utf8") !== body) throw fail("script_mismatch", 3);
+      env["GOOFS_TEST_" + key.toUpperCase() + "_SCRIPT"] = path;
+    }
+    const launch = async () => {
+      await desktop?.close();
+      desktop = await startDesktop({ bin, isolated: true, profile, env, signal, previous: desktop });
+      isolation = await desktop.rpc("qa.isolation", {});
+      if (!isolation.loopbackOnly || !isolation.scripted || !isolation.clean) throw fail("unsafe_environment", 3);
+      const stats = await desktop.rpc("qa.obsStats", {});
+      if (stats.attempts !== 0 || stats.stops !== 0) throw fail("unsafe_backend", 3);
+      return desktop;
+    };
+    const result = await run(await launch(), launch, isolation);
+    signal.throwIfAborted();
+    return result;
+  } finally {
+    try { await desktop?.close(); }
+    finally { rmSync(profile, { recursive: true, force: true }); }
+  }
 }
 
 export async function executeCase(spec) {
@@ -62,43 +102,14 @@ export async function executeCase(spec) {
   try {
     save();
     if (!required.size || required.size !== spec.required.length) throw fail("invalid_checkpoints");
-    if (process.platform !== "linux" || !existsSync("/usr/bin/bwrap")) throw fail("isolation_unavailable");
-    if (process.env.GOOFS_DESKTOP_BIN) throw fail("binary_override", 3);
-    const bin = ensureDesktopBuilt();
-    report.binaryHash = sha256Hex(readFileSync(bin));
-    const session = async (label, scripts, run) => {
+    report.binaryHash = sha256Hex(readFileSync(isolatedBinary()));
+    const session = (label, scripts, run) => {
       phase = label;
-      signal.throwIfAborted();
-      const profile = mkdtempSync(join(scratch, "goofs-qa-profile-"));
-      let desktop;
-      try {
-        const env = {};
-        for (const key of ["creation", "agent"]) {
-          const value = scripts[key];
-          if (!value || !Object.keys(value).length) throw fail("missing_script");
-          const path = join(profile, key + ".json");
-          const body = JSON.stringify(value);
-          writeFileSync(path, body, { flag: "wx", mode: 0o600 });
-          if (readFileSync(path, "utf8") !== body) throw fail("script_mismatch", 3);
-          env["GOOFS_TEST_" + key.toUpperCase() + "_SCRIPT"] = path;
-        }
-        const launch = async () => {
-          await desktop?.close();
-          desktop = await startDesktop({ bin, isolated: true, profile, env, signal, previous: desktop });
-          const isolation = await desktop.rpc("qa.isolation", {});
-          if (!isolation.loopbackOnly || !isolation.scripted || !isolation.clean) throw fail("unsafe_environment", 3);
-          report.isolation = isolation;
-          report.effects.externalAccess = "blocked_by_network_namespace";
-          const stats = await desktop.rpc("qa.obsStats", {});
-          if (stats.attempts !== 0 || stats.stops !== 0) throw fail("unsafe_backend", 3);
-          return desktop;
-        };
-        await run(await launch(), launch);
-        signal.throwIfAborted();
-      } finally {
-        try { await desktop?.close(); }
-        finally { rmSync(profile, { recursive: true, force: true }); }
-      }
+      return isolatedSession(scripts, (desktop, launch, isolation) => {
+        report.isolation = isolation;
+        report.effects.externalAccess = "blocked_by_network_namespace";
+        return run(desktop, launch);
+      }, signal);
     };
     await spec.run({ session, check, report, out });
     signal.throwIfAborted();

@@ -196,7 +196,7 @@ export default async function run() {
   const flowDir = join(repoRoot, "e2e", "flows");
   const flowFiles = readdirSync(flowDir).filter((name) => name.endsWith(".mjs")).sort();
   const expectedFlows = [
-    "agent-codemode.mjs", "audio-lifecycle.mjs", "beta-access.mjs", "beta-desktop.mjs",
+    "agent-codemode.mjs", "audio-lifecycle.mjs", "bench.mjs", "beta-access.mjs", "beta-desktop.mjs",
     "beta-goofs.mjs", "beta-quota.mjs", "beta-reports.mjs", "collections.mjs", "creation-background.mjs", "creation-brainstorm.mjs",
     "creation-brief.mjs", "creation-flow.mjs", "creation-foundation.mjs", "creation-observations.mjs",
     "curated-refresh.mjs", "debug-tooling.mjs",

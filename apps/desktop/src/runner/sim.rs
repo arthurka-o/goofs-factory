@@ -442,7 +442,11 @@ pub struct ScenarioRunner {
 impl ScenarioRunner {
     /// A runner without grants; callers pass the manifest permissions explicitly.
     pub fn new(mut config: RunnerConfig, defs: &Value) -> Self {
-        let defaults = crate::instances::controls_map(defs);
+        config.clock_seed = 0;
+        Self::configured(config, defs, crate::instances::controls_map(defs))
+    }
+
+    pub(crate) fn configured(mut config: RunnerConfig, defs: &Value, defaults: Value) -> Self {
         config.pin_studio(defs, &defaults);
         Self {
             config,
@@ -494,7 +498,6 @@ impl ScenarioRunner {
         let seed = scenario.seed.unwrap_or(self.config.random_seed);
         let mut config = self.config.clone();
         config.instance_id = format!("{}-{}", self.config.instance_id, scenario.id);
-        config.clock_seed = 0;
         config.random_seed = seed;
         config.test_mode = true;
 

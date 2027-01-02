@@ -711,6 +711,13 @@ fn level_name(level: super::Level) -> &'static str {
 }
 
 fn parse_key(key: &str) -> Result<KeyEvent, String> {
+    // Panel text lives in the focused Rune editor, not in the host fields addressed by ui.setInput.
+    if let Some(text) = key.strip_prefix("text:") {
+        return Ok(KeyEvent {
+            key: Key::Text(text.into()),
+            mods: Default::default(),
+        });
+    }
     let normalized = key.trim().to_ascii_lowercase();
     match normalized.as_str() {
         "escape" => Ok(KeyEvent {

@@ -5,6 +5,8 @@ pub(crate) mod audition;
 mod live_feed;
 pub use live_feed::FeedText;
 pub mod media;
+#[cfg(feature = "test-tooling")]
+mod probe;
 #[cfg(feature = "rune-ui")]
 pub mod rehearsal;
 pub mod setup;
@@ -672,6 +674,7 @@ enum TimerOutcome {
 
 /// Runner clocks at or above this are wall-clock epochs, not synthetic test times.
 const EPOCH_FLOOR_MS: i64 = 1_000_000_000_000;
+const LIVE_WORKERS: u32 = 4;
 
 /// Sleeps until the runner's next timer, then ticks the instance at that deadline.
 fn timer_loop(host: SchedulerHost, instance_id: String, slot: Arc<TimerWake>) {
@@ -1656,7 +1659,7 @@ impl InstanceManager {
         }
         let mut config = RunnerConfig::new(instance_id, &goof_id, &build_id);
         config.test_mode = self.test_mode;
-        config.concurrency = if self.test_mode { 1 } else { 4 };
+        config.concurrency = if self.test_mode { 1 } else { LIVE_WORKERS };
         // Live instances run on the wall clock so startup timers are epoch deadlines.
         // Test instances keep the zero seed and drive the clock with explicit atMs.
         config.clock_seed = if self.test_mode {
@@ -3956,6 +3959,16 @@ fn chat_author_id(value: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
+fn chat_roles(badges: &[String]) -> (bool, bool) {
+    let moderator = badges
+        .iter()
+        .any(|badge| badge == "moderator" || badge == "broadcaster");
+    let subscriber = badges
+        .iter()
+        .any(|badge| badge == "subscriber" || badge == "founder");
+    (moderator, subscriber)
+}
+
 fn chat_event_from_twitch_payload(payload: &Value) -> HostEvent {
     let channel = payload
         .get("channel")
@@ -3987,12 +4000,7 @@ fn chat_event_from_twitch_payload(payload: &Value) -> HostEvent {
                 .collect()
         })
         .unwrap_or_default();
-    let is_mod = badges
-        .iter()
-        .any(|badge| badge == "moderator" || badge == "broadcaster");
-    let is_subscriber = badges
-        .iter()
-        .any(|badge| badge == "subscriber" || badge == "founder");
+    let (is_mod, is_subscriber) = chat_roles(&badges);
     let author_id = chat_author_id(payload);
     let subscription_tier = chat_subscription_tier(payload);
     HostEvent::Chat {

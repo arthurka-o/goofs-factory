@@ -4042,6 +4042,12 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
     }
     {
         let instances = services.instances.clone();
+        registry.register("runner.probe", move |params| {
+            instances.probe(params.unwrap_or_default()).map_err(to_rpc)
+        });
+    }
+    {
+        let instances = services.instances.clone();
         registry.register("runner.scenario", move |params| {
             instances
                 .run_scenarios(&params.unwrap_or_else(|| json!({})))
