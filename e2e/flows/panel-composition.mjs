@@ -40,7 +40,7 @@ export default async function run() {
       "a bundled image alias backs a tile action",
     );
     assertEqual(nodes.filter(n => n.kind === "ui.toggle").length, 2, "both bingo cells expanded");
-    assertEqual(nodes.filter(n => n.props.action?.$action === "action.pick").length, 1, "one reusable row template");
+    assertEqual(nodes.filter(n => n.kind === "ui.button" && n.props.action?.$action === "action.pick").length, 1, "one reusable row template");
     await d.rpc("instances.create", { goofId, id: "composition", name: "Composition run" });
     await d.rpc("instances.start", { instanceId: "composition" });
     await d.rpc("settings.set", { key: "ui.shortcut.settings", value: "mod+3" });
@@ -214,6 +214,11 @@ export default async function run() {
     await click("Chat pick");
     await click("Pad 2");
     await screen("Rehearsal follows the same toggle", s => s.rehearsal?.controls.mark_b === true && s.texts.includes("pad_2"));
+    await d.rpc("ui.click", { target: "role:textbox:Player ID" });
+    await d.rpc("ui.key", { key: "text:d4" });
+    await click("Set");
+    await screen("typed pick outside the visible list", s => s.rehearsal?.controls.pick === "d4" && button(s, "Clear"));
+    assertEqual((await state()).winner, "b2", "typing in rehearsal leaves Live untouched");
     await click("Rehearsal options");
     await click("End rehearsal");
     await screen("private panel ended", s => !s.rehearsal);

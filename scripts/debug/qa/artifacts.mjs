@@ -147,6 +147,18 @@ function fileMap(files) {
   return new Map(files.map((file) => [file.path, file.bytes]));
 }
 
+export function validGoofId(value) {
+  return token(value, GOOF_ID) !== null;
+}
+
+export function readGoofTree(root) {
+  if (!lstatSync(root).isDirectory()) throw new Error("expected a goof directory");
+  const { files, issues } = walkTree(root, SKIP_FILES);
+  const { manifest } = manifestOf(files);
+  if (issues.length || !validGoofId(manifest?.id)) throw new Error("invalid or unsafe goof tree");
+  return { id: manifest.id, files, digest: treeDigest(files) };
+}
+
 function manifestOf(files) {
   const file = files.find((entry) => entry.path === "goof.json");
   if (!file) return { manifest: null, invalid: false };

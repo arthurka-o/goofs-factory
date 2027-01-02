@@ -49,6 +49,7 @@ export default function Panel() {
         </ui.row>
         <ui.text bind="state.clip" />
         <SpotlightPanel action="action.pick" />
+        <ui.input label="Player ID" action="action.pick" />
       </ui.column>
     </ui.screen>
   );

@@ -309,6 +309,14 @@ impl Setup {
             controls[&field.id] = self.selected(field).clone();
         }
     }
+
+    #[cfg(feature = "test-tooling")]
+    pub(super) fn simulation_controls(&self) -> GoofResult<Value> {
+        validate_setup(self)?;
+        let mut controls = controls_map(&self.defs);
+        self.apply(&mut controls);
+        Ok(controls)
+    }
 }
 
 #[cfg(feature = "rune-ui")]
@@ -541,6 +549,8 @@ pub(crate) fn panel_action(
 }
 
 pub(super) struct StudioBuild {
+    #[cfg(feature = "test-tooling")]
+    pub(super) probe_panel: Option<goofs_protocol::PanelManifest>,
     #[cfg(feature = "rune-ui")]
     example_panel: Option<Arc<ExamplePanel>>,
     path: std::path::PathBuf,
@@ -640,6 +650,8 @@ impl InstanceManager {
                         .map(|artifact| Self::read_view(&candidate.source, artifact))
                         .transpose()?;
                     Ok(Arc::new(StudioBuild {
+                        #[cfg(feature = "test-tooling")]
+                        probe_panel: report.checks.panel.clone(),
                         #[cfg(feature = "rune-ui")]
                         example_panel: ExamplePanel::checked(record, report.checks.panel.as_ref()),
                         path: record.path.clone(),

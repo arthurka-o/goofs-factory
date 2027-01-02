@@ -626,7 +626,7 @@ fn matches_payload(value: &Value, sample: &Value) -> bool {
     }
 }
 
-fn check_activity(kind: &str, payload: &Value) -> Result<(), String> {
+pub(crate) fn check_activity(kind: &str, payload: &Value) -> Result<(), String> {
     let Some(event) = TwitchEventKind::activities().find(|e| e.wire() == kind) else {
         return Err(format!("unknown activity twitch.{kind}"));
     };

@@ -18,6 +18,10 @@ import { runScenario } from "./debug/ui.mjs";
 const usage = `Usage: pnpm debug <command> [options]
 
 Commands:
+  bench run SUITE.json --out DIR [--source DIR]
+  bench resume DIR [--source DIR]
+  bench replay DIR --out NEW_DIR [--source DIR]
+  bench report DIR [--against BASELINE_DIR] [--rescore SUITE.json]
   qa run --case phrase-revision
   qa inspect --job ID [--profile DIR]
   qa run --job ID --mode reconstructed [--profile DIR]
@@ -265,14 +269,20 @@ async function main() {
     console.log(usage);
     return command ? 0 : 1;
   }
-  const { positionals, options } = parseArgs(rest);
   try {
+    if (command === "bench") {
+      const { runBench } = await import("./debug/bench/run.mjs");
+      const { report, exitCode } = await runBench(rest);
+      console.log(JSON.stringify(redactValue(report), null, 2));
+      return exitCode;
+    }
     if (command === "qa") {
       const { runQa } = await import("./debug/qa/run.mjs");
       const { report, exitCode } = await runQa(rest);
       console.log(JSON.stringify(report, null, 2));
       return exitCode;
     }
+    const { positionals, options } = parseArgs(rest);
     if (command === "status") return await statusCommand(options);
     if (command === "rpc") return await rpcCommand(positionals, options);
     if (command === "ui") return await uiCommand(options);
@@ -289,7 +299,7 @@ async function main() {
     throw new Error("unknown command: " + command);
   } catch (error) {
     printError(error);
-    return 1;
+    return command === "bench" ? error.exitCode ?? 1 : 1;
   }
 }
 

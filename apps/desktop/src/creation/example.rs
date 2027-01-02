@@ -41,7 +41,7 @@ pub struct Example {
     pub after: Option<String>,
 }
 
-pub(super) fn live_notification(name: &str) -> bool {
+pub(crate) fn live_notification(name: &str) -> bool {
     TwitchEventKind::activity_names()
         .iter()
         .any(|id| *id == name)
